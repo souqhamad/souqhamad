@@ -71,8 +71,11 @@ function decimalFromQuote(value: string) {
     if (code >= 0x6f0 && code <= 0x6f9) return String(code - 0x6f0);
     return char;
   }).join('').replaceAll('٫', '.').replaceAll('٬', ',');
-  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/u.test(normalized)) return undefined;
-  return Number(normalized.replaceAll(',', ''));
+  const amount = normalized.trim()
+    .replace(/^(?:(?:السعر|بسعر)\s*:?\s*|بـ?\s*)(?=\d)/u, '')
+    .replace(/\s*(?:ريال(?:\s+سعودي)?|ر\.?\s*س\.?|SAR)$/iu, '');
+  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/u.test(amount)) return undefined;
+  return Number(amount.replaceAll(',', ''));
 }
 
 function draftFields(details: HamadPlan['details']): [string, HamadIntakeFact['value']][] {

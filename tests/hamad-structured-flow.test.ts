@@ -483,6 +483,31 @@ test('keeps the first product details when a seller corrects a spoken price', as
   assert.equal(roles.filter((role) => role === 'write-check').length, 1);
 });
 
+test('saves a draft when the exact price quotation includes its currency and rejects an ambiguous amount', async (t) => {
+  const plan = {
+    action: 'create', confirmWrite: true, reference: 'احفظ مسودة',
+    details: { title: 'مكتب خشبي', category: 'other', price: 1250.50 },
+    evidence: { title: 'مكتب خشبي', category: 'مكتب خشبي' },
+  };
+  const explicitPrice = 'بسعر ١٬٢٥٠٫٥٠ ريال سعودي';
+  const ambiguousPrice = '١٬٢٥٠٫٥٠ أو ١٬٣٠٠ ريال';
+  const roles = enable(t, [
+    { ...plan, evidence: { ...plan.evidence, price: explicitPrice } },
+    { ...plan, evidence: { ...plan.evidence, price: ambiguousPrice } },
+  ], { failReply: true });
+
+  const valid = await send('hamad-price-with-currency', [user('currency-quote', `احفظ مسودة لمكتب خشبي ${explicitPrice}`)]);
+  assert.match(valid.parts[0].text, /^حُفظت المسودة/u);
+  const [saved] = listSellerListings('hamad-price-with-currency');
+  assert.equal(saved?.price, 1250.5);
+  assert.equal(saved?.status, 'draft');
+
+  const ambiguous = await send('hamad-two-price-amounts', [user('ambiguous-price-quote', `احفظ مسودة لمكتب خشبي بسعر ${ambiguousPrice}`)]);
+  assert.match(ambiguous.parts[0].text, /السعر بالأرقام/u);
+  assert.equal(listSellerListings('hamad-two-price-amounts').length, 0);
+  assert.equal(roles.filter(role => role === 'write-check').length, 1);
+});
+
 test('keeps details supplied before the Hamad creation choice when a field needs clarification', async (t) => {
   const owner = 'hamad-clarifies-after-choosing';
   const details = { title: 'مكتب خشبي', category: 'other', price: 300 };
