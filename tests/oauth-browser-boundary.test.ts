@@ -7,7 +7,7 @@ import { GET as callbackGoogle } from '@/app/api/auth/google/callback/route';
 import { POST as callbackApple } from '@/app/api/auth/apple/callback/route';
 import { GET as startApple } from '@/app/api/auth/apple/start/route';
 import { createMobileAuthState } from '@/lib/auth/mobile-oauth';
-import { createCommissionAgreementCookie, createOauthState, createOauthStateCookie, isOauthStateValid } from '@/lib/auth/session';
+import { createCommissionAgreementCookie, createOauthState, createOauthStateCookie, createSessionCookie, isOauthStateValid } from '@/lib/auth/session';
 
 function testEnvironment(overrides: Record<string, string> = {}) {
   const changes = {
@@ -48,12 +48,14 @@ test('Google callback rejects missing and different browser cookies before conta
   let calls = 0;
   globalThis.fetch = async () => { calls++; throw new Error('Unexpected provider request'); };
   try {
-    const state = createOauthState();
+    const state = createOauthState('/admin/users');
     const url = `https://souqhamad.com/api/auth/google/callback?code=synthetic-code&state=${encodeURIComponent(state)}`;
     for (const cookie of ['', cookiePair(createOauthStateCookie(createOauthState()))]) {
       const result = await callbackGoogle(new Request(url, { headers: { cookie } }));
       assert.equal(result.status, 307);
       assert.equal(sessionCookie(result), undefined);
+      assert.equal(new URL(result.headers.get('location')!).pathname, '/admin/users');
+      assert.deepEqual(result.headers.getSetCookie(), []);
     }
     assert.equal(calls, 0);
   } finally { globalThis.fetch = originalFetch; restore(); }
@@ -76,18 +78,37 @@ test('Google browser start/callback succeeds once and does not recover a session
   };
   try {
     const agreement = cookiePair(createCommissionAgreementCookie());
-    const started = await startGoogle(new Request('https://souqhamad.com/api/auth/google/start', { headers: { cookie: agreement } }));
+    const startUrl = 'https://souqhamad.com/api/auth/google/start?return_to=%2Fadmin%2Fusers';
+    const started = await startGoogle(new Request(startUrl, { headers: { cookie: agreement } }));
     const state = new URL(started.headers.get('location')!).searchParams.get('state')!;
     const stateCookie = started.headers.getSetCookie().find(value => value.startsWith('smartstore_oauth_state='))!;
     assert.ok(stateCookie);
     const url = `https://souqhamad.com/api/auth/google/callback?code=browser-boundary-once-code&state=${encodeURIComponent(state)}`;
     const request = () => new Request(url, { headers: { cookie: `${agreement}; ${cookiePair(stateCookie)}` } });
     const initial = await callbackGoogle(request());
-    assert.ok(sessionCookie(initial));
+    const signedInCookie = sessionCookie(initial);
+    assert.ok(signedInCookie);
+    assert.equal(new URL(initial.headers.get('location')!).pathname, '/admin/users');
     const replay = await callbackGoogle(request());
     assert.equal(sessionCookie(replay), undefined);
+    assert.equal(replay.headers.get('cache-control'), 'no-store');
+    assert.match(replay.headers.get('set-cookie') ?? '', /^smartstore_oauth_state=;.*Max-Age=0/i);
+    const destination = new URL(replay.headers.get('location')!);
+    assert.equal(destination.origin, 'https://souqhamad.com');
+    assert.equal(destination.pathname, '/admin/users');
+    assert.equal(destination.search, '');
+    const afterCookieCleared = await callbackGoogle(new Request(url, {
+      headers: { cookie: cookiePair(signedInCookie) },
+    }));
+    assert.equal(new URL(afterCookieCleared.headers.get('location')!).pathname, '/admin/users');
+    assert.deepEqual(afterCookieCleared.headers.getSetCookie(), []);
     assert.equal(exchanges, 2);
     assert.equal(profiles, 1);
+    const restarted = await startGoogle(new Request(startUrl, { headers: { cookie: agreement } }));
+    assert.equal(restarted.status, 302);
+    const newState = new URL(restarted.headers.get('location')!).searchParams.get('state');
+    assert.ok(newState);
+    assert.notEqual(newState, state);
   } finally { globalThis.fetch = originalFetch; restore(); }
 });
 
@@ -106,6 +127,33 @@ test('Google administrative sign-in returns to the signed administration destina
     assert.equal(response.status, 307);
     assert.equal(new URL(response.headers.get('location')!).pathname, '/admin/users');
     assert.ok(sessionCookie(response));
+  } finally { globalThis.fetch = originalFetch; restore(); }
+});
+
+test('Google sign-in without a destination sends only administrative accounts to the admin page', async () => {
+  const owner = 'google-owner@example.invalid';
+  const restore = testEnvironment({ SMARTSTORE_ADMIN_EMAILS: owner });
+  const originalFetch = globalThis.fetch;
+  const agreement = cookiePair(createCommissionAgreementCookie());
+  try {
+    for (const [email, expected] of [[owner, '/admin'], ['google-customer@example.invalid', '/']]) {
+      globalThis.fetch = async input => String(input) === 'https://oauth2.googleapis.com/token'
+        ? Response.json({ access_token: 'synthetic-sign-in-access' })
+        : Response.json({ sub: email, email, email_verified: true });
+      const started = await startGoogle(new Request('https://souqhamad.com/api/auth/google/start', { headers: { cookie: agreement } }));
+      const state = new URL(started.headers.get('location')!).searchParams.get('state')!;
+      const callback = new URL('/api/auth/google/callback', 'https://souqhamad.com');
+      callback.searchParams.set('code', 'synthetic-sign-in-code');
+      callback.searchParams.set('state', state);
+      const cookies = `${agreement}; ${cookiePair(createOauthStateCookie(state))}`;
+      const response = await callbackGoogle(new Request(callback, { headers: { cookie: cookies } }));
+      assert.ok(sessionCookie(response));
+      assert.equal(new URL(response.headers.get('location')!).pathname, expected);
+    }
+    const ownerCookie = cookiePair(createSessionCookie({ id: 'google:owner', email: owner }));
+    const replay = await callbackGoogle(new Request(`https://souqhamad.com/api/auth/google/callback?code=used&state=${encodeURIComponent(createOauthState())}`, { headers: { cookie: ownerCookie } }));
+    assert.equal(new URL(replay.headers.get('location')!).pathname, '/admin');
+    assert.deepEqual(replay.headers.getSetCookie(), []);
   } finally { globalThis.fetch = originalFetch; restore(); }
 });
 
