@@ -6,7 +6,9 @@ import { normalizeAuthEmail } from '@/lib/auth/identity';
 import {
   clearOauthStateCookie,
   createSessionCookie,
+  getAuthSession,
   getOauthState,
+  isConfiguredAdminEmail,
   isOauthStateValid,
   parseOauthState,
   sanitizeAuthReturnTo,
@@ -36,16 +38,30 @@ type GoogleUserInfo = {
   picture?: string;
 };
 
-function redirectAfterGoogleAuth(request: Request, cookie?: string, returnTo = '/') {
+function browserDestination(returnTo: string, user?: AuthSessionUser) {
+  if (returnTo !== '/' || !user) return returnTo;
+  return user.role === 'admin' || user.role === 'moderator' || isConfiguredAdminEmail(user.email)
+    ? '/admin'
+    : '/';
+}
+
+function redirectAfterGoogleAuth(
+  request: Request,
+  returnTo: string,
+  { sessionCookie, clearState = true }: { sessionCookie?: string; clearState?: boolean } = {},
+) {
   const response = NextResponse.redirect(
     new URL(sanitizeAuthReturnTo(returnTo), getAppBaseUrl(request)),
+    { headers: { 'Cache-Control': 'no-store' } },
   );
 
-  if (cookie) {
-    response.headers.append('Set-Cookie', cookie);
+  if (sessionCookie) {
+    response.headers.append('Set-Cookie', sessionCookie);
   }
 
-  response.headers.append('Set-Cookie', clearOauthStateCookie());
+  if (clearState) {
+    response.headers.append('Set-Cookie', clearOauthStateCookie());
+  }
   return response;
 }
 
@@ -61,21 +77,27 @@ export async function GET(request: Request) {
   const code = url.searchParams.get('code');
   const state = url.searchParams.get('state');
   const mobileState = parseMobileAuthState(state);
-  const browserReturnTo = parseOauthState(state)?.returnTo ?? '/';
+  const browserState = parseOauthState(state);
+  const browserReturnTo = browserState?.returnTo ?? '/';
+  const browserFallback = browserState?.returnTo === '/'
+    ? browserDestination(browserReturnTo, getAuthSession(request)?.user)
+    : browserReturnTo;
   const isMobileStateAttempt = state?.startsWith('mobile:') ?? false;
   const storedState = getOauthState(request);
   const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
 
-  if (!code || !state || (mobileState
-      ? !isMobileAuthStateValid(state, storedState)
-      : !isOauthStateValid(state, storedState))) {
+  const validState = mobileState
+    ? isMobileAuthStateValid(state, storedState)
+    : isOauthStateValid(state, storedState);
+  if (!code || !validState) {
     if (isMobileStateAttempt) {
       return redirectToMobileAuthError('google_invalid_state');
     }
 
     console.warn('[google_auth] invalid_state');
-    return redirectAfterGoogleAuth(request);
+    // A stale callback must leave any newer login attempt's state cookie intact.
+    return redirectAfterGoogleAuth(request, browserFallback, { clearState: validState });
   }
 
   const rateLimitResponse = await enforceApiRateLimit(request, {
@@ -118,7 +140,7 @@ export async function GET(request: Request) {
       return redirectToMobileAuthError('google_token_exchange_failed');
     }
 
-    return redirectAfterGoogleAuth(request);
+    return redirectAfterGoogleAuth(request, browserFallback);
   }
 
   const tokenJson = (await tokenResponse.json().catch(() => null)) as
@@ -145,7 +167,7 @@ export async function GET(request: Request) {
       );
     }
 
-    return redirectAfterGoogleAuth(request);
+    return redirectAfterGoogleAuth(request, browserFallback);
   }
 
   let userInfoResponse: Response;
@@ -234,5 +256,5 @@ export async function GET(request: Request) {
   }
 
   const sessionCookie = createSessionCookie(registeredUser);
-  return redirectAfterGoogleAuth(request, sessionCookie, browserReturnTo);
+  return redirectAfterGoogleAuth(request, browserDestination(browserReturnTo, registeredUser), { sessionCookie });
 }
