@@ -155,7 +155,7 @@ export function ListingContactActions({
       )}
 
       <FloatingActionNotice message={message} open={Boolean(message)}
-        onDismiss={() => setMessage('')} durationMs={0}
+        onDismiss={() => setMessage('')}
         tone={message.startsWith('تم') ? 'success' : 'danger'} />
     </div>
   );

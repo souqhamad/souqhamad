@@ -143,7 +143,7 @@ test('database image cleanup survives Cloudflare refusal, restarts and cascading
   };
   try {
     await prisma.user.create({ data: { id: sellerId, email: `${sellerId}@example.test` } });
-    const listing = await prisma.listing.create({ data: { sellerId, category: 'furniture', title: 'Cleanup fixture', compliance: {} } });
+    const listing = await prisma.listing.create({ data: { status: 'draft', sellerId, category: 'furniture', title: 'Cleanup fixture', compliance: {} } });
     const url = `https://test-images.example.invalid/listings/2026/10/${imageId}.jpg`;
     await prisma.listingImage.create({ data: { id: imageId, listingId: listing.id, originalUrl: url, displayUrl: url, thumbnailUrl: url, qualityScore: 100, status: 'approved', isPrimary: true } });
     const removed = await deleteListingImageForSeller(listing.id, sellerId, imageId);
@@ -395,7 +395,7 @@ test('database manual title category and option survive save, description edits 
   t.mock.method(marketplaceTextAnalyzer, 'peek', () => conflicting);
   const classify = t.mock.method(listingCategoryClassifier, 'suggest', async () => { throw new Error('Do not reclassify an accepted manual category'); });
   try {
-    const listing = await repository.createListingDraft(seller, { category: 'watches_accessories', autoCategory: false,
+    const listing = await repository.createHistoricalListingForTests(seller, { category: 'watches_accessories', autoCategory: false,
       title: 'نظارة شمسية', description: 'النظارة للبيع والحاسب المذكور ليس للبيع.',
       attributes: { marketplaceCategoryOption: 'eyewear' } });
     const saved = await prisma.listing.findUniqueOrThrow({ where: { id: listing.id } });
@@ -470,7 +470,7 @@ test('database advisory review survives shared reads and closes only after a hum
   }
 });
 
-test('database concurrent chat draft replays create one draft and one advisory alert without customer reports', async t => {
+test('database concurrent confirmed submissions create one record without model calls or reviews', async t => {
   if (!shouldRunDatabaseIntegration()) {
     t.skip('Set DATABASE_URL and run pnpm test:db:integration to exercise a real database.');
     return;
@@ -478,24 +478,25 @@ test('database concurrent chat draft replays create one draft and one advisory a
   const { prisma } = await import('@/lib/db/prisma');
   const repository = await import('@/agent/marketplace/repository');
   const suffix = crypto.randomUUID();
-  const seller = { id: `draft-replay-${suffix}`, email: `draft-replay-${suffix}@example.test` };
-  const assessed = textAnalysis({ compliance: { decision: 'block', reasons: ['review_fixture'], shariaSensitive: false } });
-  t.mock.method(marketplaceTextAnalyzer, 'analyze', async () => assessed);
-  t.mock.method(marketplaceTextAnalyzer, 'peek', () => assessed);
+  const seller = { id: `submission-replay-${suffix}`, email: `submission-replay-${suffix}@example.test` };
+  const analyze = t.mock.method(marketplaceTextAnalyzer, 'analyze', async () => {
+    throw new Error('Publication must not ask a model to create a listing');
+  });
   const previous = process.env.SMARTSTORE_MARKETPLACE_STORE;
   process.env.SMARTSTORE_MARKETPLACE_STORE = 'database';
   try {
-    const input = { category: 'other', title: 'Concurrent draft' };
-    const results = await Promise.all(Array.from({ length: 4 }, () => repository.createListingDraft(seller, input, { idempotencyKey: suffix, modelReview: true })));
+    const input = { category: 'other', title: 'Concurrent submission', description: 'A local test listing', city: 'Riyadh', price: 100 };
+    const results = await Promise.all(Array.from({ length: 4 }, () => repository.createListingSubmission(seller, input, 0, suffix)));
     assert.equal(new Set(results.map(item => item.id)).size, 1);
-    assert.ok(results.every(item => item.status === 'draft' && item.compliance.decision === 'allow'));
+    assert.ok(results.every(item => item.status === 'submitting' && item.compliance.decision === 'allow'));
     assert.equal(await prisma.listing.count({ where: { sellerId: seller.id } }), 1);
     const listingId = results[0].id;
-    assert.equal(await prisma.adminAuditLog.count({ where: { targetType: 'ModelReview', targetId: listingId } }), 1);
+    assert.equal(await prisma.adminAuditLog.count({ where: { targetType: 'ModelReview', targetId: listingId } }), 0);
     assert.equal(await prisma.report.count({ where: { listingId } }), 0);
-    const replay = await repository.createListingDraft(seller, { ...input, title: 'Different model wording' }, { idempotencyKey: suffix, modelReview: true });
+    const replay = await repository.createListingSubmission(seller, { ...input, title: 'Different retry wording' }, 0, suffix);
     assert.equal(replay.id, listingId);
     assert.equal(replay.title, input.title);
+    assert.equal(analyze.mock.callCount(), 0);
   } finally {
     await prisma.listing.deleteMany({ where: { sellerId: seller.id } });
     await prisma.user.deleteMany({ where: { id: seller.id } });
@@ -517,7 +518,7 @@ test('future first-publication timestamps survive concurrent publish, edits and 
   const { prisma } = await import('@/lib/db/prisma');
   try {
     const repository = await import('@/agent/marketplace/repository');
-    const listing = await repository.createListingDraft(seller, { category: 'other', title: 'Desk' });
+    const listing = await repository.createHistoricalListingForTests(seller, { category: 'other', title: 'Desk' });
     assert.equal(listing.firstPublicationTracked, true);
     assert.equal(listing.firstPublishedAt, undefined);
     await prisma.listingImage.create({ data: {
@@ -589,7 +590,7 @@ test('database listing reports remain unique under concurrent requests', async (
   let listingId: string | undefined;
   try {
     const repository = await import('@/agent/marketplace/repository');
-    const listing = await repository.createListingDraft(seller, { category: 'other', title: 'Desk' });
+    const listing = await repository.createHistoricalListingForTests(seller, { category: 'other', title: 'Desk' });
     listingId = listing.id;
     await prisma.listing.update({ where: { id: listing.id }, data: { status: 'published' } });
     await prisma.user.upsert({ where: { id: buyer }, update: {}, create: { id: buyer, email: `${buyer}@smartstore.local` } });
@@ -639,7 +640,7 @@ test('database image writes keep listing images within the hard limit under conc
       import('@/lib/db/prisma'),
       import('@/agent/marketplace/repository'),
     ]);
-    const listing = await repository.createListingDraft(seller, {
+    const listing = await repository.createHistoricalListingForTests(seller, {
       category: 'cars',
       title: 'DB integration image limit listing',
       description: 'Synthetic listing used by the optional database integration test.',
@@ -718,7 +719,7 @@ test('database favorite toggles keep the counter consistent under concurrency', 
       import('@/lib/db/prisma'),
       import('@/agent/marketplace/repository'),
     ]);
-    const listing = await repository.createListingDraft(seller, {
+    const listing = await repository.createHistoricalListingForTests(seller, {
       category: 'cars',
       title: 'DB integration favorite race listing',
       description: 'Synthetic listing used by the optional favorite race test.',

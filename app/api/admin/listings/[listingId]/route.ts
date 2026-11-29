@@ -2,7 +2,7 @@ import { assertStaffMutationAccess, withStaffMutationProtection } from '@/lib/au
 import type { Listing, ListingImage } from '@prisma/client';
 import { z } from 'zod';
 import { InvalidMarketplaceCategoryOptionError, marketplaceCategoryOptionAttribute, mergeMarketplaceCategoryAttributes } from '@/lib/marketplace/category-options';
-import { isMarketplaceCategory } from '@/lib/marketplace/categories';
+import { isMarketplaceCategory, marketplaceCategoryUsesCondition } from '@/lib/marketplace/categories';
 import { marketplaceCarModelAttribute } from '@/lib/marketplace/car-models';
 import { marketplaceAmountSchema } from '@/lib/marketplace/amounts';
 import { withEvidenceProtection } from '@/agent/marketplace/evidence';
@@ -34,7 +34,7 @@ const adminListingUpdateSchema = z.object({
   city: z.string().min(2).max(80).nullable().optional(),
   condition: z.enum(['new', 'used', 'like_new', 'damaged']).nullable().optional(),
   status: z
-    .enum(['draft', 'pending', 'published', 'paused', 'sold', 'rejected', 'deleted'])
+    .enum(['pending', 'published', 'paused', 'sold', 'rejected', 'deleted'])
     .optional(),
 });
 
@@ -155,6 +155,12 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
       return { response: Response.json({ error: 'listing_changed' }, { status: 409 }) };
     }
 
+    if (existing.status === 'submitting' &&
+      parsed.data.status !== 'deleted' && parsed.data.status !== 'rejected') {
+      return { response: Response.json({ error: 'listing_submission_in_progress',
+        message: 'انتظر اكتمال إرسال الإعلان قبل تعديله.' }, { status: 409 }) };
+    }
+
     if (parsed.data.category && parsed.data.category !== existing.category && !isMarketplaceCategory(parsed.data.category)) {
       return { response: Response.json({ error: 'invalid_category', message: 'اختر تصنيفًا من القائمة.' }, { status: 400 }) };
     }
@@ -179,13 +185,16 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
       if (error instanceof InvalidMarketplaceCategoryOptionError) return { response: Response.json({ error: 'invalid_category_option', message: error.message }, { status: 400 }) };
       throw error;
     }
+    const category = parsed.data.category ?? existing.category;
+    const condition = marketplaceCategoryUsesCondition(category, attributes[marketplaceCategoryOptionAttribute])
+      ? 'condition' in parsed.data ? parsed.data.condition ?? null : existing.condition
+      : null;
     const nextListing = {
-      category: parsed.data.category ?? existing.category,
+      category,
       title: parsed.data.title ?? existing.title,
       description: parsed.data.description ?? existing.description,
       city: 'city' in parsed.data ? parsed.data.city : existing.city,
-      condition:
-        'condition' in parsed.data ? parsed.data.condition : existing.condition,
+      condition,
       attributes,
     };
     const contentChanged = ['category', 'categoryOption', 'carModel', 'title', 'description', 'city', 'condition'].some(
@@ -196,12 +205,7 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
       : null;
     const priceMode =
       'priceMode' in parsed.data ? parsed.data.priceMode : existing.priceMode;
-    const price =
-      'price' in parsed.data
-        ? priceMode
-          ? null
-          : parsed.data.price
-        : undefined;
+    const price = priceMode === 'bid' ? null : parsed.data.price;
 
     if (parsed.data.status) {
       await recordDatabaseFirstPublication(tx, listingId, parsed.data.status);
@@ -214,14 +218,14 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
         title: parsed.data.title,
         description: parsed.data.description,
         city: 'city' in parsed.data ? parsed.data.city : undefined,
-        condition:
-          'condition' in parsed.data ? parsed.data.condition ?? null : undefined,
+        condition,
         price,
         priceMode,
         status: parsed.data.status,
+        submissionImageCount: parsed.data.status ? null : undefined,
         searchText: contentChanged ? buildSearchText(nextListing) : undefined,
         compliance: parsed.data.status
-          ? { ...(compliance ?? existing.compliance as Record<string, unknown>), humanDecision: ['published', 'draft'].includes(parsed.data.status) ? 'allow' : 'block', decision: ['published', 'draft'].includes(parsed.data.status) ? 'allow' : (compliance?.decision ?? 'allow') }
+          ? { ...(compliance ?? existing.compliance as Record<string, unknown>), humanDecision: parsed.data.status === 'published' ? 'allow' : 'block', decision: parsed.data.status === 'published' ? 'allow' : (compliance?.decision ?? 'allow') }
           : compliance ? { ...compliance, ...((existing.compliance as Record<string, unknown>).humanDecision === 'block' ? { humanDecision: 'block', decision: (existing.compliance as { decision?: string }).decision ?? compliance.decision } : {}) } : undefined,
       },
     });
@@ -270,7 +274,7 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
       nextStatus === 'published' ||
       nextStatus === 'paused' ||
       nextStatus === 'sold' ||
-      nextStatus === 'deleted',
+      (nextStatus === 'deleted' && existing.status !== 'submitting'),
     includeAdmins: true,
     userIds: [updated.sellerId],
   };

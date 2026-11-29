@@ -3,7 +3,7 @@ import test from 'node:test';
 import { Prisma } from '@prisma/client';
 import { getMarketplaceTitleTerms, matchesMarketplaceTitle, marketplaceTitleSearchPredicate, normalizeMarketplaceTitle } from '@/lib/marketplace/title-search';
 import { marketplaceTextAnalyzer } from '@/agent/marketplace/text-understanding';
-import { createListingDraft, listPublicMarketplaceListings, setListingStatusForSeller } from '@/agent/marketplace/store';
+import { createHistoricalListingForTests as createListingDraft, listPublicMarketplaceListings, setListingStatusForSeller } from '@/agent/marketplace/store';
 import { listPublicMarketplaceListings as listPublicFromRepository } from '@/agent/marketplace/repository';
 import { prisma } from '@/lib/db/prisma';
 import { GET } from '@/app/api/marketplace/listings/route';

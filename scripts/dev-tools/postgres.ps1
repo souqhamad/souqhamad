@@ -235,7 +235,7 @@ switch ($Action) {
                 'tests/db-integration.test.ts' 'tests/evidence-db-integration.test.ts' `
                 'tests/repository-profile-preservation.db-integration.test.ts' `
                 'tests/account-integrity.db-integration.test.ts' `
-                'tests/listing-partial-edits.db-integration.test.ts' `
+                'tests/listing-partial-edits.db-integration.test.ts', 'tests/listing-submission.db-integration.test.ts' `
                 'tests/listing-similar-cards.db-integration.test.ts' `
                 'tests/search-indexes.db-integration.test.ts' `
                 'tests/image-recovery-cleanup.db-integration.test.ts' `

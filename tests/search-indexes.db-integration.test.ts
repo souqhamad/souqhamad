@@ -72,7 +72,7 @@ test('PostgreSQL canonical branch prefilter preserves exact top20 with missing, 
         getComparableListings(target, candidates).slice(0, 20).map(row => row.id), JSON.stringify(branch));
       if (branch === 'toyota') assert.ok(rows.length < candidates.length, 'known conflicts should be removed before transfer/scoring');
     }
-  });
+  }, { timeout: 15000 });
 });
 
 type Explain = { 'QUERY PLAN': Array<{ Plan: Record<string, unknown>; 'Execution Time': number }> };

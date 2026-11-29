@@ -7,14 +7,12 @@ import { getHomeBrowseKey } from '@/lib/marketplace/home-browse-state';
 import { getMarketplaceCarModel, getMarketplaceCarModels, marketplaceCarModelAttribute as modelAttr, marketplaceCarModelsByBrand } from '@/lib/marketplace/car-models';
 import { getListingCarModel, getMarketplaceCategoryOptions, marketplaceCategoryOptionAttribute as brandAttr, mergeMarketplaceCategoryAttributes, InvalidMarketplaceCategoryOptionError } from '@/lib/marketplace/category-options';
 import { publicListingFiltersSql } from '@/lib/marketplace/title-search';
-import { GET, POST } from '@/app/api/marketplace/listings/route';
-import { PATCH } from '@/app/api/marketplace/listings/[listingId]/route';
+import { GET } from '@/app/api/marketplace/listings/route';
 import { GET as adminGet } from '@/app/api/admin/listings/route';
 import { PATCH as adminPatch } from '@/app/api/admin/listings/[listingId]/route';
-import { createMarketplaceTools } from '@/agent/tools/marketplace';
 import { marketplaceTextAnalyzer } from '@/agent/marketplace/text-understanding';
 import { createListingCategoryClassifier, parseListingCategoryModelOutput } from '@/agent/marketplace/listing-category-model';
-import { createListingDraft, getListing, listPublicMarketplaceListings, resetMarketplaceStoreForTests, setListingStatusForSeller, updateListingForSeller } from '@/agent/marketplace/store';
+import { createHistoricalListingForTests as createListingDraft, listPublicMarketplaceListings, resetMarketplaceStoreForTests, setListingStatusForSeller, updateListingForSeller } from '@/agent/marketplace/store';
 import { mockAllowedTextAnalysis, textAnalysis } from './helpers/text-understanding';
 
 beforeEach(t => {
@@ -107,35 +105,6 @@ test('public search combines car, brand, title, city and pagination without a mo
   assert.ok(sql.values.includes(modelAttr));
   assert.ok(sql.values.includes(malicious));
   assert.ok(!sql.text.includes(malicious));
-});
-
-test('seller HTTP writes and Hamad drafts use the same validated car catalog without changing ownership or publishing', async () => {
-  const seller = { id: 'car-model-owner', email: 'cars@example.test' };
-  const request = (method: string, body: unknown, actor = seller) => new Request('https://example.test/api/marketplace/listings', {
-    method, headers: { 'Content-Type': 'application/json', Cookie: createSessionCookie(actor).split(';')[0] }, body: JSON.stringify(body),
-  });
-  const created = await POST(request('POST', { category: 'cars', title: 'تويوتا كامري', attributes: { [brandAttr]: 'toyota', [modelAttr]: 'camry' } }));
-  assert.equal(created.status, 201);
-  const { listing } = await created.json();
-  const context = { params: Promise.resolve({ listingId: listing.id }) };
-  assert.equal((await PATCH(request('PATCH', { attributes: { [modelAttr]: 'patrol' } }), context)).status, 400);
-  assert.equal(getListingCarModel(getListing(listing.id)!)?.id, 'camry');
-  assert.equal((await PATCH(request('PATCH', { attributes: { [modelAttr]: 'corolla' } }, { id: 'other', email: 'other@example.test' }), context)).status, 404);
-  assert.equal((await PATCH(request('PATCH', { attributes: { [modelAttr]: null } }), context)).status, 200);
-  assert.equal(getListingCarModel(getListing(listing.id)!), undefined);
-  const tools = createMarketplaceTools({ issuedAt: 1, expiresAt: 9999999999, user: seller });
-  const create = tools.createListingDraft.execute as unknown as (input: Record<string, unknown>, context: object) => Promise<{ status: string; listing?: { id: string; category: string; attributes: Record<string, unknown> } }>;
-  assert.equal((await create({ category: 'cars', categoryOption: 'toyota', carModel: 'patrol', title: 'سيارة' }, {})).status, 'invalid_category_option');
-  const saved = await create({ category: 'cars', categoryOption: 'nissan', carModel: 'patrol', title: 'نيسان باترول' }, {});
-  assert.equal(saved.status, 'draft_created');
-  assert.equal(getListingCarModel(saved.listing!)?.id, 'patrol');
-  assert.equal(getListing(saved.listing!.id)?.status, 'draft');
-  const edit = tools.updateListing.execute as unknown as (input: Record<string, unknown>, context: object) => Promise<{ status: string; listing?: { category: string; attributes: Record<string, unknown> } }>;
-  const changed = await edit({ listingId: saved.listing!.id, carModel: 'sunny' }, {});
-  assert.equal(changed.status, 'updated');
-  assert.equal(getListingCarModel(changed.listing!)?.id, 'sunny');
-  assert.ok(!('publishListing' in tools));
-  assert.ok(!('searchMarketplaceListings' in tools));
 });
 
 test('classification returns only a car model belonging to the suggested brand, without guessing absent choices', async t => {

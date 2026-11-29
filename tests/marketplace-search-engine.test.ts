@@ -8,7 +8,7 @@ import {
 } from '@/agent/marketplace/ranking-engine';
 import { parseStructuredSearchIntent } from '@/agent/marketplace/structured-search-intent';
 import {
-  createListingDraft,
+  createHistoricalListingForTests as createListingDraft,
   publishListing,
   resetMarketplaceStoreForTests,
   type ListingRecord,

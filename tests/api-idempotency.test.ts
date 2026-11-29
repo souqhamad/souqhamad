@@ -5,7 +5,7 @@ import { PATCH as updateCommission } from '@/app/api/marketplace/commissions/[co
 import { POST as sendConversationMessage } from '@/app/api/marketplace/conversations/[conversationId]/route';
 import { POST as createConversation } from '@/app/api/marketplace/conversations/route';
 import {
-  createListingDraft,
+  createHistoricalListingForTests as createListingDraft,
   listSellerCommissions,
   publishListing,
   setListingStatusForSeller,

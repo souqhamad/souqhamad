@@ -4,23 +4,12 @@ import { getAuthSession } from '@/lib/auth/session';
 import { prisma } from '@/lib/db/prisma';
 import { noStoreHeaders } from '@/lib/api/no-store';
 import { createPaginationMeta, parsePaginationFromRequest } from '@/lib/pagination';
-import { isMarketplaceCategory } from '@/lib/marketplace/categories';
-import { getMarketplaceCategoryOption, marketplaceCategoryOptionAttribute } from '@/lib/marketplace/category-options';
+import { isMarketplaceCategory, marketplaceCategoryUsesCondition } from '@/lib/marketplace/categories';
+import { getListingCategoryOption, getMarketplaceCategoryOption, marketplaceCategoryOptionAttribute } from '@/lib/marketplace/category-options';
 import { getMarketplaceCarModel, marketplaceCarModelAttribute } from '@/lib/marketplace/car-models';
+import { readListingPrice } from '@/lib/marketplace/amounts';
 
 export const dynamic = 'force-dynamic';
-
-function decimalToListingPrice(price: unknown, priceMode?: string | null) {
-  if (priceMode === 'bid' || priceMode === 'negotiable') {
-    return priceMode;
-  }
-
-  if (price && typeof price === 'object' && 'toNumber' in price) {
-    return (price as { toNumber: () => number }).toNumber();
-  }
-
-  return typeof price === 'number' ? price : null;
-}
 
 function mapListing(listing: {
   id: string;
@@ -50,10 +39,10 @@ function mapListing(listing: {
     attributes: listing.attributes,
     title: listing.title,
     description: listing.description,
-    price: decimalToListingPrice(listing.price, listing.priceMode),
+    price: readListingPrice(listing.price, listing.priceMode) ?? null,
     priceMode: listing.priceMode,
     city: listing.city,
-    condition: listing.condition,
+    condition: marketplaceCategoryUsesCondition(listing.category, getListingCategoryOption(listing)?.id) ? listing.condition : null,
     status: listing.status,
     views: listing.views,
     messageCount: listing.messageCount,

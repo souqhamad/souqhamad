@@ -82,6 +82,7 @@ const child = spawn(
     env: {
       ...process.env,
       CI: '1',
+      NODE_ENV: 'test',
       DEEPSEEK_API_KEY: 'test-model-placeholder',
       // Stores use the test lifecycle to disable persistence between test cases.
       npm_lifecycle_event: 'test',

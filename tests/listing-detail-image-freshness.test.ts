@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { GET } from '@/app/api/marketplace/listings/[listingId]/route';
-import { addListingImageForSeller, createListingDraft, deleteListingImageForSeller, publishListing, setListingStatusForSeller } from '@/agent/marketplace/store';
+import { addListingImageForSeller, createHistoricalListingForTests as createListingDraft, deleteListingImageForSeller, publishListing, setListingStatusForSeller } from '@/agent/marketplace/store';
 import { getOrSetPublicJsonCache } from '@/lib/api/public-json-cache';
 import { mockAllowedTextAnalysis } from './helpers/text-understanding';
 

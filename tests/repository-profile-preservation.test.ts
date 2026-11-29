@@ -3,7 +3,7 @@ import test, { type TestContext } from 'node:test';
 import type { Prisma } from '@prisma/client';
 
 import { PATCH as updateProfile } from '@/app/api/account/profile/route';
-import { createListingDraft, rateSeller, toggleSellerFollow } from '@/agent/marketplace/repository';
+import { createHistoricalListingForTests as createListingDraft, rateSeller, toggleSellerFollow } from '@/agent/marketplace/repository';
 import { createSignedSession, type AuthSessionUser } from '@/lib/auth/session';
 import { prisma } from '@/lib/db/prisma';
 import { mockAllowedTextAnalysis } from './helpers/text-understanding';

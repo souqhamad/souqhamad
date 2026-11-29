@@ -83,7 +83,7 @@ test('legacy image delivery journals planned bytes, seals attachment, and recove
   const receiptFor = async (url: string) => prisma.imageObjectCleanup.findFirstOrThrow({ where: { urls: { has: url } } });
   try {
     await prisma.user.create({ data: seller });
-    const listing = await prisma.listing.create({ data: { sellerId: seller.id, title: 'Isolated delivery', category: 'furniture', compliance: {} } });
+    const listing = await prisma.listing.create({ data: { status: 'draft', sellerId: seller.id, title: 'Isolated delivery', category: 'furniture', compliance: {} } });
 
     await t.test('remote commit with a lost response and failed cleanup remains durably retryable', async () => {
       loseDisplayResponse = true;
@@ -129,7 +129,7 @@ test('legacy image delivery journals planned bytes, seals attachment, and recove
       ]);
       assert.notEqual(one.displayUrl, two.displayUrl);
       const images = [makeImage(listing.id, id, one), makeImage(listing.id, id, two)];
-      await Promise.all(images.map(image => addListingImageForSeller(listing.id, seller.id, image, { draftOnly: true })));
+      await Promise.all(images.map(image => addListingImageForSeller(listing.id, seller.id, image)));
       const saved = await prisma.listingImage.findUniqueOrThrow({ where: { id } });
       const loser = images.find(image => image.displayUrl !== saved.displayUrl)!;
       const job = await receiptFor(loser.displayUrl);

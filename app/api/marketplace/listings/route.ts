@@ -1,14 +1,16 @@
-import { marketplaceAmountSchema } from '@/lib/marketplace/amounts';
+import { listingPriceModeSchema, listingPriceSchema, marketplaceAmountSchema, validListingPriceMode } from '@/lib/marketplace/amounts';
 import { z } from 'zod';
 
 import {
-  createListingDraft,
+  createListingSubmission,
+  createManualListingDraft,
   listPublicMarketplaceListings,
 } from '@/agent/marketplace/repository';
 import {
   getMaxListingsPerSeller,
   isListingLimitReachedError,
 } from '@/agent/marketplace/listing-limits';
+import { getMaxListingImagesPerListing } from '@/agent/marketplace/listing-image-limits';
 import { reserveIdempotencyKey } from '@/lib/api/idempotency';
 import { noStoreHeaders } from '@/lib/api/no-store';
 import { enforceApiRateLimit } from '@/lib/api/rate-limit';
@@ -18,6 +20,7 @@ import { parsePaginationFromRequest, publicMarketplacePaginationOptions } from '
 import { marketplaceCategoryIds } from '@/lib/marketplace/categories';
 import { getMarketplaceCategoryOption, InvalidMarketplaceCategoryOptionError } from '@/lib/marketplace/category-options';
 import { getMarketplaceCarModel } from '@/lib/marketplace/car-models';
+import { hasLegacyManualRequestHeaders } from '@/lib/marketplace/legacy-manual-request';
 import { sortPreferenceSchema } from '@/agent/marketplace/structured-search-intent';
 
 export const dynamic = 'force-dynamic';
@@ -40,18 +43,32 @@ const publicSearchSchema = z.object({
   sort: sortPreferenceSchema.optional(),
 }).refine(value => !value.categoryOption || Boolean(value.category && getMarketplaceCategoryOption(value.category, value.categoryOption)), { message: 'invalid_category_option' })
   .refine(value => !value.carModel || Boolean(value.category === 'cars' && value.categoryOption && getMarketplaceCarModel(value.categoryOption, value.carModel)), { message: 'invalid_car_model' });
-const createListingSchema = z.object({
-  autoCategory: z.boolean().optional(),
-  category: z.enum(marketplaceCategoryIds).optional(),
-  title: z.string().min(2).max(140).optional(),
-  description: z.string().min(2).max(4000).optional(),
-  price: z
-    .union([marketplaceAmountSchema, z.enum(['bid', 'negotiable'])])
-    .optional(),
-  city: z.string().min(2).max(80).optional(),
+const listingFields = z.object({
+  category: z.enum(marketplaceCategoryIds),
+  title: z.string().trim().min(2).max(140),
+  description: z.string().trim().min(2).max(4000),
+  price: listingPriceSchema,
+  priceMode: listingPriceModeSchema,
+  city: z.string().trim().min(2).max(80),
   condition: z.enum(['new', 'used', 'like_new', 'damaged']).optional(),
   attributes: z.record(z.string(), z.unknown()).optional(),
 });
+const imageCountSchema = z.number().int().nonnegative();
+const createListingSchema = z.discriminatedUnion('action', [
+  z.strictObject({
+    ...listingFields.shape,
+    price: z.union([marketplaceAmountSchema, z.literal('bid')]),
+    action: z.literal('publish'),
+    imageCount: imageCountSchema,
+  }),
+  z.strictObject({
+    ...listingFields.partial().shape,
+    action: z.literal('save_draft'),
+    imageCount: imageCountSchema.default(0),
+  }),
+]).refine(validListingPriceMode, { path: ['price'], message: 'negotiable_price_requires_amount' });
+const legacyCreateListingSchema = z.strictObject(listingFields.omit({ priceMode: true }).partial().shape)
+  .transform(fields => ({ ...fields, action: 'save_draft' as const, imageCount: 0 }));
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
@@ -110,7 +127,7 @@ export async function POST(request: Request) {
     return Response.json(
       {
         error: 'auth_required',
-        message: 'Sign-in is required to create a listing draft.',
+        message: 'Sign-in is required to submit a listing.',
       },
       { status: 401 },
     );
@@ -144,7 +161,9 @@ export async function POST(request: Request) {
     return Response.json({ error: 'invalid_json' }, { status: 400 });
   }
 
-  const parsed = createListingSchema.safeParse(payload);
+  const legacy = payload !== null && typeof payload === 'object' &&
+    !Object.hasOwn(payload, 'action') && hasLegacyManualRequestHeaders(request, session.user.id);
+  const parsed = legacy ? legacyCreateListingSchema.safeParse(payload) : createListingSchema.safeParse(payload);
 
   if (!parsed.success) {
     return Response.json(
@@ -153,8 +172,20 @@ export async function POST(request: Request) {
     );
   }
 
+  const { action, imageCount, ...fields } = parsed.data;
+  if (!legacy && action === 'save_draft' && !imageCount && fields.price === undefined &&
+    !fields.title && !fields.description && !fields.category && !fields.city) {
+    return Response.json({ error: 'empty_listing_draft',
+      message: 'أضف بعض التفاصيل أو اختر صورة قبل حفظ المسودة.' }, { status: 400 });
+  }
+
+  const maxImages = getMaxListingImagesPerListing();
+  if (imageCount > maxImages) {
+    return Response.json({ error: 'listing_image_limit_reached', maxImages }, { status: 400 });
+  }
+
   const idempotency = await reserveIdempotencyKey(request, {
-    namespace: 'listing_create',
+    namespace: legacy ? 'listing_create' : action === 'save_draft' ? 'manual_listing_draft' : 'listing_submission',
     actorKey: session.user.id,
   });
 
@@ -162,15 +193,13 @@ export async function POST(request: Request) {
     return idempotency.response;
   }
 
-  let listing: Awaited<ReturnType<typeof createListingDraft>>;
+  let listing: Awaited<ReturnType<typeof createListingSubmission>>;
 
   try {
-    const { category, autoCategory, ...details } = parsed.data;
-    listing = await createListingDraft(session.user, {
-      ...details,
-      category: category ?? '',
-      autoCategory: category ? autoCategory : undefined,
-    }, { idempotencyKey: idempotency?.operationKey });
+    const listingData = parsed.data;
+    listing = listingData.action === 'save_draft'
+      ? await createManualListingDraft(session.user, { ...fields, category: fields.category ?? '' }, idempotency?.operationKey)
+      : await createListingSubmission(session.user, listingData, imageCount, idempotency?.operationKey);
   } catch (error) {
     if (error instanceof InvalidMarketplaceCategoryOptionError) {
       await idempotency?.abandon();

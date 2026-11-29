@@ -1,23 +1,15 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { getListing } from './repository';
 
-import type { ModelMessage } from 'ai';
 import { incrementRuntimeCounter } from '@/lib/observability/runtime-metrics';
 
-import { analyzeImageQuality } from './image-quality';
 import {
   createListingImageVariants,
-  createSanitizedListingImageOriginal,
 } from './listing-image-variants';
 import { createListingImageDeliveryUrls } from './listing-image-delivery';
 import { verifyListingImageDelivery } from './listing-image-readiness';
-import {
-  defaultMaxListingImages,
-  getMaxListingImagesPerListing,
-} from './listing-image-limits';
 import { deleteListingObject, storeListingObject, type ListingObjectStoragePlan } from './object-storage';
 import { discardPreparedListingImageDelivery, prepareListingImageDelivery } from './prepared-image-delivery';
-import { addListingImageForSeller, getListing } from './repository';
-import type { ListingImage, ImageContentReviewStatus } from './types';
+import type { ListingImage } from './types';
 
 const supportedMimeTypes = new Set([
   'image/jpeg',
@@ -36,35 +28,6 @@ export type UploadedListingImage = {
   thumbnailMediaType?: string;
   thumbnailFileName?: string;
 };
-
-type ModelImageFilePart = {
-  type: 'file';
-  mediaType: string;
-  data?: unknown;
-  filename?: unknown;
-};
-
-function isModelImageFilePart(part: unknown): part is ModelImageFilePart {
-  return (
-    typeof part === 'object' &&
-    part !== null &&
-    (part as ModelImageFilePart).type === 'file' &&
-    typeof (part as ModelImageFilePart).mediaType === 'string' &&
-    (part as ModelImageFilePart).mediaType.startsWith('image/')
-  );
-}
-
-function toBytes(data: unknown) {
-  if (data instanceof Uint8Array) {
-    return data;
-  }
-
-  if (data instanceof ArrayBuffer) {
-    return new Uint8Array(data);
-  }
-
-  return null;
-}
 
 export function createPersistentImageDataUrl(
   data: Uint8Array,
@@ -119,45 +82,6 @@ export async function createPersistentListingImageUrl({
   return createPersistentImageDataUrl(data, mediaType);
 }
 
-export function extractLatestUploadedListingImages(
-  messages: ModelMessage[],
-  maxImages = defaultMaxListingImages,
-) {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-
-    if (message.role !== 'user') {
-      continue;
-    }
-    if (!Array.isArray(message.content)) return [];
-
-    const images: UploadedListingImage[] = [];
-    const parts = message.content as unknown[];
-
-    for (const part of parts) {
-      if (!isModelImageFilePart(part)) {
-        continue;
-      }
-
-      const data = toBytes(part.data);
-
-      if (!data || !supportedMimeTypes.has(part.mediaType)) {
-        continue;
-      }
-
-      images.push({
-        data,
-        mediaType: part.mediaType,
-        fileName: typeof part.filename === 'string' ? part.filename : undefined,
-      });
-    }
-
-    return images.slice(0, maxImages);
-  }
-
-  return [];
-}
-
 export async function storeListingImageDelivery({
   imageId,
   variants,
@@ -166,7 +90,6 @@ export async function storeListingImageDelivery({
   imageId: string;
   original?: UploadedListingImage;
   variants: Awaited<ReturnType<typeof createListingImageVariants>>;
-  /** Deterministic chat IDs may be shared by concurrent draft retries. */
   cleanupOnFailure?: boolean;
 }) {
   const prepared = await prepareListingImageDelivery(imageId, variants);
@@ -214,124 +137,4 @@ export async function discardUnattachedListingImage(image: Pick<ListingImage, 'i
   } catch (error) {
     console.warn(`[listing_image_cleanup] failure=${error instanceof Error ? error.name : 'UnknownError'}`);
   }
-}
-
-export function getChatListingImageId(listingId: string, image: UploadedListingImage) {
-  return `chat-image-${createHash('sha256').update(listingId).update(image.data).digest('hex')}`;
-}
-
-export async function saveUploadedListingImagesForSeller({
-  listingId,
-  sellerId,
-  images,
-  contentReviewStatuses,
-  draftOnly = false,
-}: {
-  listingId: string;
-  sellerId: string;
-  images: UploadedListingImage[];
-  contentReviewStatuses?: ImageContentReviewStatus[];
-  draftOnly?: boolean;
-}) {
-  const maxImages = getMaxListingImagesPerListing();
-  const existingListing = await getListing(listingId);
-
-  if (!existingListing || existingListing.sellerId !== sellerId || (draftOnly && existingListing.status !== 'draft')) {
-    return null;
-  }
-
-  const remainingSlots = Math.max(
-    maxImages - existingListing.images.length,
-    0,
-  );
-
-  if (remainingSlots === 0) {
-    return existingListing;
-  }
-
-  let latestListing = existingListing;
-  const initialImageCount = existingListing.images.length;
-  let storageFailure: unknown;
-
-  for (const [index, uploadedImage] of images.entries()) {
-    const imageId = draftOnly ? getChatListingImageId(listingId, uploadedImage) : randomUUID();
-    if (latestListing.images.some(image => image.id === imageId)) continue;
-    if (latestListing.images.length >= maxImages) break;
-    let sanitizedOriginal: Awaited<
-      ReturnType<typeof createSanitizedListingImageOriginal>
-    >;
-    let generatedVariants: Awaited<ReturnType<typeof createListingImageVariants>>;
-
-    try {
-      sanitizedOriginal = await createSanitizedListingImageOriginal(
-        uploadedImage,
-      );
-      // Derive both delivery sizes from the sanitized WebP held in memory.
-      // Only display and thumbnail are persisted; the master is discarded.
-      generatedVariants = await createListingImageVariants(sanitizedOriginal);
-    } catch (error) {
-      const errorName = error instanceof Error ? error.name : 'UnknownError';
-      console.warn(`[listing_image_security] failure=${errorName}`);
-      continue;
-    }
-
-    let imageUrls: Awaited<ReturnType<typeof storeListingImageDelivery>>;
-    try {
-      imageUrls = await storeListingImageDelivery({ imageId, original: sanitizedOriginal, variants: generatedVariants, cleanupOnFailure: !draftOnly });
-    } catch (error) {
-      console.warn(`[listing_image_storage] failure=${error instanceof Error ? error.name : 'UnknownError'}`);
-      storageFailure = error;
-      continue;
-    }
-    if (!imageUrls) continue;
-
-    const quality = analyzeImageQuality({
-      fileName: uploadedImage.fileName,
-      mimeType: sanitizedOriginal.mediaType,
-      sizeBytes: sanitizedOriginal.data.byteLength,
-    });
-    const image: ListingImage = {
-      contentReviewStatus: contentReviewStatuses?.[index],
-      id: imageId,
-      listingId,
-      ...imageUrls,
-      isPrimary: false,
-      qualityScore: quality.qualityScore,
-      status: 'approved',
-      enhancements: quality.enhancements,
-    };
-
-    const updatedListing = await addListingImageForSeller(
-      listingId,
-      sellerId,
-      image,
-      { draftOnly },
-    ).catch(async (error: unknown) => {
-      await discardUnattachedListingImage(image);
-      throw error;
-    });
-
-    if (!updatedListing?.images.some(saved => saved.id === image.id)) {
-      await discardUnattachedListingImage(image);
-      if (!updatedListing) return null;
-      break;
-    }
-
-    const savedImage = updatedListing.images.find(saved => saved.id === image.id)!;
-    if (savedImage.originalUrl !== image.originalUrl || savedImage.displayUrl !== image.displayUrl ||
-      savedImage.thumbnailUrl !== image.thumbnailUrl) {
-      // A deterministic chat retry can observe a winner with the same logical
-      // ID and different attempt bytes. Keep the winner and retire only ours.
-      await discardUnattachedListingImage(image);
-    }
-
-    if (updatedListing) {
-      latestListing = updatedListing;
-    }
-  }
-
-  if (storageFailure && latestListing.images.length === initialImageCount) {
-    throw storageFailure;
-  }
-  return latestListing;
 }

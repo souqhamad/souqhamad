@@ -23,7 +23,7 @@ test('PostgreSQL preserves explicit clearing, unique cover selection under concu
     const proof = parseMobilePushRemovalToken(expired.removalToken, token)!;
     await deactivateMobilePushToken(token, seller, proof.registrationKey);
     assert.equal((await listActiveMobilePushTokensForUser(seller)).length, 1);
-    await prisma.listing.create({ data: { id, sellerId: seller, category: 'other', title: 'Local review fixture', description: 'Old description', city: 'Old city', price: 100,
+    await prisma.listing.create({ data: { status: 'draft', id, sellerId: seller, category: 'other', title: 'Local review fixture', description: 'Old description', city: 'Old city', price: 100,
       compliance: { decision: 'allow', reasons: [], jurisdiction: 'SA', shariaSensitive: false } } });
     await updateListingForSeller(id, seller, { description: null, city: null, price: null });
     const cleared = await prisma.listing.findUniqueOrThrow({ where: { id } });

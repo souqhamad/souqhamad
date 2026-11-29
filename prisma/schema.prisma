@@ -9,6 +9,7 @@ datasource db {
 
 enum ListingStatus {
   draft
+  submitting
   pending
   published
   paused
@@ -145,13 +146,14 @@ model Listing {
   condition     ListingCondition?
   attributes    Json              @default("{}")
   searchText    String?           @db.Text
-  status        ListingStatus     @default(draft)
+  status        ListingStatus
   compliance    Json              @default("{}")
   views         Int               @default(0)
   messageCount  Int               @default(0)
   favoriteCount Int               @default(0)
   firstPublicationTracked Boolean @default(false)
   firstPublishedAt DateTime?
+  submissionImageCount Int?
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt
 

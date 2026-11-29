@@ -2,12 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createMarketplaceTextAnalyzer, listingSemanticText, marketplaceTextAnalysisSchema, marketplaceTextAnalyzer, prepareListingUnderstanding } from '@/agent/marketplace/text-understanding';
 import { listingCategoryClassifier } from '@/agent/marketplace/listing-category-model';
-import { evaluateSaudiMarketplaceCompliance } from '@/agent/marketplace/policy';
+import { evaluateListingComplianceBestEffort, evaluateSaudiMarketplaceCompliance } from '@/agent/marketplace/policy';
 import { getMarketplaceSearchTermVariants, parseMarketplaceSearchQuery } from '@/agent/marketplace/search';
 import { getComparableListings, analyzeListingMarket } from '@/agent/marketplace/market-intelligence';
 import { analyzeImageQuality } from '@/agent/marketplace/image-quality';
-import { createListingDraft } from '@/agent/marketplace/repository';
-import { publishListing } from '@/agent/marketplace/store';
 import type { ListingRecord } from '@/agent/marketplace/store';
 import { textAnalysis } from './helpers/text-understanding';
 
@@ -44,15 +42,13 @@ test('invalid categories, errors, timeouts and oversized text do not invent anal
   assert.equal(await stalled.analyze('x'.repeat(12001)), null);
 });
 
-test('unavailable analysis raises an advisory review signal without deciding publication', async t => {
-  t.mock.method(marketplaceTextAnalyzer, 'analyze', async () => null);
-  t.mock.method(marketplaceTextAnalyzer, 'peek', () => null);
-  const draft = await createListingDraft({ id: 'semantic-outage-owner', email: 'outage@example.test' },
-    { category: 'other', title: 'Policy inspection unavailable', attributes: {} }, { modelReview: true });
-  assert.equal(draft.status, 'draft');
-  assert.equal(draft.compliance.checkStatus, 'unavailable');
-  assert.equal(draft.compliance.modelAssessment?.unavailable, true);
-  assert.equal(publishListing(draft.id)?.status, 'published');
+test('unavailable model analysis remains advisory', () => {
+  const result = evaluateListingComplianceBestEffort('Policy inspection unavailable', () => {
+    throw new Error('unavailable');
+  });
+  assert.equal(result.decision, 'allow');
+  assert.equal(result.checkStatus, 'unavailable');
+  assert.equal(result.modelAssessment?.unavailable, true);
 });
 
 test('candidate preparation gives later batches the remaining deadline instead of another full timeout', async t => {

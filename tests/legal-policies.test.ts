@@ -35,21 +35,21 @@ test('privacy distinguishes automatic title suggestions from consent to Hamad me
   assert.match(policy, /مزودي خدمة موثوقين/);
   assert.match(policy, /خدمة خارجية للذكاء الاصطناعي/);
   assert.match(policy, /دون طلب موافقة منفصلة/);
-  assert.match(policy, /إيقاف الاقتراح واختيار التصنيف يدويًا/);
+  assert.match(policy, /يمكنك اختيار التصنيف يدويًا من نموذج الإعلان/);
   assert.match(policy, /يطلب التطبيق موافقتك/);
   assert.match(policy, /في محادثة حمد/);
   assert.match(policy, /رفض المشاركة أو سحب الموافقة من حسابي/);
   assert.doesNotMatch(policy, /DeepSeek|ديب\s*سيك|Cloudinary|Render/i);
 });
 
-test('documented policy help limits Hamad to drafts and help and keeps review decisions human', () => {
+test('documented policy help limits Hamad to documented help and keeps review decisions human', () => {
   const terms = getPlatformHelp('terms').source;
   assert.strictEqual(terms, platformPolicies.terms);
   assert.match(JSON.stringify(terms), /يوفر الموقع الرسمي روابط تنزيل التطبيقات والسياسات والدعم/);
   assert.doesNotMatch(JSON.stringify(terms), /عبر الموقع وتطبيقات/);
   const role = JSON.stringify(platformPolicies.terms.sections.find(section => section.title === 'دور حمد والمراجعة'));
-  assert.match(role, /لحمد دوران فقط/);
-  assert.match(role, /مسودات إعلانات غير منشورة/);
+  assert.match(role, /يجيب حمد عن أسئلة استخدام المنصة/);
+  assert.doesNotMatch(role, /تجهيز مسودات/);
   assert.match(role, /المساعدة الموثقة/);
   assert.match(role, /البحث عن المنتجات والمقارنة والتسعير والتفاوض ليست خدمات يقدمها حمد/);
   assert.match(role, /ينفذ المستخدم النشر/);

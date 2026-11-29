@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createListingDraft, publishListing } from '@/agent/marketplace/store';
+import { createHistoricalListingForTests as createListingDraft, publishListing } from '@/agent/marketplace/store';
 import { GET, POST } from '@/app/api/marketplace/listings/[listingId]/reports/route';
 import { createSessionCookie } from '@/lib/auth/session';
 import { mockAllowedTextAnalysis } from './helpers/text-understanding';

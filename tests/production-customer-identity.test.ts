@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { Prisma } from '@prisma/client';
 
-import { createListingDraft, toggleSellerFollow } from '@/agent/marketplace/repository';
+import { createListingSubmission, toggleSellerFollow } from '@/agent/marketplace/repository';
 import { prisma } from '@/lib/db/prisma';
 import { mockDatabaseMethod } from './helpers/mock-database-method';
 
@@ -77,9 +77,9 @@ for (const actor of ['identity', 'id'] as const) {
   });
 }
 
-test('a production draft request that outlives its account never initializes it again', async t => {
+test('a production publication request that outlives its account never initializes it again', async t => {
   const database = productionDatabase(t, 'missing');
-  await assert.rejects(createListingDraft(identity, { category: 'other', autoCategory: false, title: 'Late draft' }),
+  await assert.rejects(createListingSubmission(identity, { category: 'other', title: 'Late publication' }, 0),
     (error: unknown) => error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025');
   assert.equal(database.creates(), 0);
 });

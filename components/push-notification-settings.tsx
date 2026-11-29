@@ -424,7 +424,7 @@ export function PushNotificationSettings({
         </span>
       </Button>
       <FloatingActionNotice message={notice ?? undefined} open={Boolean(notice)}
-        onDismiss={() => setNotice(null)} durationMs={0}
+        onDismiss={() => setNotice(null)}
         tone={notice?.startsWith('تم تفعيل') || notice?.startsWith('تم إيقاف') ? 'success' : 'info'} />
       </>
     );
@@ -461,7 +461,7 @@ export function PushNotificationSettings({
         </Button>
       </div>
       <FloatingActionNotice message={notice ?? undefined} open={Boolean(notice)}
-        onDismiss={() => setNotice(null)} durationMs={0}
+        onDismiss={() => setNotice(null)}
         tone={notice?.startsWith('تم تفعيل') || notice?.startsWith('تم إيقاف') ? 'success' : 'info'} />
     </section>
   );

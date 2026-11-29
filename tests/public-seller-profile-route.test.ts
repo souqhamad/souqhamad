@@ -70,9 +70,9 @@ test('guests can read a public seller profile containing only published listings
   useStore(t, 'file');
   mockAllowedTextAnalysis(t);
   const sellerId = `public-profile-${randomUUID()}`;
-  const published = store.createListingDraft({ sellerId, category: 'other', title: 'Public listing fixture' });
-  const draft = store.createListingDraft({ sellerId, category: 'other', title: 'Private draft fixture' });
-  const paused = store.createListingDraft({ sellerId, category: 'other', title: 'Paused listing fixture' });
+  const published = store.createHistoricalListingForTests({ sellerId, category: 'other', title: 'Public listing fixture' });
+  const draft = store.createHistoricalListingForTests({ sellerId, category: 'other', title: 'Private draft fixture' });
+  const paused = store.createHistoricalListingForTests({ sellerId, category: 'other', title: 'Paused listing fixture' });
   assert.equal(store.setListingStatusForSeller(published.id, sellerId, 'published')?.status, 'published');
   assert.equal(store.setListingStatusForSeller(paused.id, sellerId, 'paused')?.status, 'paused');
   assert.equal(draft.status, 'draft');
@@ -98,8 +98,8 @@ test('a missing seller or file-store seller without published listings returns 4
   const suffix = randomUUID();
   const draftSellerId = `profile-draft-only-${suffix}`;
   const pausedSellerId = `profile-paused-only-${suffix}`;
-  store.createListingDraft({ sellerId: draftSellerId, category: 'other', title: 'Unpublished profile fixture' });
-  const paused = store.createListingDraft({ sellerId: pausedSellerId, category: 'other', title: 'Paused profile fixture' });
+  store.createHistoricalListingForTests({ sellerId: draftSellerId, category: 'other', title: 'Unpublished profile fixture' });
+  const paused = store.createHistoricalListingForTests({ sellerId: pausedSellerId, category: 'other', title: 'Paused profile fixture' });
   assert.equal(store.setListingStatusForSeller(paused.id, pausedSellerId, 'paused')?.status, 'paused');
 
   for (const sellerId of [`profile-missing-${suffix}`, draftSellerId, pausedSellerId]) {

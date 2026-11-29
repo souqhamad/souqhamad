@@ -1,6 +1,6 @@
 'use client';
 
-import { type ReactNode, useEffect, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useEffectEvent, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
 
@@ -15,7 +15,6 @@ const subscribeToClient = () => () => {};
 type FloatingActionNoticeProps = {
   action?: ReactNode;
   closeLabel?: string;
-  durationMs?: number;
   message?: string;
   onDismiss: () => void;
   open: boolean;
@@ -77,7 +76,6 @@ const toneClasses: Record<
 export function FloatingActionNotice({
   action,
   closeLabel = 'إغلاق رسالة الإجراء',
-  durationMs = 10000,
   message,
   onDismiss,
   open,
@@ -92,16 +90,14 @@ export function FloatingActionNotice({
   const isRichNotice = Boolean(title || action || statusLabel);
   const isClient = useSyncExternalStore(subscribeToClient, () => true, () => false);
   const noticeRef = useOverlayViewport<HTMLDivElement>();
+  const dismiss = useEffectEvent(onDismiss);
 
   useEffect(() => {
-    if (!open || durationMs <= 0) {
-      return;
-    }
-
-    const timeoutId = window.setTimeout(onDismiss, durationMs);
-
+    if (!open || !isClient) return;
+    const duration = tone === 'danger' || tone === 'warning' ? 8000 : 4200;
+    const timeoutId = window.setTimeout(() => dismiss(), duration);
     return () => window.clearTimeout(timeoutId);
-  }, [durationMs, onDismiss, open]);
+  }, [isClient, message, open, statusLabel, title, tone]);
 
   if (!open || !isClient) {
     return null;

@@ -7,7 +7,8 @@ import { listingEditIsDirty, listingEditPatch, reconcileListingEdit, type Listin
 import { useAdminRequest } from '@/components/admin/use-admin-request';
 
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { formatMarketplaceCategory, marketplaceCategoryDefinitions } from '@/lib/marketplace/categories';
+import { formatMarketplaceCategory, marketplaceCategoryDefinitions, marketplaceCategoryUsesCondition } from '@/lib/marketplace/categories';
+import { formatPrice } from '@/lib/marketplace/listing-presentation';
 import { CategoryOptionSelect } from '@/components/category-option-select';
 import { CarModelSelect } from '@/components/car-model-select';
 import { getListingCarModel, getListingCategoryOption } from '@/lib/marketplace/category-options';
@@ -52,6 +53,7 @@ type AdminListing = {
   condition: 'new' | 'used' | 'like_new' | 'damaged' | null;
   status:
     | 'draft'
+    | 'submitting'
     | 'pending'
     | 'published'
     | 'paused'
@@ -88,6 +90,7 @@ type PendingAdminListingAction =
 const statusOptions: Array<{ value: AdminListing['status'] | 'all'; label: string }> = [
   { value: 'all', label: 'كل الحالات' },
   { value: 'draft', label: 'مسودة' },
+  { value: 'submitting', label: 'جارٍ تجهيز النشر' },
   { value: 'pending', label: 'قيد المراجعة' },
   { value: 'published', label: 'منشور' },
   { value: 'paused', label: 'موقوف' },
@@ -186,7 +189,7 @@ function AdminListingCard({
     pendingAction?.listingId === listing.id &&
     pendingAction.action === 'permanent_delete';
   const isActionPending = Boolean(pendingAction) || readOnly;
-  const isEditingDisabled = !canManageListings || isActionPending;
+  const isEditingDisabled = !canManageListings || isActionPending || listing.status === 'submitting';
 
   return (
     <article className="admin-record">
@@ -235,7 +238,7 @@ function AdminListingCard({
         <CarModelSelect id={`listing-${listing.id}-car-model`} disabled={isEditingDisabled} category={draft.category} brand={draft.categoryOption} value={draft.carModel}
           onChange={carModel => onUpdateDraft(listing.id, { carModel })} className="h-10 w-full min-w-0 rounded-md border bg-background px-3 text-sm" />
         <div className="admin-field"><span>المدينة</span><CitySelector disabled={isEditingDisabled} name={`listing-${listing.id}-city`} value={draft.city} onValueChange={(city) => onUpdateDraft(listing.id, { city })} /></div>
-        <label className="admin-field">السعر<Input disabled={isEditingDisabled} name={`listing-${listing.id}-price`} value={draft.price} onChange={(event) => onUpdateDraft(listing.id, { price: event.target.value })} placeholder="السعر" type="number" /></label>
+        {draft.priceMode !== 'bid' && <label className="admin-field">السعر بالريال السعودي<Input disabled={isEditingDisabled} name={`listing-${listing.id}-price`} value={draft.price} onChange={(event) => onUpdateDraft(listing.id, { price: event.target.value })} placeholder="السعر" type="number" /></label>}
       </div>
 
       <div className="admin-field"><label htmlFor={`listing-${listing.id}-description`}>الوصف</label><textarea
@@ -251,7 +254,7 @@ function AdminListingCard({
       /></div>
 
       <div className="grid gap-2 md:grid-cols-3">
-        <label className="admin-field">حالة المنتج<select
+        {marketplaceCategoryUsesCondition(draft.category, draft.categoryOption) && <label className="admin-field">حالة المنتج<select
           className="h-10 rounded-md border bg-background px-3 text-sm"
           disabled={isEditingDisabled}
           name={`listing-${listing.id}-condition`}
@@ -267,7 +270,7 @@ function AdminListingCard({
               {option.label}
             </option>
           ))}
-        </select></label>
+        </select></label>}
         <label className="admin-field">طريقة السعر<select
           className="h-10 rounded-md border bg-background px-3 text-sm"
           disabled={isEditingDisabled}
@@ -295,7 +298,7 @@ function AdminListingCard({
           }
         >
           {statusOptions
-            .filter((option) => option.value !== 'all')
+            .filter(option => option.value !== 'all' && (option.value === draft.status || !['draft', 'submitting'].includes(option.value)))
             .map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
@@ -794,7 +797,7 @@ function AdminListingsPageContent() {
           onOpen={openListing}
           rows={listings.map(listing => ({
             id: listing.id, label: listing.title ?? 'إعلان بدون عنوان', dirty: listingIsDirty(listing),
-            cells: [<span key="title" className="admin-listing-identity">{listing.images[0] ? <ResilientImage alt="" src={listing.images[0].thumbnailUrl} className="admin-result-image" /> : <ListingNoPhoto className="size-8 shrink-0 rounded-md" />}<strong>{listing.title ?? 'إعلان بدون عنوان'}</strong></span>, listing.seller?.name ?? listing.seller?.email ?? 'غير متوفر', listing.city ?? 'غير محددة', typeof listing.price === 'number' ? `${formatNumber(listing.price)} ر.س` : listing.price === 'bid' || listing.priceMode === 'bid' ? 'على السوم' : listing.price === 'negotiable' || listing.priceMode === 'negotiable' ? 'قابل للتفاوض' : 'غير محدد', <span key="status" className="admin-status">{statusOptions.find(option => option.value === listing.status)?.label ?? listing.status}</span>],
+            cells: [<span key="title" className="admin-listing-identity">{listing.images[0] ? <ResilientImage alt="" src={listing.images[0].thumbnailUrl} className="admin-result-image" /> : <ListingNoPhoto className="size-8 shrink-0 rounded-md" />}<strong>{listing.title ?? 'إعلان بدون عنوان'}</strong></span>, listing.seller?.name ?? listing.seller?.email ?? 'غير متوفر', listing.city ?? 'غير محددة', listing.price === null ? 'غير محدد' : formatPrice(listing.price, listing.priceMode), <span key="status" className="admin-status">{statusOptions.find(option => option.value === listing.status)?.label ?? listing.status}</span>],
           }))}
         />
 

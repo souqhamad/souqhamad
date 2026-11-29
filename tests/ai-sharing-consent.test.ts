@@ -64,11 +64,11 @@ for (const consent of [undefined, 'an-obsolete-version']) {
     assert.deepEqual(calls, [{ title: 'Desk', description: '' }]);
   });
 
-  test(`legacy automatic-category creation works without a sharing gate (${consentLabel})`, async t => {
+  test(`listing submission works without a sharing gate (${consentLabel})`, async t => {
     t.mock.method(listingCategoryClassifier, 'suggest', async () => { assert.fail('Saving a draft must not add classification calls'); });
     t.mock.method(marketplaceTextAnalyzer, 'analyze', async () => { assert.fail('Saving a draft must not add model review'); });
     const saved = await createListing(request('marketplace/listings', {
-      category: 'furniture', title: 'Desk', autoCategory: true,
+      action: 'publish', imageCount: 0, category: 'furniture', title: 'Desk', description: 'Wooden desk', city: 'الرياض', price: 100,
     }, consent));
     assert.equal(saved.status, 201);
     const { listing } = await saved.json();
@@ -96,7 +96,7 @@ test('removing category consent preserves authentication for suggestions and aut
 test('manual listing creation remains independent of model sharing and inference', async t => {
   t.mock.method(listingCategoryClassifier, 'suggest', async () => { assert.fail('Manual save must not classify'); });
   t.mock.method(marketplaceTextAnalyzer, 'analyze', async () => { assert.fail('Manual save must not analyze'); });
-  const saved = await createListing(request('marketplace/listings', { category: 'furniture', title: 'Desk', autoCategory: false }));
+  const saved = await createListing(request('marketplace/listings', { action: 'publish', imageCount: 0, category: 'furniture', title: 'Desk', description: 'Wooden desk', city: 'الرياض', price: 100 }));
   assert.equal(saved.status, 201);
   const { listing } = await saved.json();
   assert.equal(listing.sellerId, 'consent-owner');

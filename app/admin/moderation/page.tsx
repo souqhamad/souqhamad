@@ -23,6 +23,7 @@ import { FloatingActionNotice } from '@/components/floating-action-notice';
 import { useAdminRequest } from '@/components/admin/use-admin-request';
 import { useInfiniteScroll } from '@/hooks/use-infinite-scroll';
 import { useSmartstoreRealtime } from '@/lib/realtime/use-smartstore-realtime';
+import { formatPrice } from '@/lib/marketplace/listing-presentation';
 import { Button } from '@ui/button';
 import { useAdminAccess } from '../use-admin-access';
 import { EvidencePanel } from './evidence-panel';
@@ -34,6 +35,7 @@ type ListingRecord = {
   title?: string;
   description?: string;
   price?: number | 'bid' | 'negotiable';
+  priceMode?: 'negotiable';
   city?: string;
   status: string;
   reviewSubject?: string | null;
@@ -110,22 +112,6 @@ type PaginationMeta = {
 type ListingModerationAction = 'approve' | 'reject' | 'delete';
 
 type ListingReportAction = 'dismiss' | 'reject_listing' | 'delete_listing';
-
-function formatPrice(price: ListingRecord['price']) {
-  if (typeof price === 'number') {
-    return `${new Intl.NumberFormat('ar-SA').format(price)} ر.س`;
-  }
-
-  if (price === 'bid') {
-    return 'على السوم';
-  }
-
-  if (price === 'negotiable') {
-    return 'قابل للتفاوض';
-  }
-
-  return 'السعر غير محدد';
-}
 
 function listingReviewReason(listing: ListingRecord) {
   const reasons = listing.reviewReasons ?? listing.compliance.modelAssessment?.reasons ?? listing.compliance.reasons;
@@ -247,7 +233,7 @@ function SensitiveListingsSection({
                 <ExternalLink className="size-4" />عرض الإعلان
               </Link>
               <div className="mt-2 flex flex-wrap gap-3 text-xs text-muted-foreground">
-                <span>{formatPrice(listing.price)}</span>
+                <span>{formatPrice(listing.price, listing.priceMode)}</span>
                 <span>{listing.city ?? 'السعودية'}</span>
                 <span>{listing.category}</span>
               </div>

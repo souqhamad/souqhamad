@@ -19,8 +19,8 @@ import {
 } from './listing-image-limits';
 import { createUnassessedMarketplaceCompliance } from './policy';
 import { resolveListingCategory } from './listing-category';
-import { getMarketplaceCategorySearchIds } from '@/lib/marketplace/categories';
-import { mergeMarketplaceCategoryAttributes } from '@/lib/marketplace/category-options';
+import { getMarketplaceCategorySearchIds, marketplaceCategoryUsesCondition } from '@/lib/marketplace/categories';
+import { marketplaceCategoryOptionAttribute, mergeMarketplaceCategoryAttributes } from '@/lib/marketplace/category-options';
 import {
   getMarketplaceSearchTermVariants,
   getMarketplaceCitySearchVariants,
@@ -45,7 +45,7 @@ import type {
   UserReportStatus,
 } from './types';
 
-export type CreateListingDraftInput = {
+export type CreateListingRecordInput = {
   autoCategory?: boolean;
   id?: string;
   sellerId: string;
@@ -53,6 +53,7 @@ export type CreateListingDraftInput = {
   title?: string;
   description?: string;
   price?: number | 'bid' | 'negotiable';
+  priceMode?: ListingDraft['priceMode'];
   city?: string;
   condition?: ListingDraft['condition'];
   attributes?: Record<string, unknown>;
@@ -62,6 +63,7 @@ export type CreateListingDraftInput = {
 export type ListingRecord = ListingDraft & {
   firstPublicationTracked?: boolean;
   firstPublishedAt?: string;
+  submissionImageCount?: number;
   createdAt: string;
   updatedAt: string;
   views: number;
@@ -415,7 +417,25 @@ function getUserReportPriority(report: UserReportRecord) {
   return (report.status === 'open' ? 1000 : 0) + openReportsOnTarget;
 }
 
-export function createListingDraft(input: CreateListingDraftInput, options: { compliance?: ComplianceDecision } = {}): ListingRecord {
+export function createHistoricalListingForTests(input: CreateListingRecordInput, options: { compliance?: ComplianceDecision } = {}) {
+  if (process.env.NODE_ENV !== 'test') throw new Error('Test fixtures only.');
+  const compliance = options.compliance ?? createUnassessedMarketplaceCompliance();
+  return persistNewListing(input, { status: chooseInitialStatus(compliance), compliance });
+}
+
+export function createManualListingDraft(input: CreateListingRecordInput) {
+  return persistNewListing(input, { status: 'draft', compliance: createUnassessedMarketplaceCompliance() });
+}
+
+export function createListingSubmission(input: CreateListingRecordInput, imageCount: number) {
+  return persistNewListing(input, {
+    status: 'submitting', submissionImageCount: imageCount, compliance: createUnassessedMarketplaceCompliance(),
+  });
+}
+
+function persistNewListing(input: CreateListingRecordInput, options: {
+  status: ListingStatus; compliance: ComplianceDecision; submissionImageCount?: number;
+}): ListingRecord {
   loadStore();
   input = { ...input, category: resolveListingCategory(input) };
   input = { ...input, attributes: mergeMarketplaceCategoryAttributes(input.category, input.attributes) };
@@ -429,7 +449,6 @@ export function createListingDraft(input: CreateListingDraftInput, options: { co
     throw new ListingLimitReachedError();
   }
 
-  const compliance = options.compliance ?? createUnassessedMarketplaceCompliance();
   const timestamp = nowIso();
   const listing: ListingRecord = {
     id: input.id ?? createListingId(input.sellerId),
@@ -438,18 +457,20 @@ export function createListingDraft(input: CreateListingDraftInput, options: { co
     title: input.title,
     description: input.description,
     price: input.price,
+    priceMode: typeof input.price === 'number' ? input.priceMode : undefined,
     city: input.city,
-    condition: input.condition,
+    condition: marketplaceCategoryUsesCondition(input.category, input.attributes?.[marketplaceCategoryOptionAttribute]) ? input.condition : undefined,
     images: input.images ?? [],
     attributes: input.attributes ?? {},
-    status: chooseInitialStatus(compliance),
+    status: options.status,
+    submissionImageCount: options.submissionImageCount,
     firstPublicationTracked: true,
     createdAt: timestamp,
     updatedAt: timestamp,
     views: 0,
     messageCount: 0,
     favoriteCount: 0,
-    compliance,
+    compliance: options.compliance,
   };
 
   listings.set(listing.id, listing);
@@ -484,6 +505,7 @@ export function publishListing(listingId: string) {
     listing.status = 'published';
   }
 
+  listing.submissionImageCount = undefined;
   listing.updatedAt = nowIso();
   recordFirstPublication(listing, listing.updatedAt);
   listings.set(listing.id, listing);
@@ -497,7 +519,7 @@ export function updateListingForSeller(
   updates: Partial<
     Pick<
       ListingRecord,
-      'title' | 'description' | 'price' | 'city' | 'condition' | 'category'
+      'title' | 'description' | 'price' | 'priceMode' | 'city' | 'condition' | 'category'
     >
   > & {
     attributes?: Record<string, unknown>;
@@ -522,6 +544,7 @@ export function updateListingForSeller(
     ...listing,
     ...updates,
     attributes,
+    priceMode: 'price' in updates ? updates.priceMode : listing.priceMode,
     compliance,
     status:
       compliance.decision === 'block'
@@ -531,6 +554,8 @@ export function updateListingForSeller(
           : listing.status,
     updatedAt: nowIso(),
   };
+  if (!marketplaceCategoryUsesCondition(nextListing.category, attributes[marketplaceCategoryOptionAttribute]))
+    nextListing.condition = undefined;
 
   listings.set(nextListing.id, nextListing);
   persistStore();
@@ -559,6 +584,7 @@ export function setListingStatusForSeller(
     listing.status = status;
   }
 
+  listing.submissionImageCount = undefined;
   listing.updatedAt = nowIso();
   recordFirstPublication(listing, listing.updatedAt);
   if (listing.status === 'sold') {
@@ -1749,6 +1775,7 @@ export function setListingModerationStatus(
   listing.compliance = { ...listing.compliance, humanDecision: status === 'published' ? 'allow' : 'block', decision: status === 'published' ? 'allow' : listing.compliance.decision };
   resolveLocalListingReviews(listingId);
   listing.status = status;
+  listing.submissionImageCount = undefined;
   listing.updatedAt = nowIso();
   recordFirstPublication(listing, listing.updatedAt);
   listings.set(listing.id, listing);

@@ -13,7 +13,7 @@ import {
 } from '@/agent/marketplace/listing-publication';
 import {
   addListingImageForSeller,
-  createListingDraft,
+  createHistoricalListingForTests as createListingDraft,
   listMarketplaceListings,
   publishListing,
   resetMarketplaceStoreForTests,

@@ -4,7 +4,7 @@ import test, { type TestContext } from 'node:test';
 import { GET as bootstrap } from '@/app/api/mobile/bootstrap/route';
 import { GET as ownedListing } from '@/app/api/marketplace/me/listings/[listingId]/route';
 import { GET as listingContact } from '@/app/api/marketplace/listings/[listingId]/contact/route';
-import { createListingDraft, publishListing, resetMarketplaceStoreForTests } from '@/agent/marketplace/store';
+import { createHistoricalListingForTests as createListingDraft, publishListing, resetMarketplaceStoreForTests } from '@/agent/marketplace/store';
 import { createSignedSession, platformAgreementVersion } from '@/lib/auth/session';
 import { marketplaceCategoryDefinitions } from '@/lib/marketplace/categories';
 import { platformPolicies } from '@/lib/platform/policies';
@@ -33,7 +33,7 @@ test('native bootstrap uses authoritative policies/catalog and advertises unavai
   assert.deepEqual(payload.auth, { google: false, apple: false });
   assert.equal(payload.policyVersions.platformAgreementVersion, platformAgreementVersion);
   assert.equal(payload.commissionRatePercent, 1);
-  assert.deepEqual(payload.assistant.capabilities, ['listing_drafts', 'platform_help']);
+  assert.deepEqual(payload.assistant.capabilities, ['platform_help']);
   assert.equal(payload.limits.maxListingImages, 5);
   assert.equal(payload.limits.maxListingsPerSeller, 42);
   assert.equal(payload.siteMessage, null);

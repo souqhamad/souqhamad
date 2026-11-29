@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { FileUIPart, UIMessage } from 'ai';
-import { createChatImageContext } from '@/lib/chat/image-context';
+import type { UIMessage } from 'ai';
 import { chatContextTextLimit, chatMessageTextLength, selectChatContext } from '@/lib/chat/context';
 import { clearChatSessionState, readChatSessionState, setChatSessionOwner, writeChatSessionState } from '@/lib/chat/session-state';
 
@@ -43,41 +42,4 @@ test('context fits the existing text budget and does not hide an oversized lates
   assert.ok(context.reduce((total, message) => total + chatMessageTextLength(message), 0) <= chatContextTextLimit);
   const oversized = turn(0, 'x'.repeat(chatContextTextLimit + 1));
   assert.equal(selectChatContext([oversized])[0], oversized);
-});
-
-test('older photos become source references, while the current upload and customer-visible history are preserved', () => {
-  const photo = { type: 'file' as const, mediaType: 'image/png', url: 'data:image/png;base64,AQID' };
-  const history: UIMessage[] = [{ ...turn(0), parts: [photo] }, turn(1), { ...turn(2), parts: [photo] }];
-  const context = selectChatContext(history);
-  assert.ok(context[0].parts.every(part => part.type !== 'file'));
-  assert.match(JSON.stringify(context[0]), /turn-0/);
-  assert.deepEqual(context.at(-1)?.parts, [photo]);
-  assert.deepEqual(history[0].parts, [photo]);
-});
-
-test('the actual transport keeps one owner-scoped photo source without keyword decisions or resending old message bytes', async () => {
-  const images = createChatImageContext('photo-owner');
-  const photo: FileUIPart = { type: 'file', mediaType: 'image/png', filename: 'product.png', url: 'data:image/png;base64,AQID' };
-  const history: UIMessage[] = [{ ...turn(0), parts: [photo] }];
-  const send = () => images.prepareRequest({ id: 'chat', api: '/api/chat', credentials: 'include', headers: undefined,
-    requestMetadata: undefined, messages: history, body: {}, trigger: 'submit-message', messageId: history.at(-1)!.id }).body;
-  const initial = await send();
-  assert.equal(initial.chatOwnerId, 'photo-owner');
-  assert.match(String(initial.chatConversationId), /^[a-zA-Z0-9_-]{16,80}$/);
-  assert.deepEqual(initial.retainedListingImages, []);
-  history.push(turn(1), turn(2, 'ordinary follow-up with no predefined words'));
-  const followUp = await send();
-  assert.equal(followUp.retainedListingImageMessageId, 'turn-0');
-  assert.equal(followUp.chatConversationId, initial.chatConversationId);
-  assert.deepEqual(followUp.retainedListingImages, [photo]);
-  assert.ok(!(followUp.messages as UIMessage[])[0].parts.some(part => part.type === 'file'));
-  const otherOwner = createChatImageContext('other-owner');
-  assert.deepEqual(otherOwner.snapshot().images, []);
-  assert.notEqual(otherOwner.snapshot().conversationId, initial.chatConversationId);
-  const restored = createChatImageContext('photo-owner');
-  restored.restore(images.snapshot().images, images.snapshot().sourceMessageId, images.snapshot().conversationId);
-  assert.equal(restored.snapshot().conversationId, initial.chatConversationId, 'navigation restores the same conversation');
-  images.clear();
-  assert.notEqual(images.snapshot().conversationId, initial.chatConversationId, 'a new chat gets independent search state');
-  assert.deepEqual((await send()).retainedListingImages, []);
 });

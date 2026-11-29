@@ -8,7 +8,7 @@ export type ListingDraft = {
   condition: 'new' | 'used' | 'like_new' | 'damaged' | '';
   price: string;
   priceMode: 'fixed' | 'bid' | 'negotiable';
-  status: 'draft' | 'pending' | 'published' | 'paused' | 'sold' | 'rejected' | 'deleted';
+  status: 'draft' | 'submitting' | 'pending' | 'published' | 'paused' | 'sold' | 'rejected' | 'deleted';
 };
 
 export type ListingEdit = {
@@ -65,7 +65,7 @@ export function listingEditPatch(edit: ListingEdit): Record<string, unknown> {
     patch[field] = ['categoryOption', 'carModel', 'city', 'condition'].includes(field) ? value || null : value;
   }
   if (edit.draft.price !== edit.base.price || edit.draft.priceMode !== edit.base.priceMode) {
-    patch.price = edit.draft.priceMode === 'fixed' && edit.draft.price.trim() ? Number(edit.draft.price) : null;
+    patch.price = edit.draft.priceMode !== 'bid' && edit.draft.price.trim() ? Number(edit.draft.price) : null;
     patch.priceMode = edit.draft.priceMode === 'fixed' ? null : edit.draft.priceMode;
   }
   return patch;

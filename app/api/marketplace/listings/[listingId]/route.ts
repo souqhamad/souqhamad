@@ -1,4 +1,4 @@
-import { marketplaceAmountSchema } from '@/lib/marketplace/amounts';
+import { listingPriceModeSchema, listingPriceSchema, validListingPriceMode } from '@/lib/marketplace/amounts';
 import { z } from 'zod';
 
 import {
@@ -16,6 +16,7 @@ import { InvalidMarketplaceCategoryOptionError } from '@/lib/marketplace/categor
 import { isMarketplaceCategory } from '@/lib/marketplace/categories';
 import { DirectImageUploadError } from '@/agent/marketplace/direct-image-upload-policy';
 import { recordPublicListingView } from '@/lib/marketplace/listing-views';
+import { hasLegacyManualRequestHeaders } from '@/lib/marketplace/legacy-manual-request';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,14 +25,13 @@ const maxUpdateListingRequestBytes = 64 * 1024;
 const updateListingSchema = z.object({
   title: z.string().min(2).max(140).optional(),
   description: z.string().min(2).max(4000).nullable().optional(),
-  price: z
-    .union([marketplaceAmountSchema, z.enum(['bid', 'negotiable'])])
-    .nullable().optional(),
+  price: listingPriceSchema.nullable().optional(),
+  priceMode: listingPriceModeSchema,
   city: z.string().min(2).max(80).nullable().optional(),
   category: z.string().min(2).max(80).optional(),
-  condition: z.enum(['new', 'used', 'like_new', 'damaged']).optional(),
+  condition: z.enum(['new', 'used', 'like_new', 'damaged']).nullable().optional(),
   attributes: z.record(z.string(), z.unknown()).optional(),
-});
+}).refine(validListingPriceMode, { path: ['price'], message: 'negotiable_price_requires_amount' });
 
 const actionSchema = z.object({
   action: z.enum(['publish', 'pause', 'mark_sold', 'delete']),
@@ -160,6 +160,22 @@ export async function PATCH(request: Request, context: RouteContext) {
 
     let listing;
     try {
+      const candidate = action.data.action === 'publish' ? await getListing(listingId) : null;
+      if (candidate?.sellerId === session.user.id && candidate.status === 'draft' &&
+        candidate.category.trim() && candidate.compliance.humanDecision !== 'block') {
+        const fields = [
+          ...((candidate.title?.trim().length ?? 0) >= 2 ? [] : ['title']),
+          ...((candidate.description?.trim().length ?? 0) >= 2 ? [] : ['description']),
+          ...((candidate.city?.trim().length ?? 0) >= 2 ? [] : ['city']),
+          ...(candidate.price === undefined ||
+            (candidate.price === 'negotiable' && !hasLegacyManualRequestHeaders(request, session.user.id)) ? ['price'] : []),
+        ];
+        if (fields.length) {
+          await idempotency?.abandon();
+          return Response.json({ error: 'listing_required_fields_missing', fields,
+            message: 'أكمل العنوان والوصف والمدينة والسعر قبل نشر المسودة.' }, { status: 422, headers: noStoreHeaders });
+        }
+      }
       listing = await setListingStatusForSeller(listingId, session.user.id, getActionStatus(action.data.action));
     } catch (error) {
       await idempotency?.abandon();

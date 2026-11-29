@@ -4,7 +4,7 @@ import test from 'node:test';
 import { Prisma, type CommissionStatus } from '@prisma/client';
 
 import { DELETE as deleteProfile, PATCH as updateProfile } from '@/app/api/account/profile/route';
-import { createListingDraft, setListingStatusForSeller } from '@/agent/marketplace/repository';
+import { createManualListingDraft, setListingStatusForSeller } from '@/agent/marketplace/repository';
 import { createSignedSession } from '@/lib/auth/session';
 import { prisma } from '@/lib/db/prisma';
 
@@ -140,7 +140,7 @@ test('PostgreSQL production marketplace writes cannot recreate missing or disabl
         } });
         assert.equal((await deleteProfile(f.request('DELETE'))).status, 200);
         const before = await prisma.user.findUnique({ where: { id: f.identity.id } });
-        await assert.rejects(createListingDraft(f.identity, {
+        await assert.rejects(createManualListingDraft(f.identity, {
           category: 'other', autoCategory: false, title: 'Late authenticated draft',
         }), (error: unknown) => Boolean(error && typeof error === 'object' && 'code' in error && error.code === 'P2025'));
         const after = await prisma.user.findUnique({ where: { id: f.identity.id } });

@@ -37,7 +37,7 @@ async function main() {
   const action = process.argv[2];
   assert.ok(action === 'write' || action === 'read');
   if (action === 'write') {
-    marketplace.createListingDraft({ id: listingId, sellerId: userId,
+    marketplace.createHistoricalListingForTests({ id: listingId, sellerId: userId,
       category: 'mobile_phones', title: 'هاتف لاختبار التخزين المحلي' });
     await webPush.savePushSubscription({ userId, endpoint, p256dh: 'synthetic-p256dh', auth: 'synthetic-auth' });
     await mobilePush.saveMobilePushToken({ userId, token, platform: 'android' });

@@ -13,9 +13,8 @@ import { publicListingFiltersSql } from '@/lib/marketplace/title-search';
 import { createSessionCookie } from '@/lib/auth/session';
 import { marketplaceTextAnalyzer } from '@/agent/marketplace/text-understanding';
 import { parseListingCategoryModelOutput, createListingCategoryClassifier } from '@/agent/marketplace/listing-category-model';
-import { createMarketplaceTools } from '@/agent/tools/marketplace';
 import {
-  createListingDraft, getListing, listPublicMarketplaceListings, resetMarketplaceStoreForTests,
+  createHistoricalListingForTests as createListingDraft, getListing, listPublicMarketplaceListings, resetMarketplaceStoreForTests,
   setListingStatusForSeller, updateListingForSeller,
 } from '@/agent/marketplace/store';
 import { GET, POST } from '@/app/api/marketplace/listings/route';
@@ -151,10 +150,11 @@ test('HTTP creation and editing save valid options and reject cross-category val
   const request = (method: string, body: unknown, actor = seller) => new Request('https://example.test/api/marketplace/listings', {
     method, headers: { 'Content-Type': 'application/json', Cookie: createSessionCookie(actor).split(';')[0] }, body: JSON.stringify(body),
   });
-  const created = await POST(request('POST', { category: 'mobile_phones', title: 'جوال تجريبي', attributes: { [attr]: 'apple', color: 'grey' } }));
+  const created = await POST(request('POST', { action: 'publish', imageCount: 0, description: 'إعلان تجريبي', city: 'الرياض', price: 100, category: 'mobile_phones', title: 'جوال تجريبي', attributes: { [attr]: 'apple', color: 'grey' } }));
   assert.equal(created.status, 201);
   const { listing } = await created.json();
   const context = { params: Promise.resolve({ listingId: listing.id }) };
+  assert.equal((await PATCH(request('PATCH', { action: 'publish' }), context)).status, 200);
   const invalid = await PATCH(request('PATCH', { attributes: { [attr]: 'toyota' } }), context);
   assert.equal(invalid.status, 400);
   assert.equal(getListingCategoryOption(getListing(listing.id)!)?.id, 'apple');
@@ -166,7 +166,7 @@ test('HTTP creation and editing save valid options and reject cross-category val
   assert.equal((await PATCH(request('PATCH', { category: 'cars' }), context)).status, 200);
   assert.equal(getListingCategoryOption(getListing(listing.id)!), undefined);
   assert.equal(getListing(listing.id)?.id, listing.id);
-  assert.equal((await POST(request('POST', { category: 'cars', title: 'إعلان غير صحيح', attributes: { [attr]: 'apple' } }))).status, 400);
+  assert.equal((await POST(request('POST', { action: 'publish', imageCount: 0, description: 'إعلان تجريبي', city: 'الرياض', price: 100, category: 'cars', title: 'إعلان غير صحيح', attributes: { [attr]: 'apple' } }))).status, 400);
 });
 
 test('model classification accepts only an option belonging to its category and never guesses missing choices', async t => {
@@ -175,22 +175,4 @@ test('model classification accepts only an option belonging to its category and 
   assert.deepEqual(parseListingCategoryModelOutput(JSON.stringify({ category: 'fashion', confidence: 0.95, categoryOption: 'zara' })), { category: 'fashion', status: 'suggested' });
   t.mock.method(marketplaceTextAnalyzer, 'analyze', async () => textAnalysis({ category: 'real_estate', categoryOption: 'shops_transfer' }));
   assert.deepEqual(await createListingCategoryClassifier().suggest({ title: 'محل للتنازل', description: '' }), { category: 'real_estate', status: 'suggested', categoryOption: 'shops_transfer' });
-});
-
-test('Hamad uses the same optional brand/type catalog for owned drafts only', async () => {
-  const tools = createMarketplaceTools({ issuedAt: 1, expiresAt: 9999999999, user: { id: 'hamad-category-options', email: 'hamad-options@example.test' } });
-  const create = tools.createListingDraft.execute as unknown as (input: Record<string, unknown>, context: object) => Promise<{ status: string; listing?: { id: string; category: string; attributes: Record<string, unknown> } }>;
-  const invalid = await create({ category: 'cars', categoryOption: 'apple', title: 'سيارة' }, {});
-  assert.equal(invalid.status, 'invalid_category_option');
-  const saved = await create({ category: 'cars', categoryOption: 'toyota', title: 'سيارة تويوتا' }, {});
-  assert.equal(saved.status, 'draft_created');
-  assert.equal(getListingCategoryOption(saved.listing!)?.id, 'toyota');
-  assert.equal(getListing(saved.listing!.id)?.status, 'draft');
-  const edit = tools.updateListing.execute as unknown as (input: Record<string, unknown>, context: object) => Promise<{ status: string; listing?: { category: string; attributes: Record<string, unknown> } }>;
-  assert.equal((await edit({ listingId: saved.listing!.id, categoryOption: 'apple' }, {})).status, 'invalid_category_option');
-  const cleared = await edit({ listingId: saved.listing!.id, categoryOption: null }, {});
-  assert.equal(cleared.status, 'updated');
-  assert.equal(getListingCategoryOption(cleared.listing!), undefined);
-  assert.ok(!('searchMarketplaceListings' in tools));
-  assert.ok(!('compareMarketplaceListings' in tools));
 });

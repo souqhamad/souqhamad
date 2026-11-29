@@ -78,14 +78,14 @@ function fixture(t: TestContext) {
       },
     } });
   });
-  const request = (key?: string, title = 'Original manual draft', actor = t.name) =>
+  const request = (key?: string, title = 'Original listing submission', actor = t.name) =>
     new Request('https://souqhamad.test/api/marketplace/listings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json',
         Authorization: `Bearer ${createSignedSession({ id: actor, email: `${actor.length}@example.test` })}`,
         ...(key ? { 'Idempotency-Key': key } : {}),
       },
-      body: JSON.stringify({ category: 'other', title }),
+      body: JSON.stringify({ action: 'publish', imageCount: 0, category: 'other', title, description: 'Listing for sale', city: 'الرياض', price: 100 }),
     });
   return { receipts, listings, request, creates: () => creates,
     failNextAcknowledgement: () => { failAcknowledgement = true; },
@@ -107,7 +107,7 @@ test('manual create replays its committed listing after the response receipt fai
   assert.equal(replay.status, 201);
   const body = await replay.json();
   assert.equal(body.listing.id, committed.id);
-  assert.equal(body.listing.title, 'Original manual draft');
+  assert.equal(body.listing.title, 'Original listing submission');
   assert.equal(f.creates(), 1);
   assert.equal(f.listings.size, 1);
   assert.equal([...f.receipts.values()][0].status, 'completed');
@@ -146,7 +146,7 @@ test('manual create keeps different keys and actors independent', async t => {
   assert.equal(f.creates(), 3);
 });
 
-test('manual create without an idempotency header still creates a fresh draft for each request', async t => {
+test('manual create without an idempotency header still creates a fresh confirmed submission for each request', async t => {
   const f = fixture(t);
   const first = await createListing(f.request());
   const second = await createListing(f.request());

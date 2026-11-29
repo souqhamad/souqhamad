@@ -5,9 +5,9 @@ import sharp from 'sharp';
 
 import { POST } from '@/app/api/marketplace/listings/[listingId]/images/route';
 import { createListingImageVariants, createSanitizedListingImageOriginal } from '@/agent/marketplace/listing-image-variants';
-import { discardUnattachedListingImage, saveUploadedListingImagesForSeller, storeListingImageDelivery } from '@/agent/marketplace/listing-image-storage';
+import { discardUnattachedListingImage, storeListingImageDelivery } from '@/agent/marketplace/listing-image-storage';
 import { storeListingObject } from '@/agent/marketplace/object-storage';
-import { addListingImageForSeller, createListingDraft, getListing } from '@/agent/marketplace/store';
+import { addListingImageForSeller, createHistoricalListingForTests as createListingDraft, getListing } from '@/agent/marketplace/store';
 import { createSessionCookie } from '@/lib/auth/session';
 import { mockImageContentReview } from './helpers/image-content';
 
@@ -67,21 +67,6 @@ for (const failed of ['display', 'thumbnail'] as const) {
   });
 }
 
-test('chat continues with later complete images after a display derivative exhausts retries', async t => {
-  storageEnvironment(t);
-  let firstDisplayPath: string | undefined;
-  mockStorageFetch(t, async (input: string | URL | Request) => {
-    const path = new URL(String(input)).pathname;
-    if (path.endsWith('-display.webp')) firstDisplayPath ??= path;
-    return new Response(null, { status: path === firstDisplayPath ? 503 : 200 });
-  });
-  const listing = createListingDraft({ sellerId: 'recovery-chat', category: 'other', title: 'Desk' });
-  const { input } = await sample();
-  const result = await saveUploadedListingImagesForSeller({ listingId: listing.id, sellerId: listing.sellerId, images: [input, input, input] });
-  assert.equal(result?.images.length, 2);
-  assert.ok(result?.images.every(image => image.thumbnailUrl.endsWith('-thumbnail.webp')));
-});
-
 test('transient variant failure recovers without storing original-sized aliases', async t => {
   storageEnvironment(t);
   let displayAttempts = 0;
@@ -95,20 +80,6 @@ test('transient variant failure recovers without storing original-sized aliases'
   assert.match(result!.displayUrl, /-display\.webp$/);
   assert.match(result!.thumbnailUrl, /-thumbnail\.webp$/);
   assert.equal(result!.originalUrl, result!.displayUrl);
-});
-
-test('failed shared chat delivery does not delete objects a concurrent retry may attach', async t => {
-  storageEnvironment(t);
-  let deletes = 0;
-  mockStorageFetch(t, async (input: string | URL | Request, init?: RequestInit) => {
-    if (init?.method === 'DELETE') deletes++;
-    return new Response(null, { status: String(input).includes('-display.webp') ? 503 : 200 });
-  });
-  const listing = createListingDraft({ sellerId: 'shared-draft-recovery', category: 'other', title: 'Desk' });
-  const { input } = await sample();
-  await assert.rejects(saveUploadedListingImagesForSeller({ listingId: listing.id, sellerId: listing.sellerId, images: [input], draftOnly: true }));
-  assert.equal(getListing(listing.id)?.images.length, 0);
-  assert.equal(deletes, 0);
 });
 
 test('incomplete upload is not attached and the same idempotency key can retry successfully', async t => {
@@ -136,25 +107,6 @@ test('incomplete upload is not attached and the same idempotency key can retry s
   assert.equal((await upload()).status, 201);
   assert.equal(getListing(listing.id)?.images.length, 1);
   assert.match(getListing(listing.id)!.images[0].displayUrl, /-display\.webp$/);
-});
-
-test('successfully stored variants are not attached or deleted when their public CDN delivery is unavailable', async t => {
-  storageEnvironment(t);
-  let puts = 0, deletes = 0, probes = 0;
-  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
-    const url = new URL(String(input));
-    if (url.hostname === 'images.example.test') { probes++; return new Response(null, { status: 503 }); }
-    if (init?.method === 'PUT') puts++;
-    if (init?.method === 'DELETE') deletes++;
-    return new Response(null, { status: 200 });
-  });
-  const listing = createListingDraft({ sellerId: 'cdn-unavailable', category: 'other', title: 'Desk' });
-  const { input } = await sample();
-  await assert.rejects(saveUploadedListingImagesForSeller({ listingId: listing.id, sellerId: listing.sellerId, images: [input] }));
-  assert.equal(puts, 2);
-  assert.equal(probes, 6);
-  assert.equal(deletes, 0);
-  assert.equal(getListing(listing.id)?.images.length, 0);
 });
 
 test('missing or invalid public image URL fails before writing an object', async t => {

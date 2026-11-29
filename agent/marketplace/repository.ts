@@ -7,7 +7,6 @@ import { createListingId } from '@/lib/marketplace/listing-id';
 import { activePublishedFavoriteWhere } from '@/lib/marketplace/favorite-visibility';
 import { getMarketplaceTitleTerms, publicListingFiltersSql, titleSearchNumberSql, titleSearchConditionSql, type PublicMarketplaceListingFilters } from '@/lib/marketplace/title-search';
 import { createAdminAuditLog } from '@/lib/admin/audit';
-import { recordModelReview } from '@/lib/admin/model-review';
 import { enqueueFollowDeliveries, enqueueNotificationDelivery, scheduleNotificationDelivery } from '@/lib/push/delivery-jobs';
 import {
   type PaginationInput,
@@ -26,13 +25,12 @@ import {
 } from '@/lib/push/follow-notifications';
 import { Prisma, type AdminAuditAction } from '@prisma/client';
 
-import { createUnassessedMarketplaceCompliance, evaluateListingComplianceBestEffort as evaluateSaudiMarketplaceCompliance } from './policy';
-import { resolveListingCategoryWithModel } from './listing-category-model';
-import { getMarketplaceCategorySearchIds } from '@/lib/marketplace/categories';
-import { mergeMarketplaceCategoryAttributes } from '@/lib/marketplace/category-options';
+import { createUnassessedMarketplaceCompliance } from './policy';
+import { getMarketplaceCategorySearchIds, marketplaceCategoryUsesCondition } from '@/lib/marketplace/categories';
+import { marketplaceCategoryOptionAttribute, mergeMarketplaceCategoryAttributes } from '@/lib/marketplace/category-options';
+import { readListingPrice } from '@/lib/marketplace/amounts';
 import { createComparableListingSelector, getComparableListings } from './market-intelligence';
 import { similarListingCandidateFilterSql } from './similarity-candidate-filter';
-import { listingSemanticText, marketplaceTextAnalyzer } from './text-understanding';
 import {
   getMarketplaceSearchTermVariants,
   getMarketplaceCitySearchVariants,
@@ -76,6 +74,7 @@ import { activeImageUploadStatuses, directImageUploadsEnabled, DirectImageUpload
 type DatabaseListingRecord = {
   firstPublicationTracked?: boolean;
   firstPublishedAt?: Date | null;
+  submissionImageCount?: number | null;
   id: string;
   sellerId: string;
   category: string;
@@ -361,15 +360,17 @@ export type CreateListingInput = {
   title?: string;
   description?: string;
   price?: number | 'bid' | 'negotiable';
+  priceMode?: 'negotiable';
   city?: string;
   condition?: ListingCondition;
   attributes?: Record<string, unknown>;
 };
 
-export type UpdateListingInput = Omit<Partial<CreateListingInput>, 'description' | 'city' | 'price'> & {
+export type UpdateListingInput = Omit<Partial<CreateListingInput>, 'description' | 'city' | 'condition' | 'price'> & {
   description?: string | null;
   city?: string | null;
   price?: CreateListingInput['price'] | null;
+  condition?: ListingCondition | null;
 };
 
 function shouldUseDatabaseStore() {
@@ -393,36 +394,12 @@ function toNormalizedListingSearchText(input: CreateListingInput) {
   return normalizeMarketplaceSearchText(toSearchText(input));
 }
 
-function chooseInitialStatus(compliance: ComplianceDecision): ListingStatus {
-  if (compliance.decision === 'block') {
-    return 'rejected';
-  }
-
-  if (compliance.decision === 'needs_review') {
-    return 'pending';
-  }
-
-  return 'draft';
-}
-
-function toPriceMode(price: CreateListingInput['price']) {
-  return typeof price === 'number' ? null : price ?? null;
+function toPriceMode(price: CreateListingInput['price'], mode?: CreateListingInput['priceMode']) {
+  return typeof price === 'number' ? mode ?? null : price ?? null;
 }
 
 function toNumericPrice(price: CreateListingInput['price']) {
   return typeof price === 'number' ? price : null;
-}
-
-function toListingPrice(price: unknown, priceMode?: string | null) {
-  if (priceMode === 'bid' || priceMode === 'negotiable') {
-    return priceMode;
-  }
-
-  if (price && typeof price === 'object' && 'toNumber' in price) {
-    return (price as { toNumber: () => number }).toNumber();
-  }
-
-  return typeof price === 'number' ? price : undefined;
 }
 
 function toNumber(value: unknown) {
@@ -800,15 +777,18 @@ function asCompliance(value: unknown): ComplianceDecision {
 }
 
 function toListingRecord(listing: DatabaseListingRecord): memoryStore.ListingRecord {
+  const attributes = asRecord(listing.attributes);
+  const price = readListingPrice(listing.price, listing.priceMode);
   return {
     id: listing.id,
     sellerId: listing.sellerId,
     category: listing.category,
     title: listing.title ?? undefined,
     description: listing.description ?? undefined,
-    price: toListingPrice(listing.price, listing.priceMode),
+    price,
+    ...(typeof price === 'number' && listing.priceMode === 'negotiable' ? { priceMode: 'negotiable' as const } : {}),
     city: listing.city ?? undefined,
-    condition: listing.condition
+    condition: listing.condition && marketplaceCategoryUsesCondition(listing.category, attributes[marketplaceCategoryOptionAttribute])
       ? (listing.condition as ListingCondition)
       : undefined,
     images:
@@ -827,10 +807,11 @@ function toListingRecord(listing: DatabaseListingRecord): memoryStore.ListingRec
             contentReviewStatus: image.contentReviewStatus ?? undefined,
           }) as ListingImage,
       ) ?? [],
-    attributes: asRecord(listing.attributes),
+    attributes,
     status: listing.status as ListingStatus,
     firstPublicationTracked: listing.firstPublicationTracked,
     firstPublishedAt: listing.firstPublishedAt?.toISOString(),
+    submissionImageCount: listing.submissionImageCount ?? undefined,
     createdAt: listing.createdAt.toISOString(),
     updatedAt: listing.updatedAt.toISOString(),
     views: listing.views,
@@ -2296,42 +2277,56 @@ export async function listSellerListingsPage(
   return toPaginatedResponse(listings.map(toListingRecord), pagination);
 }
 
-export async function createListingDraft(
+export function createListingSubmission(user: AuthSessionUser, input: CreateListingInput, imageCount: number, idempotencyKey?: string) {
+  return persistNewListing(user, input, { idempotencyKey, status: 'submitting', imageCount });
+}
+
+export function createManualListingDraft(user: AuthSessionUser, input: CreateListingInput, idempotencyKey?: string) {
+  return persistNewListing(user, input, { idempotencyKey, status: 'draft' });
+}
+
+// Seeds pre-existing records for historical behavior tests.
+export function createHistoricalListingForTests(user: AuthSessionUser, input: CreateListingInput,
+  options: { idempotencyKey?: string } = {}) {
+  if (process.env.NODE_ENV !== 'test') throw new Error('Test fixtures only.');
+  return createManualListingDraft(user, input, options.idempotencyKey);
+}
+
+async function persistNewListing(
   user: AuthSessionUser,
   input: CreateListingInput,
-  options: { idempotencyKey?: string; modelReview?: boolean } = {},
+  options: { idempotencyKey?: string } & (
+    { status: 'submitting'; imageCount: number } | { status: 'draft'; imageCount?: never }
+  ),
 ) {
   const id = createListingId(user.id, options.idempotencyKey);
-  const replayIds = options.idempotencyKey ? [`chat-draft-${options.idempotencyKey}`, id] : [];
+  const replayIds = options.idempotencyKey ? [id] : [];
   for (const replayId of replayIds) {
     const saved = await getListing(replayId);
     if (saved) {
-      if (saved.sellerId !== user.id) throw new Error('Draft operation ownership mismatch.');
+      if (saved.sellerId !== user.id) throw new Error('Listing submission ownership mismatch.');
       return saved;
     }
   }
-  if (options.modelReview) {
-    await marketplaceTextAnalyzer.analyze(listingSemanticText({ ...input, attributes: input.attributes ?? {} }));
-    input = { ...input, category: await resolveListingCategoryWithModel(input) };
-  }
-  input = { ...input, attributes: mergeMarketplaceCategoryAttributes(input.category, input.attributes) };
-  const compliance = options.modelReview
-    ? evaluateSaudiMarketplaceCompliance(listingSemanticText({ ...input, attributes: input.attributes ?? {} }))
-    : createUnassessedMarketplaceCompliance();
+  const attributes = mergeMarketplaceCategoryAttributes(input.category, input.attributes);
+  input = {
+    ...input,
+    attributes,
+    condition: marketplaceCategoryUsesCondition(input.category, attributes[marketplaceCategoryOptionAttribute]) ? input.condition : undefined,
+  };
+  const compliance = createUnassessedMarketplaceCompliance();
   if (!shouldUseDatabaseStore()) {
     for (const replayId of replayIds) {
       const saved = memoryStore.getListing(replayId);
       if (saved) {
-        if (saved.sellerId !== user.id) throw new Error('Draft operation ownership mismatch.');
+        if (saved.sellerId !== user.id) throw new Error('Listing submission ownership mismatch.');
         return saved;
       }
     }
-    const listing = memoryStore.createListingDraft({
-      ...input,
-      id,
-      sellerId: user.id,
-    }, { compliance });
-    if (listing.compliance.modelAssessment) await recordModelReview({ subject: 'listing', subjectId: listing.id, listingId: listing.id, userId: user.id, text: listingSemanticText(listing), assessment: listing.compliance.modelAssessment });
+    const data = { ...input, id, sellerId: user.id };
+    const listing = options.status === 'submitting'
+      ? memoryStore.createListingSubmission(data, options.imageCount)
+      : memoryStore.createManualListingDraft(data);
 
     safelyPublishRealtimeEvent({
       type: 'ad_created',
@@ -2357,7 +2352,7 @@ export async function createListingDraft(
           for (const replayId of replayIds) {
             const saved = await tx.listing.findUnique({ where: { id: replayId }, include: { images: true } });
             if (saved) {
-              if (saved.sellerId !== user.id) throw new Error('Draft operation ownership mismatch.');
+              if (saved.sellerId !== user.id) throw new Error('Listing submission ownership mismatch.');
               return saved;
             }
           }
@@ -2380,7 +2375,7 @@ export async function createListingDraft(
               title: input.title,
               description: input.description,
               price: toNumericPrice(input.price),
-              priceMode: toPriceMode(input.price),
+              priceMode: toPriceMode(input.price, input.priceMode),
               city: input.city,
               condition: input.condition,
               attributes: toPrismaJsonObject(input.attributes ?? {}),
@@ -2388,12 +2383,12 @@ export async function createListingDraft(
               compliance: toPrismaJsonObject(
                 compliance as unknown as Record<string, unknown>,
               ),
-              status: chooseInitialStatus(compliance),
+              status: options.status,
+              submissionImageCount: options.imageCount,
               firstPublicationTracked: true,
             },
             include: { images: true },
           });
-          if (compliance.modelAssessment) await recordModelReview({ subject: 'listing', subjectId: created.id, listingId: created.id, userId: user.id, text: listingSemanticText({ ...input, attributes: input.attributes ?? {} }), assessment: compliance.modelAssessment }, tx);
           return created;
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
@@ -2412,7 +2407,7 @@ export async function createListingDraft(
   }
 
   if (!listing) {
-    throw new Error('Listing draft transaction did not return a listing.');
+    throw new Error('Listing submission transaction did not return a listing.');
   }
 
   const mappedListing = toListingRecord(listing);
@@ -2450,33 +2445,27 @@ export async function updateListingForSeller(
   listingId: string,
   sellerId: string,
   updates: UpdateListingInput,
-  options: { draftOnly?: boolean; modelReview?: boolean } = {},
 ) {
   // An omitted field preserves the saved value; explicit null clears an
   // optional field. The file store represents cleared fields as undefined.
-  const { description, city, price, ...otherUpdates } = updates;
+  const { description, city, price, condition, ...otherUpdates } = updates;
   const normalizedUpdates: Partial<CreateListingInput> = { ...otherUpdates };
   if ('description' in updates) normalizedUpdates.description = description ?? undefined;
   if ('city' in updates) normalizedUpdates.city = city ?? undefined;
   if ('price' in updates) normalizedUpdates.price = price ?? undefined;
+  if ('condition' in updates) normalizedUpdates.condition = condition ?? undefined;
   const current = await getListing(listingId);
-  if (!current || current.sellerId !== sellerId || current.status === 'deleted' || (options.draftOnly && current.status !== 'draft')) return null;
+  if (!current || current.sellerId !== sellerId || ['deleted', 'submitting'].includes(current.status)) return null;
   mergeMarketplaceCategoryAttributes(updates.category ?? current.category, updates.attributes, current);
-  const assessmentText = listingSemanticText({ ...current, ...normalizedUpdates, attributes: { ...current.attributes, ...updates.attributes } });
-  if (options.modelReview) await marketplaceTextAnalyzer.analyze(assessmentText);
   if (!shouldUseDatabaseStore()) {
-    if (options.draftOnly && memoryStore.getListing(listingId)?.status !== 'draft') return null;
     const listing = memoryStore.updateListingForSeller(
       listingId,
       sellerId,
       normalizedUpdates,
-      { compliance: options.modelReview
-        ? evaluateSaudiMarketplaceCompliance(listingSemanticText({ ...current, ...normalizedUpdates, attributes: mergeMarketplaceCategoryAttributes(updates.category ?? current.category, updates.attributes, current) }))
-        : createUnassessedMarketplaceCompliance() },
+      { compliance: createUnassessedMarketplaceCompliance() },
     );
 
     if (listing) {
-      if (listing.compliance.modelAssessment) await recordModelReview({ subject: 'listing', subjectId: listing.id, listingId: listing.id, userId: sellerId, text: listingSemanticText(listing), assessment: listing.compliance.modelAssessment });
       safelyPublishRealtimeEvent({
         type: 'ad_updated',
         payload: {
@@ -2503,35 +2492,37 @@ export async function updateListingForSeller(
       include: { images: true },
     });
     const existing = record ? toListingRecord(record) : null;
-    if (!existing || existing.sellerId !== sellerId || existing.status === 'deleted' ||
-        (options.draftOnly && existing.status !== 'draft')) return null;
+    if (!existing || existing.sellerId !== sellerId || ['deleted', 'submitting'].includes(existing.status)) return null;
 
+    const category = updates.category ?? existing.category;
+    const attributes = mergeMarketplaceCategoryAttributes(category, updates.attributes, existing);
+    const condition = marketplaceCategoryUsesCondition(category, attributes[marketplaceCategoryOptionAttribute])
+      ? 'condition' in updates ? updates.condition ?? null : existing.condition ?? null
+      : null;
     const nextInput: CreateListingInput = {
-      category: updates.category ?? existing.category,
+      category,
       title: updates.title ?? existing.title,
       description: 'description' in updates ? normalizedUpdates.description : existing.description,
       price: 'price' in updates ? normalizedUpdates.price : existing.price,
       city: 'city' in updates ? normalizedUpdates.city : existing.city,
-      condition: updates.condition ?? existing.condition,
-      attributes: mergeMarketplaceCategoryAttributes(updates.category ?? existing.category, updates.attributes, existing),
+      condition: condition ?? undefined,
+      attributes,
     };
-    const assessedCompliance = options.modelReview
-      ? evaluateSaudiMarketplaceCompliance(listingSemanticText({ ...nextInput, attributes: nextInput.attributes ?? {} }))
-      : createUnassessedMarketplaceCompliance();
+    const assessedCompliance = createUnassessedMarketplaceCompliance();
     const compliance = existing.compliance.humanDecision === 'block'
       ? { ...assessedCompliance, humanDecision: 'block' as const, decision: existing.compliance.decision }
       : assessedCompliance;
     const updated = await tx.listing.update({
-      where: { id: listingId, sellerId, ...(options.draftOnly ? { status: 'draft' } : { status: existing.status, compliance: { equals: toPrismaJsonObject(existing.compliance as unknown as Record<string, unknown>) } }) },
+      where: { id: listingId, sellerId, status: existing.status, compliance: { equals: toPrismaJsonObject(existing.compliance as unknown as Record<string, unknown>) } },
       data: {
         category: updates.category,
         title: updates.title,
         description: updates.description,
         price:
           'price' in updates ? toNumericPrice(normalizedUpdates.price) : undefined,
-        priceMode: 'price' in updates ? toPriceMode(normalizedUpdates.price) : undefined,
+        priceMode: 'price' in updates ? toPriceMode(normalizedUpdates.price, normalizedUpdates.priceMode) : undefined,
         city: updates.city,
-        condition: updates.condition,
+        condition,
         attributes: toPrismaJsonObject(nextInput.attributes ?? {}),
         searchText: toNormalizedListingSearchText(nextInput),
         compliance: toPrismaJsonObject(
@@ -2546,7 +2537,6 @@ export async function updateListingForSeller(
       },
       include: { images: true },
     });
-    if (compliance.modelAssessment) await recordModelReview({ subject: 'listing', subjectId: listingId, listingId, userId: sellerId, text: listingSemanticText({ ...nextInput, attributes: nextInput.attributes ?? {} }), assessment: compliance.modelAssessment }, tx);
     return updated;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted }).catch((error: unknown) => {
     if (isPrismaKnownRequestError(error, 'P2025')) return null;
@@ -2584,6 +2574,11 @@ export async function setListingStatusForSeller(
     if (!existingListing || existingListing.sellerId !== sellerId) return null;
     if (status === 'published' && !existingListing.category.trim()) return existingListing;
     const previousStatus = existingListing.status;
+    if (previousStatus === 'submitting' && status !== 'published' && status !== 'deleted') return null;
+    if (previousStatus === 'submitting' && status === 'published' &&
+      existingListing.images.filter(image => image.status === 'approved').length < (existingListing.submissionImageCount ?? 0)) {
+      throw new DirectImageUploadError('image_uploads_pending', 409);
+    }
     const listing = memoryStore.setListingStatusForSeller(
       listingId,
       sellerId,
@@ -2599,7 +2594,7 @@ export async function setListingStatusForSeller(
           previousStatus,
           status: listing.status,
         },
-        visibility: getListingRealtimeVisibility(listing.sellerId, listing.status),
+        visibility: getListingRealtimeVisibility(listing.sellerId, previousStatus === 'submitting' && listing.status === 'deleted' ? 'submitting' : listing.status),
       });
 
       await notifyPublishedListingBestEffort(listing, previousStatus);
@@ -2612,7 +2607,7 @@ export async function setListingStatusForSeller(
             sellerId: listing.sellerId,
           },
           visibility: {
-            includePublic: true,
+            includePublic: previousStatus !== 'submitting',
             includeAdmins: true,
             userIds: [listing.sellerId],
           },
@@ -2631,6 +2626,7 @@ export async function setListingStatusForSeller(
 
   if (status === 'published' && (existing.compliance.humanDecision === 'block' || existing.status === 'deleted' || existing.status === 'rejected')) return existing;
   if (existing.status === 'deleted' && status !== 'deleted') return null;
+  if (existing.status === 'submitting' && status !== 'published' && status !== 'deleted') return null;
   if (status === 'published' && !existing.category.trim()) return existing;
   const nextStatus =
     status === 'published' && existing.compliance.decision !== 'allow'
@@ -2643,10 +2639,14 @@ export async function setListingStatusForSeller(
     if (directImageUploadsEnabled() && status === 'published' && await tx.listingImageUpload.count({
       where: { listingId, status: { in: [...activeImageUploadStatuses] }, expiresAt: { gt: new Date() } },
     })) throw new DirectImageUploadError('image_uploads_pending', 409);
+    if (existing.status === 'submitting' && status === 'published' &&
+      await tx.listingImage.count({ where: { listingId, status: 'approved' } }) < (existing.submissionImageCount ?? 0)) {
+      throw new DirectImageUploadError('image_uploads_pending', 409);
+    }
     await recordDatabaseFirstPublication(tx, listingId, nextStatus);
     const updatedListing = await tx.listing.update({
       where: { id: listingId, sellerId, status: existing.status, ...(status === 'published' ? { compliance: { equals: toPrismaJsonObject(existing.compliance as unknown as Record<string, unknown>) } } : {}) },
-      data: { status: nextStatus },
+      data: { status: nextStatus, submissionImageCount: null },
       include: { images: true },
     });
 
@@ -2686,7 +2686,7 @@ export async function setListingStatusForSeller(
     },
     visibility: getListingRealtimeVisibility(
       mappedListing.sellerId,
-      mappedListing.status,
+      previousStatus === 'submitting' && mappedListing.status === 'deleted' ? 'submitting' : mappedListing.status,
     ),
   });
 
@@ -2700,7 +2700,7 @@ export async function setListingStatusForSeller(
         sellerId: mappedListing.sellerId,
       },
       visibility: {
-        includePublic: true,
+        includePublic: previousStatus !== 'submitting',
         includeAdmins: true,
         userIds: [mappedListing.sellerId],
       },
@@ -2742,10 +2742,8 @@ export async function addListingImageForSeller(
   listingId: string,
   sellerId: string,
   image: ListingImage,
-  options: { draftOnly?: boolean } = {},
 ) {
   if (!shouldUseDatabaseStore()) {
-    if (options.draftOnly && memoryStore.getListing(listingId)?.status !== 'draft') return null;
     const listing = memoryStore.addListingImageForSeller(
       listingId,
       sellerId,
@@ -2781,7 +2779,7 @@ export async function addListingImageForSeller(
             include: { images: true },
           });
 
-          if (!existing || existing.sellerId !== sellerId || existing.status === 'deleted' || (options.draftOnly && existing.status !== 'draft')) {
+          if (!existing || existing.sellerId !== sellerId || existing.status === 'deleted') {
             return null;
           }
 
@@ -5167,6 +5165,9 @@ export async function setListingModerationStatus(
 ) {
   if (!shouldUseDatabaseStore()) {
     const existingListing = memoryStore.getListing(listingId);
+    if (existingListing?.status === 'submitting' && status === 'published') {
+      return { status: 'not_found' as const, listing: null };
+    }
     const result = memoryStore.setListingModerationStatus(listingId, status);
 
     if (result.listing) {
@@ -5238,13 +5239,13 @@ export async function setListingModerationStatus(
     await lockSellerListingEvidenceEntities(tx, listingId, identity.sellerId);
     await tx.$executeRaw`SELECT 1 FROM "Listing" WHERE id = ${listingId} FOR UPDATE`;
     const current = await tx.listing.findUnique({ where: { id: listingId }, include: { images: true } });
-    if (!current) return null;
+    if (!current || (current.status === 'submitting' && status === 'published')) return null;
     const existing = toListingRecord(current);
     await beforeMutation?.(tx);
     await recordDatabaseFirstPublication(tx, listingId, status);
     const updatedListing = await tx.listing.update({
       where: { id: listingId },
-      data: { status, compliance: toPrismaJsonObject({ ...existing.compliance, humanDecision: status === 'published' ? 'allow' : 'block', decision: status === 'published' ? 'allow' : existing.compliance.decision }) },
+      data: { status, submissionImageCount: null, compliance: toPrismaJsonObject({ ...existing.compliance, humanDecision: status === 'published' ? 'allow' : 'block', decision: status === 'published' ? 'allow' : existing.compliance.decision }) },
       include: {
         images: {
           orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
