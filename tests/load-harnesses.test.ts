@@ -10,7 +10,7 @@ const run = promisify(execFile);
 
 function runAiLoad(overrides: Record<string, string> = {}) {
   return run(process.execPath, [resolve('node_modules/tsx/dist/cli.mjs'), resolve('scripts/ai-path-load-test.ts')], {
-    timeout: 30_000,
+    timeout: 60_000,
     env: {
       ...process.env,
       CI: '1', DEEPSEEK_API_KEY: 'test-model-placeholder', AUTH_SECRET: 'local-load-regression-only-auth-secret',

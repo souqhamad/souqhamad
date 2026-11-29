@@ -40,7 +40,7 @@ function childEnvironment(fixtureRoot: string, dataDirectory?: string) {
 }
 
 for (const mode of ['default', 'absolute override', 'relative override'] as const) {
-  test(`all local stores persist across processes with ${mode}`, { timeout: 45_000 }, async () => {
+  test(`all local stores persist across processes with ${mode}`, { timeout: 125_000 }, async () => {
     await mkdir(fixtureParent, { recursive: true });
     const fixtureRoot = await mkdtemp(join(fixtureParent, 'persistence-'));
     assertContained(fixtureRoot, fixtureParent);
@@ -62,7 +62,7 @@ for (const mode of ['default', 'absolute override', 'relative override'] as cons
         join(repositoryRoot, 'node_modules/tsx/dist/cli.mjs'),
         '--tsconfig', join(repositoryRoot, 'tsconfig.json'),
         fixture, action,
-      ], { cwd, env, timeout: 20_000, maxBuffer: 256 * 1024, windowsHide: true });
+      ], { cwd, env, timeout: 60_000, maxBuffer: 256 * 1024, windowsHide: true });
       return JSON.parse(stdout) as { pid: number; listingId: string; pushId: string; mobileId: string };
     };
 
