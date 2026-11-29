@@ -44,6 +44,10 @@ yarn-error.log*
 
 # deployment state
 .vercel
+/.openai/hosting.json
+
+# Machine-specific Codex configuration
+/.codex/config.toml
 
 # typescript
 *.tsbuildinfo
