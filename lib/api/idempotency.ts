@@ -121,6 +121,28 @@ function createDatabaseReservationHandle(
   };
 }
 
+/** Atomically mark a one-use operation without storing any returned credentials. */
+export async function claimIdempotencyKeyOnce(input: IdempotencyInput, key: string) {
+  if (shouldUseDatabaseStore()) {
+    const result = await prisma.apiIdempotencyKey.createMany({
+      data: [{ ...input, key, status: 'completed' }],
+      skipDuplicates: true,
+    });
+    return result.count === 1;
+  }
+
+  const now = Date.now();
+  pruneMemoryRecords(now);
+  const recordKey = memoryKey(input, key);
+  if (memoryRecords.has(recordKey)) return false;
+  memoryRecords.set(recordKey, {
+    status: 'completed',
+    expiresAt: now + memoryCompletedTtlMs,
+    updatedAt: now,
+  });
+  return true;
+}
+
 export async function readIdempotencyOutcome(
   request: Request,
   input: IdempotencyInput,
