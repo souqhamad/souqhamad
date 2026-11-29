@@ -5,6 +5,7 @@ import { NextRequest } from 'next/server';
 import type { Prisma } from '@prisma/client';
 import sharp from 'sharp';
 import { prisma } from '@/lib/db/prisma';
+import { claimIdempotencyKeyOnce } from '@/lib/api/idempotency';
 import { reserveChatGeneration } from '@/lib/chat/admission';
 import { openHamadState } from '@/lib/chat/hamad-structured-state';
 import { assertStaffMutationAccess } from '@/lib/auth/staff-mutation';
@@ -40,6 +41,23 @@ function environment(t: TestContext, values: Record<string, string>) {
     t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
   }
 }
+
+test('PostgreSQL permits only one simultaneous claim of a Google browser code', { timeout: 20_000 }, async t => {
+  if (!enabled()) return t.skip('Requires the named disposable loopback PostgreSQL test database.');
+  const scope = { namespace: 'google_oauth_browser_code', actorKey: 'fixture-' + randomUUID() };
+  const key = randomUUID();
+  t.after(async () => { await prisma.apiIdempotencyKey.deleteMany({ where: scope }); });
+
+  const claims = await Promise.all(Array.from({ length: 4 }, () => claimIdempotencyKeyOnce(scope, key)));
+  assert.equal(claims.filter(Boolean).length, 1);
+  assert.equal(await claimIdempotencyKeyOnce(scope, key), false);
+  const record = await prisma.apiIdempotencyKey.findUniqueOrThrow({
+    where: { namespace_actorKey_key: { ...scope, key } },
+    select: { status: true, response: true },
+  });
+  assert.deepEqual(record, { status: 'completed', response: null });
+});
+
 async function fixture(t: TestContext) {
   const suffix = randomUUID();
   const users = await Promise.all(['customer', 'moderator', 'owner'].map((label, i) => prisma.user.create({ data: {

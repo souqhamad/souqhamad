@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server';
 
 import { fetchWithTimeout } from '@/lib/api/fetch-timeout';
+import { claimIdempotencyKeyOnce } from '@/lib/api/idempotency';
 import { enforceApiRateLimit } from '@/lib/api/rate-limit';
 import { normalizeAuthEmail } from '@/lib/auth/identity';
 import {
@@ -115,6 +117,22 @@ export async function GET(request: Request) {
     return new Response('Google sign-in is temporarily unavailable.', {
       status: 503,
     });
+  }
+
+  if (!mobileState) {
+    // Google only accepts a code once. Claim it after checking browser state,
+    // before contacting Google, so concurrent callbacks cannot exchange it twice.
+    const codeHash = createHash('sha256').update(code).digest('hex');
+    let claimed: boolean;
+    try {
+      claimed = await claimIdempotencyKeyOnce({ namespace: 'google_oauth_browser_code', actorKey: 'google' }, codeHash);
+    } catch {
+      console.warn('[google_auth] code_claim_unavailable');
+      return new Response('Google sign-in is temporarily unavailable.', {
+        status: 503, headers: { 'Cache-Control': 'no-store' },
+      });
+    }
+    if (!claimed) return redirectAfterGoogleAuth(request, browserFallback, { clearState: false });
   }
 
   const redirectUri = new URL('/api/auth/google/callback', getAppBaseUrl(request));

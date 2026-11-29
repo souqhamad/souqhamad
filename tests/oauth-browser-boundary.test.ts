@@ -61,14 +61,20 @@ test('Google callback rejects missing and different browser cookies before conta
   } finally { globalThis.fetch = originalFetch; restore(); }
 });
 
-test('Google browser start/callback succeeds once and does not recover a session from a consumed code', async () => {
+test('Google browser callback exchanges a code once across overlapping and repeated requests', async () => {
   const restore = testEnvironment();
   const originalFetch = globalThis.fetch;
+  const exchangeStarted = Promise.withResolvers<void>();
+  const releaseExchange = Promise.withResolvers<void>();
   let exchanges = 0;
   let profiles = 0;
   globalThis.fetch = async input => {
     if (String(input) === 'https://oauth2.googleapis.com/token') {
       exchanges++;
+      if (exchanges === 1) {
+        exchangeStarted.resolve();
+        await releaseExchange.promise;
+      }
       return exchanges === 1 ? Response.json({ access_token: 'synthetic-access-token' })
         : Response.json({ error: 'invalid_grant' }, { status: 400 });
     }
@@ -85,14 +91,24 @@ test('Google browser start/callback succeeds once and does not recover a session
     assert.ok(stateCookie);
     const url = `https://souqhamad.com/api/auth/google/callback?code=browser-boundary-once-code&state=${encodeURIComponent(state)}`;
     const request = () => new Request(url, { headers: { cookie: `${agreement}; ${cookiePair(stateCookie)}` } });
-    const initial = await callbackGoogle(request());
+    const first = callbackGoogle(request());
+    await Promise.race([exchangeStarted.promise, first]);
+    try {
+      const overlapping = await callbackGoogle(request());
+      assert.equal(new URL(overlapping.headers.get('location')!).pathname, '/admin/users');
+      assert.deepEqual(overlapping.headers.getSetCookie(), []);
+      assert.equal(exchanges, 1);
+    } finally {
+      releaseExchange.resolve();
+    }
+    const initial = await first;
     const signedInCookie = sessionCookie(initial);
     assert.ok(signedInCookie);
     assert.equal(new URL(initial.headers.get('location')!).pathname, '/admin/users');
     const replay = await callbackGoogle(request());
     assert.equal(sessionCookie(replay), undefined);
     assert.equal(replay.headers.get('cache-control'), 'no-store');
-    assert.match(replay.headers.get('set-cookie') ?? '', /^smartstore_oauth_state=;.*Max-Age=0/i);
+    assert.deepEqual(replay.headers.getSetCookie(), []);
     const destination = new URL(replay.headers.get('location')!);
     assert.equal(destination.origin, 'https://souqhamad.com');
     assert.equal(destination.pathname, '/admin/users');
@@ -102,7 +118,7 @@ test('Google browser start/callback succeeds once and does not recover a session
     }));
     assert.equal(new URL(afterCookieCleared.headers.get('location')!).pathname, '/admin/users');
     assert.deepEqual(afterCookieCleared.headers.getSetCookie(), []);
-    assert.equal(exchanges, 2);
+    assert.equal(exchanges, 1);
     assert.equal(profiles, 1);
     const restarted = await startGoogle(new Request(startUrl, { headers: { cookie: agreement } }));
     assert.equal(restarted.status, 302);
@@ -143,7 +159,7 @@ test('Google sign-in without a destination sends only administrative accounts to
       const started = await startGoogle(new Request('https://souqhamad.com/api/auth/google/start', { headers: { cookie: agreement } }));
       const state = new URL(started.headers.get('location')!).searchParams.get('state')!;
       const callback = new URL('/api/auth/google/callback', 'https://souqhamad.com');
-      callback.searchParams.set('code', 'synthetic-sign-in-code');
+      callback.searchParams.set('code', 'synthetic-sign-in-code-' + (email === owner ? 'owner' : 'customer'));
       callback.searchParams.set('state', state);
       const cookies = `${agreement}; ${cookiePair(createOauthStateCookie(state))}`;
       const response = await callbackGoogle(new Request(callback, { headers: { cookie: cookies } }));
