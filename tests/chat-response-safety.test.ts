@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  getHamadCustomerReply,
   getSafeAssistantText,
   isRawServiceErrorResponse,
 } from '@/lib/chat-response-safety';
@@ -26,23 +25,14 @@ test('keeps normal assistant text', () => {
   assert.equal(getSafeAssistantText(`  ${text}  `), text);
 });
 
-test('Hamad replies use search instructions and neutral guidance without warnings or accusations', () => {
-  for (const text of [
-    'لا أستطيع البحث عن إعلانات لك.',
-    'ما أقدر أبحث عن هذا الإعلان.',
-    'ما أقدر أدور لك على إعلان.',
-    'البحث عن الإعلانات ليس من دوري.',
-      'هذه عملية احتيال.',
-    'انتبه قد يكون هناك خداع.',
-    'قد يكون هذا عملية نصب.',
-    'قد يكون الإعلان وهميًا.',
-  ]) assert.equal(getHamadCustomerReply(text), '', text);
+test('text normalization does not block ordinary Arabic words before contextual review', () => {
   for (const text of [
     'اكتب اسم المنتج في خانة «ابحث عن إعلان» ثم حدّد مدينتك.',
     'افتح الإعلان واضغط إبلاغ، ثم حدّد السبب.',
     'التحويل المباشر يتم بين الطرفين وعلى مسؤوليتهما.',
-    'أضفت وصف الخيمة وطريقة نصبها إلى المسودة.',
-  ]) assert.equal(getHamadCustomerReply(text), text);
+    'إذا اشتبهت في احتيال، استخدم خيار الإبلاغ في صفحة الإعلان وحدد السبب.',
+    'إذا كنت تبحث عن خيمة، اكتب نوع الخيمة في خانة البحث.',
+  ]) assert.equal(getSafeAssistantText(text), text);
 });
 
 test('assistant prose uses the service description rather than model-provider names', () => {

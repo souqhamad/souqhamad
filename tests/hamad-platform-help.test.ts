@@ -29,8 +29,8 @@ function mockModel(t: TestContext, outputs: string[]) {
   return { prompts, provider };
 }
 
-function intent(goal: string, approach = 'answer', topics = ['listings']) {
-  return JSON.stringify({ goal, approach, topics });
+function intent(goal: string, topics = ['listings']) {
+  return JSON.stringify({ goal, topics });
 }
 
 test('the model guides a customer to the form without honoring retired listing actions', async t => {
@@ -90,7 +90,7 @@ test('a fabricated success reply from the model cannot report or create a listin
 
 test('a greeting without a help topic still gets a model reply', async t => {
   const reply = 'وعليكم السلام! وش تحب تعرف عن سوق حمد؟';
-  const { prompts } = mockModel(t, [intent('بدء الحديث بتحية', 'acknowledge', []), reply, '{"supported":true}']);
+  const { prompts } = mockModel(t, [intent('بدء الحديث بتحية', []), reply, '{"supported":true}']);
   const response = await POST(request('greeting-hamad', 'السلام عليكم'));
   assert.ok((await response.text()).includes(reply));
   assert.equal(prompts.length, 3);
@@ -102,7 +102,7 @@ test('a short follow-up carries the conversation through topic selection, genera
   const goal = 'معرفة إمكانية إكمال إعلان الأثاث في وقت لاحق';
   const { prompts } = mockModel(t, [intent(goal), reply, '{"supported":true}']);
   const response = await POST(request('follow-up-hamad', '', { messages: [
-    { role: 'user', parts: [{ type: 'text', text: 'أبي أنشر إعلان أثاث' }] },
+    { role: 'user', id: 'client-message-id', parts: [{ type: 'text', text: 'أبي أنشر إعلان أثاث' }] },
     { role: 'assistant', parts: [{ type: 'text', text: 'ابدأ بفتح نموذج الإعلان.' }] },
     { role: 'user', parts: [{ type: 'text', text: 'طيب أقدر أكمله بعدين؟' }] },
   ] }));
@@ -111,23 +111,44 @@ test('a short follow-up carries the conversation through topic selection, genera
   for (const prompt of prompts) {
     const customerData = JSON.parse(prompt.find(message => message.role === 'user')!.content);
     assert.equal(customerData.question, 'طيب أقدر أكمله بعدين؟');
-    assert.deepEqual(customerData.history.map(({ role, text }: { role: string; text: string }) => [role, text]), [
-      ['user', 'أبي أنشر إعلان أثاث'], ['assistant', 'ابدأ بفتح نموذج الإعلان.'],
+    assert.deepEqual(customerData.history, [
+      { role: 'user', text: 'أبي أنشر إعلان أثاث' },
+      { role: 'assistant', text: 'ابدأ بفتح نموذج الإعلان.' },
     ]);
   }
   const generated = JSON.parse(prompts[1].find(message => message.role === 'user')!.content);
-  assert.deepEqual(generated.interpretation, { goal, approach: 'answer' });
+  assert.equal(generated.interpretation, goal);
+  assert.deepEqual(Object.keys(generated.sources[0]).sort(), ['content', 'source_id']);
   const verified = JSON.parse(prompts[2].find(message => message.role === 'user')!.content);
   assert.equal(verified.interpretation, undefined);
 });
 
 test('a vague request can receive a model-generated clarifying question', async t => {
   const reply = 'تقصد تعديل إعلان نشرته، أو إكمال مسودة من «إعلاناتي»؟';
-  const { prompts } = mockModel(t, [intent('تحديد الإعلان الذي يريد العميل تعديله', 'clarify'), reply, '{"supported":true}']);
+  const goal = 'تحديد الإعلان الذي يريد العميل تعديله';
+  const { prompts } = mockModel(t, [intent(goal), reply, '{"supported":true}']);
   const response = await POST(request('clarifying-hamad', 'كيف أعدله؟'));
   assert.ok((await response.text()).includes(reply));
   const generated = JSON.parse(prompts[1].find(message => message.role === 'user')!.content);
-  assert.equal(generated.interpretation.approach, 'clarify');
+  assert.equal(generated.interpretation, goal);
+});
+
+test('the meaning and not the vocabulary determines whether reporting guidance can be shown', async t => {
+  const guide = 'إذا اشتبهت في احتيال، استخدم خيار الإبلاغ في صفحة الإعلان وحدد السبب.';
+  const { prompts } = mockModel(t, [
+    intent('إبلاغ الإدارة عن اشتباه في إعلان', ['reports']),
+    'هذا الإعلان عملية احتيال مؤكدة.', '{"supported":false}',
+    guide, '{"supported":true}',
+  ]);
+  const response = await POST(request('reporting-hamad', 'أشك أن فيه احتيال في الإعلان، كيف أبلغ عنه؟'));
+  const text = await response.text();
+  assert.ok(text.includes(guide));
+  assert.doesNotMatch(text, /احتيال مؤكدة/);
+  assert.equal(prompts.length, 5);
+  for (const [index, draft] of [[2, 'هذا الإعلان عملية احتيال مؤكدة.'], [4, guide]] as const) {
+    const verified = JSON.parse(prompts[index].find(message => message.role === 'user')!.content);
+    assert.equal(verified.reply, draft);
+  }
 });
 
 test('a correct listing fact that misses the customer’s intent is replaced with an answer about their current step', async t => {

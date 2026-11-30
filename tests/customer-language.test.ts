@@ -62,6 +62,6 @@ test('server and client guard generated replies without page-specific rendering 
   const model = readFileSync('lib/chat/hamad-platform-help.ts', 'utf8');
   assert.match(route, /getAuthRequiredResponse\('ar'\)/);
   assert.match(route, /answerPlatformQuestion/);
-  assert.match(model, /getHamadCustomerReply/);
+  assert.match(model, /getSafeAssistantText/);
   assert.match(model, /Reply concisely in Saudi Arabic/);
 });

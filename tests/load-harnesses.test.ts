@@ -57,7 +57,7 @@ for (const [ci, key, mode, expected] of [
     const result = JSON.parse(stdout);
     assert.equal(result.status, expected);
     if (expected === 200) assert.deepEqual(JSON.parse(result.body.choices[0].message.content),
-      { goal: 'معرفة خطوات نشر الإعلان', approach: 'answer', topics: ['listings'] });
+      { goal: 'معرفة خطوات نشر الإعلان', topics: ['listings'] });
   });
 }
 
