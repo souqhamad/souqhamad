@@ -12,8 +12,6 @@ import { aiConsentRequiredResponse, hasAiSharingConsent } from '@/lib/platform/a
 import { checkChatRateLimit } from '@/lib/rate-limit';
 
 const maxChatRequestBytes = 256 * 1024;
-const helpPrompt = 'اكتب سؤالك عن استخدام سوق حمد أو سياساته.';
-const openListingForm = 'لإضافة إعلان، افتح [نموذج الإعلان](/create/manual)، وأضف التفاصيل والصور، ثم أكّد النشر.';
 
 type ChatRequest = {
   messages?: unknown;
@@ -75,18 +73,13 @@ export async function POST(request: Request) {
     return new Response('الرسالة أطول من الحد المسموح.', { status: 413 });
   }
   const question = getChatMessageText(latest);
-  if (!question) return textResponse(async () => helpPrompt);
-  if (/(?:أ|ا|إ)نش[ئإأا]|سو[ِّي]?\s+لي|جه[ّ]?ز\s+لي|احفظ|أضف/u.test(question)
-    && /مسود[ةه]|إعلان|اعلان/u.test(question)
-    && !/كيف|طريقة|خطوات|وين|أين|اين/u.test(question)) {
-    return textResponse(async () => openListingForm);
-  }
+  if (!latest || !question) return new Response('أرسل رسالة نصية لبدء المحادثة.', { status: 400 });
   if (!getDeepseekApiKey()) return textResponse(async () => chatServiceUnavailableMessage);
 
   const admission = await reserveChatGeneration(session);
   if (admission.response) return admission.response;
   return textResponse(
-    () => answerPlatformQuestion(question, buildHamadHistory(messages.slice(0, messages.lastIndexOf(latest!))), request.signal),
+    () => answerPlatformQuestion(question, buildHamadHistory(messages.slice(0, messages.lastIndexOf(latest))), request.signal),
     admission.release,
   );
 }
