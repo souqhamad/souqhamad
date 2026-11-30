@@ -83,7 +83,7 @@ test('real chat route keeps both permits during deferred generation and releases
     const body = JSON.parse(String(init?.body));
     const instructions = body.messages.filter((message: { role: string }) => message.role === 'system').map((message: { content: string }) => message.content).join('\n');
     let content: string;
-    if (instructions.includes('Choose at most two help topics')) content = '{"topics":["overview"]}';
+    if (instructions.includes('[hamad:help-topics]')) content = '{"goal":"معرفة دور حمد","approach":"answer","topics":["overview"]}';
     else if (instructions.includes('each claim')) content = '{"supported":true}';
     else { starts++; if (starts === 2) started(); await pending; content = '\u0623\u0646\u0627 \u062d\u0645\u062f\u060c \u0645\u0633\u0627\u0639\u062f\u0643 \u0641\u064a \u0633\u0648\u0642 \u062d\u0645\u062f.'; }
     return Response.json({ id: 'pending-chat', object: 'chat.completion', created: 1, model: 'test-model', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });

@@ -29,10 +29,14 @@ function mockModel(t: TestContext, outputs: string[]) {
   return { prompts, provider };
 }
 
+function intent(goal: string, approach = 'answer', topics = ['listings']) {
+  return JSON.stringify({ goal, approach, topics });
+}
+
 test('the model guides a customer to the form without honoring retired listing actions', async t => {
   const owner = 'retired-listing-chat';
   const reply = 'افتح [نموذج الإعلان](/create/manual)، واكتب التفاصيل، ثم اختر «حفظ مسودة» لإكمالها لاحقًا.';
-  const { provider, prompts } = mockModel(t, ['{"topics":["listings"]}', reply, '{"supported":true}']);
+  const { provider, prompts } = mockModel(t, [intent('حفظ مسودة إعلان'), reply, '{"supported":true}']);
   const response = await POST(request(owner, 'أنشئ لي مسودة إعلان', {
     creationMethod: 'chat', beginDraftWithHamad: true, hamadDraftCards: true,
     hamadDraftAction: { type: 'list' },
@@ -45,7 +49,7 @@ test('the model guides a customer to the form without honoring retired listing a
 });
 
 test('the help chat answers from documented sources without tools or attachments', async t => {
-  const outputs = ['{"topics":["listings"]}', 'اختر «إنشاء إعلان» وأكمل التفاصيل ثم أكّد النشر.', '{"supported":true}'];
+  const outputs = [intent('نشر إعلان'), 'اختر «إنشاء إعلان» وأكمل التفاصيل ثم أكّد النشر.', '{"supported":true}'];
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async (_url: unknown, init?: RequestInit) => {
     const payload = JSON.parse(String(init?.body));
@@ -72,7 +76,7 @@ test('a fabricated success reply from the model cannot report or create a listin
   const owner = 'fabricated-listing-result';
   const corrected = 'اختر «حفظ مسودة» من نموذج الإعلان، وستجدها لاحقًا في «إعلاناتي».';
   const { provider, prompts } = mockModel(t, [
-    '{"topics":["listings"]}', 'حفظت إعلانك بنجاح في حسابك.', '{"supported":false}',
+    intent('معرفة طريقة حفظ مسودة'), 'حفظت إعلانك بنجاح في حسابك.', '{"supported":false}',
     corrected, '{"supported":true}',
   ]);
   const response = await POST(request(owner, 'كيف أحفظ الإعلان في حسابي؟'));
@@ -86,7 +90,7 @@ test('a fabricated success reply from the model cannot report or create a listin
 
 test('a greeting without a help topic still gets a model reply', async t => {
   const reply = 'وعليكم السلام! وش تحب تعرف عن سوق حمد؟';
-  const { prompts } = mockModel(t, ['{"topics":[]}', reply, '{"supported":true}']);
+  const { prompts } = mockModel(t, [intent('بدء الحديث بتحية', 'acknowledge', []), reply, '{"supported":true}']);
   const response = await POST(request('greeting-hamad', 'السلام عليكم'));
   assert.ok((await response.text()).includes(reply));
   assert.equal(prompts.length, 3);
@@ -95,7 +99,8 @@ test('a greeting without a help topic still gets a model reply', async t => {
 
 test('a short follow-up carries the conversation through topic selection, generation and verification', async t => {
   const reply = 'إيه، من النموذج اضغط «حفظ مسودة» وتقدر ترجع لها من «إعلاناتي».';
-  const { prompts } = mockModel(t, ['{"topics":["listings"]}', reply, '{"supported":true}']);
+  const goal = 'معرفة إمكانية إكمال إعلان الأثاث في وقت لاحق';
+  const { prompts } = mockModel(t, [intent(goal), reply, '{"supported":true}']);
   const response = await POST(request('follow-up-hamad', '', { messages: [
     { role: 'user', parts: [{ type: 'text', text: 'أبي أنشر إعلان أثاث' }] },
     { role: 'assistant', parts: [{ type: 'text', text: 'ابدأ بفتح نموذج الإعلان.' }] },
@@ -110,18 +115,45 @@ test('a short follow-up carries the conversation through topic selection, genera
       ['user', 'أبي أنشر إعلان أثاث'], ['assistant', 'ابدأ بفتح نموذج الإعلان.'],
     ]);
   }
+  const generated = JSON.parse(prompts[1].find(message => message.role === 'user')!.content);
+  assert.deepEqual(generated.interpretation, { goal, approach: 'answer' });
+  const verified = JSON.parse(prompts[2].find(message => message.role === 'user')!.content);
+  assert.equal(verified.interpretation, undefined);
 });
 
 test('a vague request can receive a model-generated clarifying question', async t => {
   const reply = 'تقصد تعديل إعلان نشرته، أو إكمال مسودة من «إعلاناتي»؟';
-  mockModel(t, ['{"topics":["listings"]}', reply, '{"supported":true}']);
+  const { prompts } = mockModel(t, [intent('تحديد الإعلان الذي يريد العميل تعديله', 'clarify'), reply, '{"supported":true}']);
   const response = await POST(request('clarifying-hamad', 'كيف أعدله؟'));
   assert.ok((await response.text()).includes(reply));
+  const generated = JSON.parse(prompts[1].find(message => message.role === 'user')!.content);
+  assert.equal(generated.interpretation.approach, 'clarify');
+});
+
+test('a correct listing fact that misses the customer’s intent is replaced with an answer about their current step', async t => {
+  const reply = 'بما أن «جارٍ تجهيز النشر» ظاهر عندك، التطبيق لا يزال يستكمل الصور. تابع حالة الإعلان من «إعلاناتي».';
+  const { prompts } = mockModel(t, [
+    intent('معرفة سبب بقاء الإعلان في تجهيز النشر بعد تأكيده'),
+    'افتح نموذج الإعلان واضغط «تأكيد النشر».', '{"supported":false}',
+    reply, '{"supported":true}',
+  ]);
+  const response = await POST(request('listing-step-hamad', '', { messages: [
+    { role: 'user', parts: [{ type: 'text', text: 'أكدت النشر لكن ما طلع إعلاني' }] },
+    { role: 'assistant', parts: [{ type: 'text', text: 'وش الحالة اللي تشوفها من «إعلاناتي»؟' }] },
+    { role: 'user', parts: [{ type: 'text', text: 'مكتوب جارٍ تجهيز النشر' }] },
+  ] }));
+  const text = await response.text();
+  assert.ok(text.includes(reply));
+  assert.doesNotMatch(text, /واضغط «تأكيد النشر»/);
+  assert.equal(prompts.length, 5);
+  const retry = JSON.parse(prompts[3].find(message => message.role === 'user')!.content);
+  assert.equal(retry.interpretation, undefined);
+  assert.match(JSON.stringify(retry.sources), /أثناء استكمال الصور/);
 });
 
 test('unverified drafts never reach the customer even if the retry also fails', async t => {
   const { provider } = mockModel(t, [
-    '{"topics":["listings"]}', 'حفظت إعلانك بنجاح.', '{"supported":false}',
+    intent('شرح حفظ الإعلان للعميل'), 'حفظت إعلانك بنجاح.', '{"supported":false}',
     'نشرت إعلانك بنجاح.', '{"supported":false}',
   ]);
   const response = await POST(request('unverified-hamad', 'احفظ إعلاني'));
