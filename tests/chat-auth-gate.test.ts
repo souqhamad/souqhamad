@@ -11,7 +11,7 @@ beforeEach(mockAllowedTextAnalysis);
 import { POST } from '@/app/api/chat/route';
 import { POST as RESET_CHAT_POST } from '@/app/api/chat/reset/route';
 import {
-  createListingDraft,
+  createHistoricalListingForTests as createListingDraft,
   listSellerListings,
 } from '@/agent/marketplace/repository';
 import { createSessionCookie } from '@/lib/auth/session';
@@ -174,4 +174,3 @@ test('hides missing AI provider configuration details from chat users', async ()
     }
   }
 });
-

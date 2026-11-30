@@ -29,7 +29,7 @@ test('manual category suggestion precedes photo-free save and preserves ownershi
     const suggested = await suggestion.json();
     const created = await POST(new Request('http://localhost/api/marketplace/listings', {
       method: 'POST', headers,
-      body: JSON.stringify({ category: suggested.category, autoCategory: false, title: 'iPhone 15' }),
+      body: JSON.stringify({ action: 'publish', imageCount: 0, category: suggested.category, title: 'iPhone 15', description: 'Phone for sale', city: 'الرياض', price: 150 }),
     }));
     assert.equal(created.status, 201);
     const { listing } = await created.json();
@@ -71,7 +71,7 @@ for (const category of ['animals', 'mobile_phones']) {
     };
     const description = category === 'animals' ? 'أغنام بصحة جيدة، التفاصيل موضحة في الوصف.' : 'جوال جديد لم يستخدم، وصف الحالة من البائع.';
     const response = await POST(new Request('http://localhost/api/marketplace/listings', {
-      method: 'POST', headers, body: JSON.stringify({ category, autoCategory: false, title: 'إعلان تجريبي', description, city: 'الرياض', price: 100 }),
+      method: 'POST', headers, body: JSON.stringify({ action: 'publish', imageCount: 0, category, title: 'إعلان تجريبي', description, city: 'الرياض', price: 100 }),
     }));
     assert.equal(response.status, 201);
     const { listing } = await response.json();
@@ -100,7 +100,7 @@ test('accepted manual title category survives conflicting description analysis a
   const response = await POST(new Request('http://localhost/api/marketplace/listings', {
     method: 'POST', headers: { 'Content-Type': 'application/json', [aiConsentHeader]: aiSharingConsent.version,
       Cookie: createSessionCookie({ id: 'manual-title-save', email: 'manual-title-save@example.test' }).split(';')[0] },
-    body: JSON.stringify({ category: 'watches_accessories', autoCategory: false, title: 'نظارة شمسية',
+    body: JSON.stringify({ action: 'publish', imageCount: 0, category: 'watches_accessories', city: 'الرياض', price: 100, title: 'نظارة شمسية',
       description: 'أبيع النظارة ولا أبيع الحاسب المذكور للمقارنة.',
       attributes: { marketplaceCategoryOption: 'eyewear' } }),
   }));
@@ -108,7 +108,7 @@ test('accepted manual title category survives conflicting description analysis a
   const { listing } = await response.json();
   assert.equal(listing.category, 'watches_accessories');
   assert.equal(listing.attributes.marketplaceCategoryOption, 'eyewear');
-  assert.equal(listing.status, 'draft');
+  assert.equal(listing.status, 'submitting');
   assert.equal(classify.mock.callCount(), 0);
   assert.equal(analyze.mock.callCount(), 0);
 });

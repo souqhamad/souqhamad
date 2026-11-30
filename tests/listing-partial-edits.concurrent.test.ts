@@ -119,14 +119,14 @@ test('a human rejection committed while an edit waits remains authoritative', as
   assert.equal((state.row().compliance as Record<string, unknown>).decision, 'block');
 });
 
-for (const changed of ['published', 'deleted', 'owner'] as const) {
-  test(`draft edits recheck ${changed} state after waiting for the lock`, async t => {
+for (const changed of ['submitting', 'deleted', 'owner'] as const) {
+  test(`listing edits recheck ${changed} state after waiting for the lock`, async t => {
     const state = mockListingDatabase(t, row => {
       if (changed === 'owner') row.sellerId = 'another-seller';
       else row.status = changed;
     });
     state.row().status = 'draft';
-    const result = await updateListingForSeller('partial-edit-listing', 'partial-edit-seller', { title: 'Late draft edit' }, { draftOnly: true });
+    const result = await updateListingForSeller('partial-edit-listing', 'partial-edit-seller', { title: 'Late edit' });
     assert.equal(result, null);
     assert.equal(state.writes(), 0);
     assert.equal(state.row().title, 'Original desk');

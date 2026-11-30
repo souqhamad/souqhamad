@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { resolveListingCategory } from '@/agent/marketplace/listing-category';
 import { evaluateListingComplianceBestEffort } from '@/agent/marketplace/policy';
-import { createListingDraft, setListingStatusForSeller } from '@/agent/marketplace/store';
+import { createHistoricalListingForTests as createListingDraft, setListingStatusForSeller } from '@/agent/marketplace/store';
 import type { ComplianceDecision } from '@/agent/marketplace/types';
 
 test('storage preserves supplied categories without running keyword inference', () => {

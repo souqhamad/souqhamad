@@ -1,8 +1,9 @@
 import type { ListingCondition } from '@/agent/marketplace/types';
 
-export function formatPrice(price: number | 'bid' | 'negotiable' | undefined) {
+export function formatPrice(price: number | 'bid' | 'negotiable' | undefined, priceMode?: string | null) {
   if (typeof price === 'number') {
-    return `${new Intl.NumberFormat('ar-SA').format(price)} ر.س`;
+    const amount = `${new Intl.NumberFormat('ar-SA').format(price)} ر.س`;
+    return priceMode === 'negotiable' ? `${amount} (قابل للتفاوض)` : amount;
   }
 
   if (price === 'bid') {
@@ -261,6 +262,7 @@ export function formatAttributeValue(key: string, value: unknown): string {
       reserved: 'محجوز',
       sold: 'تم البيع',
       draft: 'مسودة',
+      submitting: 'جارٍ تجهيز النشر',
       published: 'منشور',
       paused: 'موقوف النشر',
       deleted: 'محذوف',

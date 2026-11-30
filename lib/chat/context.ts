@@ -1,12 +1,10 @@
 import type { UIMessage } from 'ai';
-import { getSafeAssistantText, legacyHamadRoleReply } from '@/lib/chat-response-safety';
 
 export type ChatInputMessage = {
   role?: unknown;
   id?: unknown;
   content?: unknown;
   parts?: unknown;
-  metadata?: unknown;
 };
 
 export function getChatMessageText(message?: ChatInputMessage) {
@@ -23,7 +21,7 @@ export function buildHamadHistory(messages: readonly ChatInputMessage[]) {
     const { role } = message;
     if (role !== 'user' && role !== 'assistant') return [];
     const text = getChatMessageText(message).slice(0, 1_200);
-    if (!text || (role === 'assistant' && getSafeAssistantText(text) === legacyHamadRoleReply)) return [];
+    if (!text) return [];
     return [{ role, text, id: typeof message.id === 'string' ? message.id : undefined }] as const;
   }).slice(-8);
 }
@@ -39,9 +37,8 @@ export function chatMessageTextLength(message: unknown): number {
       (part?.type === 'text' && typeof part.text === 'string' ? part.text.length : 0), 0) : 0);
 }
 
-// Keep complete recent turns. Earlier images are supplied separately by explicit reference.
+// Only customer and assistant text enters model context.
 export function selectChatContext<T extends { role?: unknown }>(messages: T[]): T[] {
-  const latestUserIndex = messages.findLastIndex(message => message.role === 'user');
   const selected: T[] = [];
   let textLength = 0;
   for (let index = messages.length - 1; index >= 0; index--) {
@@ -49,11 +46,8 @@ export function selectChatContext<T extends { role?: unknown }>(messages: T[]): 
     if (message.role !== 'user' && message.role !== 'assistant') continue;
     const rawParts = (message as T & { parts?: UIMessage['parts'] }).parts;
     const parts = Array.isArray(rawParts) ? rawParts : undefined;
-    const textParts = parts?.filter(part => part?.type !== 'file');
-    const candidate = index !== latestUserIndex && Array.isArray(parts)
-      ? { ...message, parts: parts.some(part => part?.type === 'file')
-        ? [...textParts!, { type: 'text', text: `Earlier image attachment reference: ${(message as T & { id?: string }).id ?? 'unavailable'}` }]
-        : textParts } : message;
+    const candidate = parts?.some(part => part?.type !== 'text')
+      ? { ...message, parts: parts.filter(part => part?.type === 'text') } : message;
     const length = chatMessageTextLength(candidate);
     if (selected.length && (selected.length >= chatContextMessageLimit || textLength + length > chatContextTextLimit)) break;
     selected.unshift(candidate);

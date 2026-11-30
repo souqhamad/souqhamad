@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 
 import { PATCH as updateProfile } from '@/app/api/account/profile/route';
-import { createListingDraft, rateSeller, toggleSellerFollow } from '@/agent/marketplace/repository';
+import { createHistoricalListingForTests as createListingDraft, rateSeller, toggleSellerFollow } from '@/agent/marketplace/repository';
 import { createSignedSession } from '@/lib/auth/session';
 import { prisma } from '@/lib/db/prisma';
 import { mockAllowedTextAnalysis } from './helpers/text-understanding';

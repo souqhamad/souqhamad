@@ -3,11 +3,10 @@ import test from 'node:test';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { marketplaceTextAnalyzer } from '@/agent/marketplace/text-understanding';
-import { createMarketplaceTools, createReadOnlyMarketplaceTools } from '@/agent/tools/marketplace';
 import * as store from '@/agent/marketplace/store';
 import * as repository from '@/agent/marketplace/repository';
 import { GET } from '@/app/api/marketplace/listings/route';
-import { getLocalModelReviews, recordModelReview } from '@/lib/admin/model-review';
+import { recordModelReview } from '@/lib/admin/model-review';
 import { acknowledgeReportNotification, listReportNotifications } from '@/lib/admin/report-notifications';
 import { textAnalysis } from './helpers/text-understanding';
 
@@ -15,7 +14,7 @@ test('market search uses title matches and independent explicit filters even whe
   t.mock.method(marketplaceTextAnalyzer, 'peek', () => textAnalysis());
   store.resetMarketplaceStoreForTests();
   const make = (id: string, category: string, city: string, price: number, condition: 'used' | 'new', title = 'آيفون ١٥') => {
-    const listing = store.createListingDraft({ id, sellerId: `owner-${id}`, title, description: 'exclusive-description', category, city, price, condition, attributes: { year: 2025, mileage: 12000 } });
+    const listing = store.createHistoricalListingForTests({ id, sellerId: `owner-${id}`, title, description: 'exclusive-description', category, city, price, condition, attributes: { year: 2025, mileage: 12000 } });
     store.publishListing(id);
     return listing;
   };
@@ -54,28 +53,9 @@ test('market search uses title matches and independent explicit filters even whe
   }
 });
 
-test('Hamad retains advisory model reviews while buyer messages create no model assessments', async t => {
-  const flagged = textAnalysis({ compliance: { decision: 'block', reasons: ['review_fixture'], shariaSensitive: false } });
-  t.mock.method(marketplaceTextAnalyzer, 'analyze', async () => flagged);
-  t.mock.method(marketplaceTextAnalyzer, 'peek', () => flagged);
-  const before = getLocalModelReviews().length;
-  const owner = { id: 'advisory-owner', email: 'advisory@example.test' };
-  const draft = await repository.createListingDraft(owner, { title: 'advisory-content', category: 'other' }, { modelReview: true });
-  assert.equal(draft.status, 'draft');
-  assert.equal(draft.compliance.modelAssessment?.decision, 'block');
-  assert.equal(store.setListingStatusForSeller(draft.id, owner.id, 'published')?.status, 'published');
-  const conversation = store.createConversationForListing(draft.id, 'advisory-buyer').conversation!;
-  const sent = await repository.addConversationMessage(conversation.id, 'advisory-buyer', 'advisory-message');
-  assert.equal(sent.message?.status, 'sent');
-  const reviews = getLocalModelReviews().slice(before);
-  assert.ok(reviews.some(item => item.subject === 'listing' && item.subjectId === draft.id));
-  assert.ok(!reviews.some(item => item.subject === 'message' && item.subjectId === conversation.id));
-  assert.ok(!store.listModerationQueue().reports.some(report => report.listingId === draft.id));
-});
-
 test('human moderation survives seller edits and publication attempts until an administrator approves', t => {
   t.mock.method(marketplaceTextAnalyzer, 'peek', () => textAnalysis());
-  const listing = store.createListingDraft({ sellerId: 'human-authority-owner', category: 'other', title: 'human review fixture' });
+  const listing = store.createHistoricalListingForTests({ sellerId: 'human-authority-owner', category: 'other', title: 'human review fixture' });
   store.publishListing(listing.id);
   store.setListingModerationStatus(listing.id, 'rejected');
   assert.equal(listing.compliance.humanDecision, 'block');
@@ -84,14 +64,6 @@ test('human moderation survives seller edits and publication attempts until an a
   assert.equal(store.publishListing(listing.id)?.status, 'rejected');
   assert.equal(store.setListingModerationStatus(listing.id, 'published').status, 'published');
   assert.equal(store.getListing(listing.id)?.compliance.humanDecision, 'allow');
-});
-
-test('read-only support exposes no draft write tools', () => {
-  const full = createMarketplaceTools(null);
-  assert.ok('createListingDraft' in full);
-  const safe = createReadOnlyMarketplaceTools();
-  for (const name of ['createListingDraft', 'updateListing', 'addUploadedImagesToListing', 'setListingStatus', 'sendMessage', 'openConversation']) assert.ok(!(name in safe), name);
-  assert.deepEqual(Object.keys(safe), ['getPlatformHelp']);
 });
 
 test('a concurrent human moderation decision cannot be overwritten by a seller content or publication write', async t => {

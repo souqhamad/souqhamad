@@ -401,8 +401,7 @@ export async function completeDirectImageUpload(uploadId: string, input: z.infer
       } finally { recordRuntimeDurationMs('image.direct.validation', Date.now() - startedAt); }
     }));
     const [original] = variants;
-    // The direct/manual upload path performs technical checks only. Hamad
-    // retains its independent image understanding and review within chat.
+    // The direct upload path validates image files before attachment.
     const quality = analyzeImageQuality({ fileName: job.fileName, mimeType: original.mediaType, sizeBytes: original.sizeBytes });
     const reservationStartedAt = Date.now();
     const waitDeadline = reservationStartedAt + 150_000;

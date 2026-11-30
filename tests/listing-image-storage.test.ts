@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import type { ModelMessage } from 'ai';
 import sharp from 'sharp';
 
 import { POST as uploadListingImage } from '@/app/api/marketplace/listings/[listingId]/images/route';
@@ -10,88 +9,15 @@ import {
   canUseImageDataUrlFallback,
   createPersistentImageDataUrl,
   createPersistentListingImageUrl,
-  extractLatestUploadedListingImages,
-  saveUploadedListingImagesForSeller,
 } from '@/agent/marketplace/listing-image-storage';
 import { defaultMaxListingImages } from '@/agent/marketplace/listing-image-limits';
 import {
   addListingImageForSeller,
-  createListingDraft,
+  createHistoricalListingForTests as createListingDraft,
   listSellerListings,
 } from '@/agent/marketplace/store';
 import { createSessionCookie } from '@/lib/auth/session';
 import { mockImageContentReview } from './helpers/image-content';
-
-test('does not implicitly extract an earlier product photo from a text-only follow-up', () => {
-  const messages: ModelMessage[] = [
-    {
-      role: 'user',
-      content: [
-        { type: 'text', text: 'للنشر كرسي مكتب في تبوك' },
-        {
-          type: 'file',
-          mediaType: 'image/png',
-          data: new Uint8Array([1, 2, 3]),
-          filename: 'chair.png',
-        },
-      ],
-    },
-    {
-      role: 'assistant',
-      content: 'الصورة مناسبة، هل تعتمد الإعلان؟',
-    },
-    {
-      role: 'user',
-      content: [{ type: 'text', text: 'اعتمد الإعلان' }],
-    },
-  ];
-
-  const images = extractLatestUploadedListingImages(messages);
-  assert.equal(images.length, 0);
-  const currentUpload = extractLatestUploadedListingImages(messages.slice(0, 2));
-  const image = currentUpload[0];
-  assert.equal(currentUpload.length, 1);
-  assert.ok(image);
-  assert.equal(image.mediaType, 'image/png');
-  assert.equal(image.fileName, 'chair.png');
-  assert.deepEqual([...image.data], [1, 2, 3]);
-});
-
-test('rejects gif image payloads from chat context', () => {
-  const messages: ModelMessage[] = [
-    {
-      role: 'user',
-      content: [
-        {
-          type: 'file',
-          mediaType: 'image/gif',
-          data: new Uint8Array([1]),
-        },
-      ],
-    },
-  ];
-
-  const images = extractLatestUploadedListingImages(messages);
-
-  assert.equal(images.length, 0);
-});
-
-test('ignores unsupported non-image payloads', () => {
-  const messages: ModelMessage[] = [
-    {
-      role: 'user',
-      content: [
-        {
-          type: 'file',
-          mediaType: 'application/pdf',
-          data: new Uint8Array([1]),
-        },
-      ],
-    },
-  ];
-
-  assert.deepEqual(extractLatestUploadedListingImages(messages), []);
-});
 
 test('creates a persistent image data URL for database-backed listings', () => {
   const url = createPersistentImageDataUrl(
@@ -279,32 +205,6 @@ test('rejects listing image uploads when declared type does not match bytes', as
   assert.equal(body.error, 'image_type_mismatch');
 });
 
-test('rejects non-image bytes even with an image file extension', async () => {
-  const listing = createListingDraft({
-    sellerId: 'seller:invalid-chat-image',
-    category: 'cars',
-    title: 'Invalid chat image listing',
-  });
-
-  await saveUploadedListingImagesForSeller({
-    listingId: listing.id,
-    sellerId: 'seller:invalid-chat-image',
-    images: [
-      {
-        data: new Uint8Array([0x3c, 0x73, 0x63, 0x72, 0x69, 0x70, 0x74]),
-        mediaType: 'image/png',
-        fileName: 'payload.png',
-      },
-    ],
-  });
-
-  const updated = listSellerListings('seller:invalid-chat-image').find(
-    (sellerListing) => sellerListing.id === listing.id,
-  );
-
-  assert.equal(updated?.images.length, 0);
-});
-
 test('database listing image writes use serializable transactions', () => {
   const repository = readFileSync(
     'agent/marketplace/repository.ts',
@@ -314,87 +214,4 @@ test('database listing image writes use serializable transactions', () => {
   assert.match(repository, /addListingImageForSeller/);
   assert.match(repository, /prisma\.\$transaction/);
   assert.match(repository, /TransactionIsolationLevel\.Serializable/);
-});
-
-test('saves only the remaining available image slots for chat uploads', async () => {
-  const originalLimit = process.env.SMARTSTORE_MAX_IMAGES_PER_LISTING;
-  process.env.SMARTSTORE_MAX_IMAGES_PER_LISTING = String(defaultMaxListingImages);
-
-  try {
-    const listing = createListingDraft({
-      sellerId: 'seller:chat-image-limit',
-      category: 'cars',
-      title: 'Toyota Camry chat image limit',
-    });
-
-    for (let index = 0; index < defaultMaxListingImages - 1; index += 1) {
-      addListingImageForSeller(listing.id, 'seller:chat-image-limit', {
-        id: `chat-image-existing-${index}`,
-        listingId: listing.id,
-        originalUrl: `https://example.com/existing-${index}.jpg`,
-        displayUrl: `https://example.com/existing-${index}.jpg`,
-        thumbnailUrl: `https://example.com/existing-${index}.jpg`,
-        isPrimary: index === 0,
-        qualityScore: 90,
-        status: 'approved',
-        enhancements: [],
-      });
-    }
-
-    const firstImage = await sharp({
-      create: {
-        width: 80,
-        height: 80,
-        channels: 3,
-        background: '#ffffff',
-      },
-    })
-      .png()
-      .toBuffer();
-    const secondImage = await sharp({
-      create: {
-        width: 80,
-        height: 80,
-        channels: 3,
-        background: '#eeeeee',
-      },
-    })
-      .png()
-      .toBuffer();
-
-    await saveUploadedListingImagesForSeller({
-      listingId: listing.id,
-      sellerId: 'seller:chat-image-limit',
-      images: [
-        { data: new Uint8Array(firstImage), mediaType: 'image/png' },
-        { data: new Uint8Array(secondImage), mediaType: 'image/png' },
-      ],
-    });
-
-    const updated = listSellerListings('seller:chat-image-limit').find(
-      (sellerListing) => sellerListing.id === listing.id,
-    );
-
-    assert.equal(updated?.images.length, defaultMaxListingImages);
-    assert.equal(
-      updated?.images.some(
-        (image) => image.originalUrl.startsWith('data:image/webp;base64,'),
-      ),
-      true,
-    );
-    assert.equal(
-      updated?.images.some(
-        (image) =>
-          image.originalUrl.startsWith('data:image/png;base64,') ||
-          image.originalUrl.includes('BQ=='),
-      ),
-      false,
-    );
-  } finally {
-    if (originalLimit === undefined) {
-      delete process.env.SMARTSTORE_MAX_IMAGES_PER_LISTING;
-    } else {
-      process.env.SMARTSTORE_MAX_IMAGES_PER_LISTING = originalLimit;
-    }
-  }
 });

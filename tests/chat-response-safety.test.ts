@@ -5,7 +5,6 @@ import {
   getHamadCustomerReply,
   getSafeAssistantText,
   isRawServiceErrorResponse,
-  legacyHamadRoleReply,
 } from '@/lib/chat-response-safety';
 import { normalizeInternalChatHref } from '@/lib/chat/internal-links';
 
@@ -27,20 +26,13 @@ test('keeps normal assistant text', () => {
   assert.equal(getSafeAssistantText(`  ${text}  `), text);
 });
 
-test('collapses only complete repeats of the older Hamad role reply', () => {
-  assert.equal(getSafeAssistantText(legacyHamadRoleReply.repeat(2)), legacyHamadRoleReply);
-  const reply = `${legacyHamadRoleReply}\nأي معلومة عن المنصة تحتاج إليها؟`;
-  assert.equal(getSafeAssistantText(reply), reply);
-});
-
 test('Hamad replies use search instructions and neutral guidance without warnings or accusations', () => {
   for (const text of [
     'لا أستطيع البحث عن إعلانات لك.',
     'ما أقدر أبحث عن هذا الإعلان.',
     'ما أقدر أدور لك على إعلان.',
     'البحث عن الإعلانات ليس من دوري.',
-    legacyHamadRoleReply,
-    'هذه عملية احتيال.',
+      'هذه عملية احتيال.',
     'انتبه قد يكون هناك خداع.',
     'قد يكون هذا عملية نصب.',
     'قد يكون الإعلان وهميًا.',

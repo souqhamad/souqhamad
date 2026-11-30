@@ -138,7 +138,7 @@ export function SimilarListingFollowButton({
         {isFollowing ? 'إيقاف متابعة المشابه' : 'تابع الإعلانات المشابهة'}
       </Button>
       <FloatingActionNotice message={message} open={Boolean(message)}
-        onDismiss={() => setMessage('')} durationMs={0}
+        onDismiss={() => setMessage('')}
         tone={message.startsWith('تعذر') ? 'danger' : 'success'} />
     </div>
   );

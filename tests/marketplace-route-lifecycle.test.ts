@@ -31,14 +31,14 @@ test('listing routes preserve ownership through create, edit, publish, favorites
   const buyer = 'lifecycle-contract-buyer';
   const outsider = 'lifecycle-contract-outsider';
   try {
-    assert.equal((await createListing(request('/api/marketplace/listings', seller, 'POST', { title: '' }))).status, 400);
+    assert.equal((await createListing(request('/api/marketplace/listings', seller, 'POST', { action: 'publish', imageCount: 0, title: '', city: 'الرياض', category: 'furniture', description: 'Invalid title test', price: 100 }))).status, 400);
     const created = await createListing(request('/api/marketplace/listings', seller, 'POST', {
-      title: 'Solid wooden desk', description: 'Used desk in good condition', category: 'furniture', price: 100,
+      action: 'publish', imageCount: 0, city: 'الرياض', title: 'Solid wooden desk', description: 'Used desk in good condition', category: 'furniture', price: 100,
     }));
     assert.equal(created.status, 201);
     const { listing } = await created.json();
     assert.equal(listing.sellerId, seller);
-    assert.equal(listing.status, 'draft');
+    assert.equal(listing.status, 'submitting');
     const path = `/api/marketplace/listings/${listing.id}`;
     const context = { params: Promise.resolve({ listingId: listing.id }) };
     const read = () => readListing(request(path, buyer), context);
@@ -46,12 +46,12 @@ test('listing routes preserve ownership through create, edit, publish, favorites
     assert.equal((await read()).status, 404);
     assert.equal((await update(outsider, { title: 'Unauthorized edit' })).status, 404);
     assert.equal((await update(seller, { price: -1 })).status, 400);
-    const edited = await update(seller, { title: 'Solid wooden office desk', price: 150 });
-    assert.equal(edited.status, 200);
-    assert.equal((await edited.json()).listing.price, 150);
     const published = await update(seller, { action: 'publish' });
     assert.equal(published.status, 200);
     assert.equal((await published.json()).listing.status, 'published');
+    const edited = await update(seller, { title: 'Solid wooden office desk', price: 150 });
+    assert.equal(edited.status, 200);
+    assert.equal((await edited.json()).listing.price, 150);
     // Public detail cache deliberately has a TTL; a fresh listing avoids asserting
     // immediate consistency against an earlier cached missing/draft response.
     const owned = await sellerListings(request('/api/marketplace/me/listings', seller));

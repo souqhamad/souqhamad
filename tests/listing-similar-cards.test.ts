@@ -15,10 +15,10 @@ test('existing listing GET exposes up to 20 public similar cards and keeps norma
     else process.env.SMARTSTORE_MARKETPLACE_STORE = previousStore;
   });
   store.resetMarketplaceStoreForTests();
-  const reference = store.createListingDraft({ sellerId: 'reference-owner', category: 'furniture', title: 'oak dining table' });
+  const reference = store.createHistoricalListingForTests({ sellerId: 'reference-owner', category: 'furniture', title: 'oak dining table' });
   store.publishListing(reference.id);
   for (let i = 0; i < 25; i++) {
-    const candidate = store.createListingDraft({ sellerId: 'card-owner', category: 'furniture', title: 'oak dining table' });
+    const candidate = store.createHistoricalListingForTests({ sellerId: 'card-owner', category: 'furniture', title: 'oak dining table' });
     for (const [suffix, status, primary] of [[0, 'approved', false], [1, 'approved', true], [2, 'pending_review', false]] as const) {
       store.addListingImageForSeller(candidate.id, candidate.sellerId, {
         id: candidate.id + suffix, listingId: candidate.id,
@@ -30,10 +30,10 @@ test('existing listing GET exposes up to 20 public similar cards and keeps norma
     }
     store.publishListing(candidate.id);
   }
-  const hidden = store.createListingDraft({ sellerId: 'hidden-owner', category: 'furniture', title: 'oak dining table' });
+  const hidden = store.createHistoricalListingForTests({ sellerId: 'hidden-owner', category: 'furniture', title: 'oak dining table' });
   store.publishListing(hidden.id);
   store.setListingStatusForSeller(hidden.id, hidden.sellerId, 'paused');
-  const different = store.createListingDraft({ sellerId: 'other-owner', category: 'other', title: 'oak dining table' });
+  const different = store.createHistoricalListingForTests({ sellerId: 'other-owner', category: 'other', title: 'oak dining table' });
   store.publishListing(different.id);
   const context = { params: Promise.resolve({ listingId: reference.id }) };
   const response = await GET(new Request('https://souqhamad.test/api/marketplace/listings/' + reference.id + '?view=similar'), context);

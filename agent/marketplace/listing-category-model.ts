@@ -5,7 +5,6 @@ import { getDeepseekModelName } from '@/agent/deepseek-provider';
 import { marketplaceCategoryIds } from '@/lib/marketplace/categories';
 import { getMarketplaceCategoryOption, marketplaceCategoryOptionsPrompt } from '@/lib/marketplace/category-options';
 import { getMarketplaceCarModel, marketplaceCarModelsPrompt } from '@/lib/marketplace/car-models';
-import type { ListingCategoryInput } from './listing-category';
 
 export const listingCategoryTextSchema = z.object({
   title: z.string().trim().max(140).default(''),
@@ -97,10 +96,3 @@ export function createListingCategoryClassifier(
 }
 
 export const listingCategoryClassifier = createListingCategoryClassifier();
-
-export async function resolveListingCategoryWithModel(input: ListingCategoryInput) {
-  if (!input.autoCategory) return input.category;
-  const parsed = listingCategoryTextSchema.safeParse({ title: input.title ?? '', description: input.description ?? '' });
-  if (!parsed.success) return 'other';
-  return (await listingCategoryClassifier.suggest(parsed.data)).category ?? 'other';
-}

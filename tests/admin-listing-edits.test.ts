@@ -45,6 +45,7 @@ test('price edits remain paired with their mode and clearing a price preserves a
   const original = reconcileListingEdit(undefined, listing);
   assert.deepEqual(listingEditPatch({ ...original, draft: { ...listing, price: '' } }), { price: null, priceMode: null });
   assert.deepEqual(listingEditPatch({ ...original, draft: { ...listing, priceMode: 'bid' } }), { price: null, priceMode: 'bid' });
+  assert.deepEqual(listingEditPatch({ ...original, draft: { ...listing, priceMode: 'negotiable', price: '175.5' } }), { price: 175.5, priceMode: 'negotiable' });
   assert.deepEqual(listingEditPatch(original), {});
 });
 

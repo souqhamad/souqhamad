@@ -48,7 +48,7 @@ for (const scenario of ['already-deleted', 'deleted-while-waiting']) {
 
 test('file-store image addition observes the same terminal deletion rule', () => {
   store.resetMarketplaceStoreForTests();
-  const listing = store.createListingDraft({ sellerId: 'terminal-file-owner', category: 'other', title: 'Synthetic terminal fixture' });
+  const listing = store.createHistoricalListingForTests({ sellerId: 'terminal-file-owner', category: 'other', title: 'Synthetic terminal fixture' });
   store.setListingStatusForSeller(listing.id, listing.sellerId, 'deleted');
   assert.equal(store.addListingImageForSeller(listing.id, listing.sellerId, { ...image, listingId: listing.id }), null);
   assert.equal(store.getListing(listing.id)!.images.length, 0);

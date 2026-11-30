@@ -1,7 +1,7 @@
 import { aiConsentHeader, aiSharingConsent } from '@/lib/platform/ai-consent';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createListingCategoryClassifier, listingCategoryClassifier, parseListingCategoryModelOutput, resolveListingCategoryWithModel } from '@/agent/marketplace/listing-category-model';
+import { createListingCategoryClassifier, listingCategoryClassifier, parseListingCategoryModelOutput } from '@/agent/marketplace/listing-category-model';
 import { POST } from '@/app/api/marketplace/listing-category/route';
 import { createSessionCookie } from '@/lib/auth/session';
 import { getDeepseekModelName } from '@/agent/deepseek-provider';
@@ -75,20 +75,6 @@ test('manual category API uses only the title even when other customer fields ar
   assert.equal(response.status, 200);
   assert.deepEqual(received, { title: input.title, description: '' });
   assert.equal((await response.json()).category, 'computers');
-});
-
-test('manual categories bypass model inference; automatic drafts use only model output', async t => {
-  let calls = 0;
-  const suggest = t.mock.method(listingCategoryClassifier, 'suggest', async () => {
-    calls++;
-    return { category: 'auto_parts', status: 'suggested' };
-  });
-  assert.equal(await resolveListingCategoryWithModel({ category: 'cameras', title: 'iPhone', autoCategory: false }), 'cameras');
-  assert.equal(calls, 0);
-  assert.equal(await resolveListingCategoryWithModel({ category: 'cars', title: 'A spare component', autoCategory: true }), 'auto_parts');
-  assert.equal(calls, 1);
-  suggest.mock.mockImplementation(async () => ({ category: null, status: 'unavailable' as const }));
-  assert.equal(await resolveListingCategoryWithModel({ category: 'cars', title: 'iPhone', autoCategory: true }), 'other');
 });
 
 function request(body: string, actor = 'category-route', authenticated = true, size?: string) {

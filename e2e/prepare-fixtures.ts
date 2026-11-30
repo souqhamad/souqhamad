@@ -1,4 +1,4 @@
-import { createListingDraft, publishListing } from '@/agent/marketplace/store';
+import { createHistoricalListingForTests as createListingDraft, publishListing } from '@/agent/marketplace/store';
 import { createListingId } from '@/lib/marketplace/listing-id';
 
 if (!process.env.SMARTSTORE_DATA_DIR || process.env.SMARTSTORE_MARKETPLACE_STORE !== 'file') {

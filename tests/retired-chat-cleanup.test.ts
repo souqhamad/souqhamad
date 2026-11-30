@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
-import { createMarketplaceTools } from '@/agent/tools/marketplace';
 
 test('retired chat search, result adapters, keyword matching and unused cache files are absent', () => {
   for (const file of [
     'agent/chat-agent.ts',
+    'agent/tools/marketplace.ts',
+    'lib/chat/hamad-capabilities.ts',
+    'lib/chat/hamad-structured-turn.ts',
     'agent/scope-guard.ts',
     'agent/system-prompt.ts',
     'lib/chat/hamad-engine.ts',
@@ -30,10 +32,4 @@ test('removed search continuation, notifications and visual styles cannot return
   assert.doesNotMatch(readFileSync('lib/chat/conversation.ts', 'utf8'), /scopeChatSearchOwnerKey/);
   assert.doesNotMatch(readFileSync('lib/realtime/events.ts', 'utf8'), /ai_results_updated/);
   assert.doesNotMatch(readFileSync('app/globals.css', 'utf8'), /smart-assistant-results-panel|smart-assistant-result-card/);
-});
-
-test('Hamad keeps only the documented help and unpublished draft tools after cleanup', () => {
-  assert.deepEqual(Object.keys(createMarketplaceTools(null)).sort(), [
-    'addUploadedImagesToListing', 'analyzeListingImages', 'createListingDraft', 'getPlatformHelp', 'updateListing',
-  ]);
 });

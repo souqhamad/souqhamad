@@ -25,16 +25,19 @@ export const options = {
 export { handleSummary };
 
 export default function writeSmoke() {
-  group('create listing draft in staging', () => {
+  group('submit listing in staging', () => {
     const suffix = randomString(8);
     const response = timedPost(
       '/api/marketplace/listings',
-      'create_listing_draft',
+      'submit_listing',
       JSON.stringify({
+        action: 'publish',
+        imageCount: 0,
         category: 'other',
         title: `Load test listing ${suffix}`,
         description: 'Temporary staging load-test listing. Used condition. Safe to delete.',
-        price: 'negotiable',
+        price: 100,
+        priceMode: 'negotiable',
         city: 'الرياض',
         attributes: { source: 'k6' },
       }),
@@ -45,7 +48,7 @@ export default function writeSmoke() {
       },
     );
     check(response, {
-      'write smoke creates an unpublished draft': result => result.status === 201 && parseJson(result)?.listing?.status === 'draft',
+      'write smoke accepts a publication submission': result => result.status === 201 && parseJson(result)?.listing?.status === 'submitting',
     });
     think();
   });

@@ -13,7 +13,7 @@ test('published listing and image concerns remain queued until a human decision,
   const previous = process.env.SMARTSTORE_MARKETPLACE_STORE;
   process.env.SMARTSTORE_MARKETPLACE_STORE = 'file';
   try {
-    const listing = store.createListingDraft({ sellerId: 'review-queue-owner', title: 'review fixture', category: 'other' });
+    const listing = store.createHistoricalListingForTests({ sellerId: 'review-queue-owner', title: 'review fixture', category: 'other' });
     store.publishListing(listing.id);
     const contains = () => store.listModerationQueue().listings.some(item => item.id === listing.id);
     assert.equal(contains(), false);

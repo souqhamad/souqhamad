@@ -11,7 +11,7 @@ export const marketplaceCategoryDefinitions = [
   { id: 'tv_audio', label: 'التلفزيونات والصوتيات', group: 'الأجهزة والإلكترونيات' },
   { id: 'networking', label: 'الشبكات والاتصالات', group: 'الأجهزة والإلكترونيات' },
   { id: 'home_appliances', label: 'الأجهزة المنزلية والمطبخ', group: 'الأجهزة المنزلية' },
-  { id: 'real_estate', label: 'العقارات', group: 'العقار' },
+  { id: 'real_estate', label: 'العقارات', group: 'العقار', conditionAppliesTo: [] },
   { id: 'furniture', label: 'الأثاث', group: 'البيت والأثاث' },
   { id: 'home_garden', label: 'المنزل والحديقة', group: 'البيت والأثاث' },
   { id: 'fashion', label: 'الموضة', group: 'أزياء ومستلزمات' },
@@ -22,22 +22,22 @@ export const marketplaceCategoryDefinitions = [
   { id: 'beauty', label: 'العناية والتجميل', group: 'أزياء ومستلزمات' },
   { id: 'sports', label: 'الرياضة', group: 'رياضة وهوايات وتعليم' },
   { id: 'gaming_hobbies', label: 'الألعاب والهوايات', group: 'رياضة وهوايات وتعليم' },
-  { id: 'books_education', label: 'الكتب والتعليم', group: 'رياضة وهوايات وتعليم' },
+  { id: 'books_education', label: 'الكتب والتعليم', group: 'رياضة وهوايات وتعليم', conditionAppliesTo: ['stationery', 'learning'] },
   { id: 'arts', label: 'الفنون ومستلزماتها', group: 'رياضة وهوايات وتعليم' },
   { id: 'tools_equipment', label: 'معدات وأدوات', group: 'معدات وأدوات' },
-  { id: 'agriculture', label: 'الزراعة والنباتات', group: 'الزراعة والحيوانات' },
-  { id: 'animals', label: 'الحيوانات ومستلزماتها', group: 'الزراعة والحيوانات' },
+  { id: 'agriculture', label: 'الزراعة والنباتات', group: 'الزراعة والحيوانات', conditionAppliesTo: ['irrigation', 'equipment', 'greenhouses'] },
+  { id: 'animals', label: 'الحيوانات ومستلزماتها', group: 'الزراعة والحيوانات', conditionAppliesTo: ['supplies'] },
   { id: 'camping', label: 'الرحلات والتخييم', group: 'الرحلات والتخييم' },
-  { id: 'food', label: 'الأطعمة والمشروبات', group: 'الأطعمة والمشروبات' },
+  { id: 'food', label: 'الأطعمة والمشروبات', group: 'الأطعمة والمشروبات', conditionAppliesTo: [] },
   { id: 'antiques', label: 'النوادر والتراثيات', group: 'النوادر والتراثيات' },
   { id: 'boats', label: 'القوارب والمستلزمات البحرية', group: 'سيارات ومركبات' },
-  { id: 'services', label: 'الخدمات ومقدمو الخدمات', group: 'الخدمات والأعمال' },
+  { id: 'services', label: 'الخدمات ومقدمو الخدمات', group: 'الخدمات والأعمال', conditionAppliesTo: [] },
   { id: 'business_equipment', label: 'التجهيزات التجارية والمكتبية', group: 'الخدمات والأعمال' },
-  { id: 'businesses', label: 'المشاريع والمحلات للتنازل', group: 'الخدمات والأعمال' },
-  { id: 'jobs', label: 'الوظائف', group: 'الوظائف والتدريب' },
-  { id: 'training', label: 'التدريب والدورات', group: 'الوظائف والتدريب' },
+  { id: 'businesses', label: 'المشاريع والمحلات للتنازل', group: 'الخدمات والأعمال', conditionAppliesTo: [] },
+  { id: 'jobs', label: 'الوظائف', group: 'الوظائف والتدريب', conditionAppliesTo: [] },
+  { id: 'training', label: 'التدريب والدورات', group: 'الوظائف والتدريب', conditionAppliesTo: [] },
   { id: 'events', label: 'المناسبات وتجهيزاتها', group: 'المناسبات والسفر' },
-  { id: 'travel', label: 'السياحة والسفر', group: 'المناسبات والسفر' },
+  { id: 'travel', label: 'السياحة والسفر', group: 'المناسبات والسفر', conditionAppliesTo: ['supplies'] },
   { id: 'building_materials', label: 'مواد البناء والتشطيب', group: 'معدات وأدوات' },
   { id: 'other', label: 'أخرى', group: 'أخرى' },
 ] as const;
@@ -51,6 +51,12 @@ const categoriesById = new Map<string, typeof marketplaceCategoryDefinitions[num
 
 export function isMarketplaceCategory(value: string): value is MarketplaceCategoryId {
   return categoriesById.has(value);
+}
+
+export function marketplaceCategoryUsesCondition(category: string, option?: unknown): boolean {
+  const definition = categoriesById.get(category);
+  if (!definition || !('conditionAppliesTo' in definition)) return Boolean(category);
+  return definition.conditionAppliesTo.some(id => id === option);
 }
 
 export function formatMarketplaceCategory(value: string): string {

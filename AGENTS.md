@@ -5,8 +5,7 @@
 - Arabic-first, RTL Saudi marketplace built with Next.js App Router, React,
   TypeScript, Tailwind CSS, the AI SDK and Prisma/PostgreSQL.
 - `app/`: pages and API route handlers; `components/` and `hooks/`: browser UI.
-- `lib/chat/hamad-structured-*.ts`, `lib/chat/hamad-capabilities.ts` and
-  `agent/tools/`: Hamad's active instructions and tools;
+- `lib/chat/hamad-platform-help.ts` and `agent/platform-guide.ts`: Hamad's support instructions and source material;
   `app/api/chat/route.ts`: server chat entry point.
 - `agent/marketplace/repository.ts`: shared marketplace persistence and business
   operations; `agent/marketplace/store.ts`: development file/memory fallback.
@@ -27,11 +26,10 @@
   the platform owe 1% of the sale value. Marking sold creates a commission record;
   an unknown final amount remains pending. Preserve admin payment decisions and
   protect seller/admin updates against concurrent stale writes.
-- Hamad currently has two roles: prepare owned unpublished drafts after the
-  customer chooses conversational creation, and answer platform questions using
-  verified help. Publication and other sensitive marketplace actions belong to
-  customer-operated UI routes. Do not restore retired chat search, comparison,
-  negotiation, payment or account-management tools from historical examples.
+- Hamad answers platform questions from verified public guidance. The chat
+  has no marketplace actions. The current listing form creates a listing only
+  on an explicit save or publication. Preserve the installed mobile editor's
+  authenticated manual photo flow, existing records and direct image validation.
 - Public market search uses the shared repository's literal normalized title
   search with explicit filters before pagination. Preserve its deterministic
   behavior; retained calculation services do not grant Hamad new capabilities.

@@ -19,7 +19,7 @@ This project is a chat-first Saudi smart marketplace inspired by classifieds app
 These actions must require a verified Google session:
 
 - Publish a listing.
-- Save a listing draft to an account.
+- Submit a listing for publication from the listing form.
 - Edit, delete, pause, republish, or mark a listing as sold.
 - Open a buyer-seller conversation.
 - Send a message to another user.
@@ -74,7 +74,7 @@ type ListingDraft = {
   condition?: "new" | "used" | "like_new" | "damaged";
   images: ListingImage[];
   attributes: Record<string, unknown>;
-  status: "draft" | "pending" | "published" | "paused" | "sold" | "rejected" | "deleted";
+  status: "draft" | "submitting" | "pending" | "published" | "paused" | "sold" | "rejected" | "deleted";
 };
 ```
 
@@ -131,7 +131,7 @@ The current code adds:
 - Intent and compliance guards.
 - Google OAuth session routes.
 - Chat API auth gate for account-bound actions.
-- AI tools for listing drafts, image quality checks, and internal conversations.
+- Documented assistant help, listing image validation, and customer messaging.
 - Temporary in-memory marketplace store for listings and conversations.
 - Marketplace API routes for published listings, seller listings, conversation creation, conversation messages, favorites, and reports.
 - A marketplace home screen with side chat and seller overview.
@@ -144,7 +144,7 @@ The database target is PostgreSQL through Prisma. The next stage should move run
 ## Current API Routes
 
 - `GET /api/marketplace/listings`: returns published listings.
-- `POST /api/marketplace/listings`: creates a signed-in seller listing draft.
+- `POST /api/marketplace/listings`: accepts a complete publication submission for the signed-in seller.
 - `GET /api/marketplace/listings/[listingId]`: returns a published listing.
 - `PATCH /api/marketplace/listings/[listingId]`: updates or controls a seller-owned listing.
 - `POST /api/marketplace/listings/[listingId]/images`: uploads and evaluates a seller-owned listing image.
@@ -171,7 +171,7 @@ The database target is PostgreSQL through Prisma. The next stage should move run
 
 ## Current AI Tools
 
-- `createListingDraft`: creates a structured draft after conversational details are known.
+- Hamad answers from the platform guide and public policies. Publication is initiated from the listing form.
 - `analyzeListingImages`: checks quality and truth-preserving enhancement actions.
 - `openMarketplaceConversation`: opens internal buyer-seller chat for a published listing.
 - `toggleFavoriteListing`: saves or removes a published listing from favorites.

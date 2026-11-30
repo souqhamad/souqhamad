@@ -17,9 +17,8 @@ test('a stale account cannot send its chat into another authenticated account', 
   assert.equal(fetch.mock.callCount(), 0);
 });
 
-test('invalid creation mode and oversized text are rejected before model work', async (t) => {
+test('oversized text is rejected before model work', async (t) => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('unexpected model call'); });
-  assert.equal((await POST(request({ creationMethod: 'publish' }))).status, 400);
   assert.equal((await POST(request({ messages: [{ role: 'user', id: 'large', parts: [{ type: 'text', text: 'x'.repeat(24_001) }] }] }))).status, 413);
   assert.equal(fetch.mock.callCount(), 0);
 });

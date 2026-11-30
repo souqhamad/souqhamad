@@ -17,6 +17,7 @@ export type MarketplaceIntent =
 
 export type ListingStatus =
   | 'draft'
+  | 'submitting'
   | 'pending'
   | 'published'
   | 'paused'
@@ -63,6 +64,7 @@ export type ListingDraft = {
   title?: string;
   description?: string;
   price?: number | 'bid' | 'negotiable';
+  priceMode?: 'negotiable';
   city?: string;
   condition?: ListingCondition;
   images: ListingImage[];

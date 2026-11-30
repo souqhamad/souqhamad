@@ -280,6 +280,7 @@ test('site message waits for its initial read and freezes the submitted draft un
 
 test('site message refresh and failed save retain every unsaved field and allow retry', async ({ page, baseURL }) => {
   await prepare(page, baseURL!, 'owner');
+  await page.clock.install();
   const refreshStarted = deferred(), releaseRefresh = deferred();
   let reads = 0, saves = 0;
   const writes: Array<Record<string, unknown>> = [];
@@ -320,17 +321,23 @@ test('site message refresh and failed save retain every unsaved field and allow 
     await page.getByRole('button', { name: 'إغلاق نتيجة إجراء رسائل التطبيق', exact: true }).click();
     const save = page.getByRole('button', { name: 'حفظ رسائل التطبيق', exact: true });
     await save.click();
-    await expect(page.getByRole('alert').getByText('تعذر حفظ رسائل التطبيق.', { exact: true })).toBeVisible();
+    const failure = page.getByRole('alert').getByText('تعذر حفظ رسائل التطبيق.', { exact: true });
+    await expect(failure).toBeVisible();
     await expect(save).toBeEnabled();
     await expect(message).toHaveValue('مسودة المالك');
     await expect(type).toHaveValue('warning');
     await expect(expiry).toHaveValue('2035-06-01T12:30');
     await expect(enabled).toBeChecked();
-    await page.getByRole('button', { name: 'إغلاق نتيجة إجراء رسائل التطبيق', exact: true }).click();
+    await page.clock.fastForward(8500);
+    await expect(failure).toHaveCount(0);
     await save.click();
     await expect.poll(() => writes.length).toBe(2);
     expect(writes[1]).toEqual(writes[0]);
     await expect(message).toBeEnabled();
+    const success = page.getByRole('status').getByText('تم حفظ رسائل التطبيق وتفعيلها.', { exact: true });
+    await expect(success).toBeVisible();
+    await page.clock.fastForward(4500);
+    await expect(success).toHaveCount(0);
     expect(reads).toBe(2);
   } finally { releaseRefresh.resolve(); }
 });

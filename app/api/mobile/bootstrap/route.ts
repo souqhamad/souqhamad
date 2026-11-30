@@ -53,7 +53,7 @@ export async function GET(request: Request) {
       maxListingsPerSeller: getMaxListingsPerSeller(),
     },
     auth: { google: Boolean(getGoogleNativeClientId()), apple: isAppleNativeAuthConfigured() },
-    assistant: { capabilities: ['listing_drafts', 'platform_help'], requiresSignIn: true },
+    assistant: { capabilities: ['platform_help'], requiresSignIn: true },
     aiConsent: aiSharingConsent,
     imageUploads: getDirectImageUploadCapability(),
     siteMessage: await getActiveSiteMessage(),

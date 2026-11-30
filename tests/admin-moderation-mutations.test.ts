@@ -138,7 +138,7 @@ test('one report request changes its listing and decision while stale closed rep
   const request = environment(t);
   process.env.SMARTSTORE_MARKETPLACE_STORE = 'file';
   for (const [action, expected] of [['delete_listing', 'deleted'], ['reject_listing', 'rejected']] as const) {
-    const listing = memoryStore.createListingDraft({ sellerId: `atomic-seller-${randomUUID()}`, category: 'furniture', title: 'Atomic report fixture' });
+    const listing = memoryStore.createHistoricalListingForTests({ sellerId: `atomic-seller-${randomUUID()}`, category: 'furniture', title: 'Atomic report fixture' });
     memoryStore.setListingModerationStatus(listing.id, 'published');
     const publishedAt = memoryStore.getListing(listing.id)!.firstPublishedAt;
     const report = memoryStore.reportListing(listing.id, `atomic-buyer-${randomUUID()}`, 'fraud').report!;
@@ -156,7 +156,7 @@ test('one report request changes its listing and decision while stale closed rep
     assert.equal(stale.status, 409);
     assert.equal(memoryStore.getListing(listing.id)!.status, expected);
   }
-  const listing = memoryStore.createListingDraft({ sellerId: `dismissed-seller-${randomUUID()}`, category: 'furniture' });
+  const listing = memoryStore.createHistoricalListingForTests({ sellerId: `dismissed-seller-${randomUUID()}`, category: 'furniture' });
   memoryStore.setListingModerationStatus(listing.id, 'published');
   const report = memoryStore.reportListing(listing.id, `dismissed-buyer-${randomUUID()}`, 'fraud').report!;
   memoryStore.setReportModerationStatus(report.id, 'dismissed');

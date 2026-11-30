@@ -13,7 +13,7 @@ import {
   addListingImageForSeller,
   blockConversationUser,
   createConversationForListing,
-  createListingDraft,
+  createHistoricalListingForTests as createListingDraft,
   deleteConversationForUser,
   deleteListingImageForSeller,
   getConversationBlockStatus,

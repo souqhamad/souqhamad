@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
 
 import { PATCH, DELETE } from '@/app/api/marketplace/listings/[listingId]/images/[imageId]/route';
-import { addListingImageForSeller, createListingDraft, getListing, resetMarketplaceStoreForTests } from '@/agent/marketplace/store';
+import { addListingImageForSeller, createHistoricalListingForTests as createListingDraft, getListing, resetMarketplaceStoreForTests } from '@/agent/marketplace/store';
 import { createSignedSession } from '@/lib/auth/session';
 import { mockAllowedTextAnalysis } from './helpers/text-understanding';
 

@@ -34,7 +34,7 @@ test('all monetary write API entry points reject overflow before persistence wit
   const listingContext = { params: Promise.resolve({ listingId: 'overflow-must-not-be-looked-up' }) };
   for (const amount of [10_000_000_000, 1e20]) {
     const responses = [
-      await createListing(request('/api/marketplace/listings', 'POST', { category: 'furniture', title: 'Local validation', price: amount })),
+      await createListing(request('/api/marketplace/listings', 'POST', { action: 'publish', imageCount: 0, category: 'furniture', title: 'Local validation', description: 'Listing for sale', city: 'الرياض', price: amount })),
       await editListing(request('/api/marketplace/listings/overflow', 'PATCH', { price: amount }), listingContext),
       await editAdminListing(request('/api/admin/listings/overflow', 'PATCH', { price: amount }), listingContext),
       await editCommission(request('/api/marketplace/commissions/overflow', 'PATCH', { productValue: amount }), {
@@ -47,7 +47,7 @@ test('all monetary write API entry points reject overflow before persistence wit
     }
   }
   const created = await createListing(request('/api/marketplace/listings', 'POST', {
-    category: 'furniture', title: 'Maximum valid local amount', price: maxMarketplaceAmount,
+    action: 'publish', imageCount: 0, description: 'Listing for sale', city: 'الرياض', category: 'furniture', title: 'Maximum valid local amount', price: maxMarketplaceAmount,
   }));
   assert.equal(created.status, 201);
   assert.equal((await created.json()).listing.price, maxMarketplaceAmount);

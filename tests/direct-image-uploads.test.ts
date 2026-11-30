@@ -7,7 +7,7 @@ import {
   retryDirectImageTransaction,
 } from '@/agent/marketplace/direct-image-upload-policy';
 import { directImageCompleteInput, directImageUploadInput, getOwnedActiveDirectImageUploads } from '@/agent/marketplace/direct-image-uploads';
-import { createListingDraft, setListingStatusForSeller } from '@/agent/marketplace/store';
+import { createHistoricalListingForTests as createListingDraft, setListingStatusForSeller } from '@/agent/marketplace/store';
 import { prisma } from '@/lib/db/prisma';
 import { POST as startUpload, GET as listUploads } from '@/app/api/marketplace/listings/[listingId]/image-uploads/route';
 import { GET as getUpload, DELETE as cancelUpload } from '@/app/api/marketplace/listings/[listingId]/image-uploads/[uploadId]/route';

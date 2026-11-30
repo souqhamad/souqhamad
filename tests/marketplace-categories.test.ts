@@ -12,8 +12,7 @@ import {
 import { resolveListingCategory } from '@/agent/marketplace/listing-category';
 import { parseMarketplaceSearchQuery } from '@/agent/marketplace/search';
 import { inferExpectedMarketplaceCategory } from '@/agent/marketplace/vision-compliance';
-import { marketplaceSystemInstructions } from '@/agent/marketplace/agents';
-import { createListingDraft, listMarketplaceListings, setListingStatusForSeller, updateListingForSeller } from '@/agent/marketplace/store';
+import { createHistoricalListingForTests as createListingDraft, listMarketplaceListings, setListingStatusForSeller, updateListingForSeller } from '@/agent/marketplace/store';
 
 const legacyIds = [
   'cars', 'auto_parts', 'mobile_phones', 'computers', 'real_estate', 'furniture',
@@ -43,7 +42,6 @@ for (const category of marketplaceCategoryDefinitions) {
     assert.equal(updateListingForSeller(listing.id, sellerId, { description: 'Catalog fixture details' })?.category, category.id);
     assert.equal(setListingStatusForSeller(listing.id, sellerId, 'published')?.status, 'published');
     assert.ok(listMarketplaceListings({ category: category.id, take: 100 }).some(item => item.id === listing.id));
-    assert.ok(marketplaceSystemInstructions.includes(`${category.id} (${category.label})`));
   });
 }
 

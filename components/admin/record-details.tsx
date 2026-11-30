@@ -56,6 +56,7 @@ const values: Record<string, string> = {
   closed: 'مغلقة',
   reviewed: 'تمت المراجعة',
   dismissed: 'مرفوض',
+  submitting: 'جارٍ تجهيز النشر',
   published: 'منشور',
   pending: 'بانتظار المراجعة',
   draft: 'مسودة',

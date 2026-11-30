@@ -1,5 +1,7 @@
 # Image delivery audit
 
+> Historical image audit. See the [current assistant scope](hamad-role.md) for the support chat and publication flow.
+
 | Surface | Type | Selected source | Loading | Action |
 | --- | --- | --- | --- | --- |
 | Home/search/category/filter/suggestions | Listing card | thumbnail, display, original fallback | lazy | Keep UI; guarantee real variants |

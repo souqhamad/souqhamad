@@ -1,5 +1,7 @@
 # Native app and image delivery changes - 2026-10-28
 
+> Historical performance record. See [Hamad’s current scope](hamad-role.md) for the support chat and publication flow.
+
 ## Model boundary
 
 Hamad's chat flow, scope checks, image understanding and draft tools retain their

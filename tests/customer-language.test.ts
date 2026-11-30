@@ -59,8 +59,9 @@ test('static auth and policy replies remain Arabic for all accepted language arg
 
 test('server and client guard generated replies without page-specific rendering checks', () => {
   const route = readFileSync('app/api/chat/route.ts', 'utf8');
-  const model = readFileSync('lib/chat/hamad-structured-model.ts', 'utf8');
+  const model = readFileSync('lib/chat/hamad-platform-help.ts', 'utf8');
   assert.match(route, /getAuthRequiredResponse\('ar'\)/);
-  assert.match(route, /createChatResponse\(async \(\) => \(\{ text \}\), async \(\) => \{\}, getHamadCustomerReply\)/);
-  assert.match(model, /Reply naturally and concisely in Saudi Arabic/);
+  assert.match(route, /answerPlatformQuestion/);
+  assert.match(model, /getHamadCustomerReply/);
+  assert.match(model, /Reply concisely in Saudi Arabic/);
 });

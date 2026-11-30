@@ -215,8 +215,7 @@ export async function POST(request: Request, context: RouteContext) {
       return idempotency ? await idempotency.complete(responseBody, status) : Response.json(responseBody, { status });
     }
 
-    // Image understanding belongs to Hamad chat. Manual uploads retain only
-    // authoritative ownership, limits, decoder and storage validation.
+    // Keep ownership, decoder, storage and image limits authoritative for uploads.
 
     let imageUrls: Awaited<ReturnType<typeof storeListingImageDelivery>>;
 

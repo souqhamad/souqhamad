@@ -10,7 +10,7 @@ const run = promisify(execFile);
 
 function runAiLoad(overrides: Record<string, string> = {}) {
   return run(process.execPath, [resolve('node_modules/tsx/dist/cli.mjs'), resolve('scripts/ai-path-load-test.ts')], {
-    timeout: 30_000,
+    timeout: 60_000,
     env: {
       ...process.env,
       CI: '1', DEEPSEEK_API_KEY: 'test-model-placeholder', AUTH_SECRET: 'local-load-regression-only-auth-secret',
@@ -35,8 +35,8 @@ test('AI load checks exercise documented platform help through the real route an
     assert.equal(level.providerRejectedCalls, 0);
   }
   const source = readFileSync(resolve('scripts/testing/platform-help-model-fixture.mjs'), 'utf8');
-  assert.match(source, /\[hamad:plan\]/);
-  assert.match(source, /\[hamad:source-check\]/);
+  assert.match(source, /\[hamad:help-topics\]/);
+  assert.match(source, /\[hamad:help-source-check\]/);
   assert.match(source, /topics: \['listings'\]/);
   assert.doesNotMatch(source, /load_test_search|adaptive intent router|وجدت لك نتائج مناسبة|أبحث عن كامري/);
   assert.match(readFileSync(resolve('scripts/ai-path-load-test.ts'), 'utf8'), /performance\.now\(\) - start > requestTimeoutMs/);
@@ -50,14 +50,14 @@ for (const [ci, key, mode, expected] of [
 ] as const) {
   test(`isolated model fixture is opt-in: ci=${ci}, placeholder=${key === 'test-model-placeholder'}, fixture=${mode || 'disabled'}`, async () => {
     const { stdout } = await run(process.execPath, ['--import', pathToFileURL(resolve('scripts/testing/isolated-model-provider.mjs')).href, '-e',
-      `fetch('https://api.deepseek.com/chat/completions', { method: 'POST', body: JSON.stringify({ messages: [{ role: 'system', content: '[hamad:plan]' }] }) }).then(async response => console.log(JSON.stringify({ status: response.status, body: await response.json() })));`], {
+      `fetch('https://api.deepseek.com/chat/completions', { method: 'POST', body: JSON.stringify({ messages: [{ role: 'system', content: '[hamad:help-topics]' }] }) }).then(async response => console.log(JSON.stringify({ status: response.status, body: await response.json() })));`], {
       timeout: 10_000,
       env: { ...process.env, CI: ci, DEEPSEEK_API_KEY: key, SMARTSTORE_TEST_MODEL_FIXTURE: mode },
     });
     const result = JSON.parse(stdout);
     assert.equal(result.status, expected);
     if (expected === 200) assert.deepEqual(JSON.parse(result.body.choices[0].message.content),
-      { action: 'help', topics: ['listings'] });
+      { topics: ['listings'] });
   });
 }
 
@@ -105,7 +105,7 @@ test('browser load checks use observed vitals and distinct reports without waiti
   assert.doesNotMatch(source, /getEntriesByType\('(?:largest-contentful-paint|layout-shift)'\)|waitForLoadState\('networkidle'/);
 });
 
-test('HTTP load scenarios use current read-only help and a valid manual draft contract', () => {
+test('HTTP load scenarios use current read-only help and a valid publication contract', () => {
   const chat = readFileSync(resolve('tests/load/api/chat-read.js'), 'utf8');
   const write = readFileSync(resolve('tests/load/api/write-smoke.js'), 'utf8');
   assert.match(chat, /documented platform help/);
@@ -113,7 +113,8 @@ test('HTTP load scenarios use current read-only help and a valid manual draft co
   assert.match(chat, /chat provider is available/);
   assert.doesNotMatch(chat, /ابحث عن سيارة/);
   assert.match(write, /category: 'other'/);
-  assert.match(write, /write smoke creates an unpublished draft/);
+  assert.match(write, /action: 'publish'/);
+  assert.match(write, /write smoke accepts a publication submission/);
   assert.doesNotMatch(write, /category: 'load-test'|condition: 'used'/);
 });
 
