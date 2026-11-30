@@ -387,8 +387,10 @@ export const mobileMarketplaceContracts = [
       'Actual chat POST gives the expected streaming auth marker to a guest.'),
     scenario('tests/chat-customer-flow.test.ts', 'a stale account cannot send its chat into another authenticated account', 'node',
       'Actual POST rejects stale chatOwnerId with 409 before analysis.'),
-    scenario('tests/hamad-platform-help.test.ts', 'a retired creation request is routed to the listing form without writing', 'node',
-      'An old client receives a form link without any listing write.')],
+    scenario('tests/hamad-platform-help.test.ts', 'the model guides a customer to the form without honoring retired listing actions', 'node',
+      'The signed-in chat returns verified model guidance to the manual form and ignores retired creation flags without writing a listing.'),
+    scenario('tests/hamad-platform-help.test.ts', 'a short follow-up carries the conversation through topic selection, generation and verification', 'node',
+      'The actual chat route keeps recent turns through interpretation, reply generation and verification.')],
     remainingChecks: ['Provider requests are mocked; live model streaming, quotas and device cancellation need separate integration checks.', ...nativeChecks],
   },
 ] satisfies MobileOperationContract[];

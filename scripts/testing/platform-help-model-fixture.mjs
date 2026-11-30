@@ -2,7 +2,7 @@ function reply(body) {
   const request = JSON.parse(body);
   const instructions = request.messages.filter(message => message.role === 'system').map(message => message.content).join('\n');
   if (instructions.includes('[hamad:help-topics]')) {
-    return { role: 'assistant', content: JSON.stringify({ topics: ['listings'] }) };
+    return { role: 'assistant', content: JSON.stringify({ goal: 'معرفة خطوات نشر الإعلان', topics: ['listings'] }) };
   }
   if (instructions.includes('[hamad:help-source-check]')) {
     return { role: 'assistant', content: '{"supported":true}' };

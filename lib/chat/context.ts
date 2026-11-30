@@ -22,7 +22,7 @@ export function buildHamadHistory(messages: readonly ChatInputMessage[]) {
     if (role !== 'user' && role !== 'assistant') return [];
     const text = getChatMessageText(message).slice(0, 1_200);
     if (!text) return [];
-    return [{ role, text, id: typeof message.id === 'string' ? message.id : undefined }] as const;
+    return [{ role, text }] as const;
   }).slice(-8);
 }
 
