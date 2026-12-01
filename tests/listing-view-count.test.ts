@@ -11,11 +11,14 @@ test('public listing views increment once per screen-open id despite retries and
   const database = {
     $transaction: async <T>(operation: (tx: never) => Promise<T>) => operation({
       apiIdempotencyKey: {
-        create: async ({ data }: { data: { actorKey: string; key: string } }) => {
+        createMany: async ({ data, skipDuplicates }: { data: Array<{ actorKey: string; key: string }>; skipDuplicates: boolean }) => {
+          assert.equal(skipDuplicates, true);
           creates++;
-          const key = `${data.actorKey}:${data.key}`;
-          if (receipts.has(key)) throw Object.assign(new Error('duplicate'), { code: 'P2002' });
+          const item = data[0];
+          const key = `${item.actorKey}:${item.key}`;
+          if (receipts.has(key)) return { count: 0 };
           receipts.add(key);
+          return { count: 1 };
         },
         update: async () => ({}),
         deleteMany: async () => ({ count: 0 }),
@@ -38,7 +41,7 @@ test('public listing views increment once per screen-open id despite retries and
 test('a listing that is no longer public is not counted', async () => {
   const database = {
     $transaction: async <T>(operation: (tx: never) => Promise<T>) => operation({
-      apiIdempotencyKey: { create: async () => ({}), update: async () => ({}), deleteMany: async () => ({ count: 0 }) },
+      apiIdempotencyKey: { createMany: async () => ({ count: 1 }), update: async () => ({}), deleteMany: async () => ({ count: 0 }) },
       $queryRaw: async () => [],
     } as never),
   };

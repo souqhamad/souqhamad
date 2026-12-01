@@ -12,12 +12,12 @@ index 0000000000000000000000000000000000000000..7567729dfc7fa478d065679d7a757c1a
 +const api = require('./index.js');
 +module.exports = Object.assign(api.minimatch, api);
 diff --git a/package.json b/package.json
-index f3061da0eacbad8e5035dad55b2644c37ccdfd45..7ba32be8a429a04bc4ac23376005b2bbb9c8caa9 100644
+index 9df036f6b611d3acd7bbbe1f9c8178adc70da4a8..f4d8db208ff95ad0ec24b532b9264f4b6b0f1367 100644
 --- a/package.json
 +++ b/package.json
 @@ -7,7 +7,7 @@
      "type": "git",
-     "url": "git@github.com:isaacs/minimatch"
+     "url": "git+ssh://git@github.com/isaacs/minimatch.git"
    },
 -  "main": "./dist/commonjs/index.js",
 +  "main": "./dist/commonjs/legacy.cjs",

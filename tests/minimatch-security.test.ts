@@ -38,15 +38,15 @@ test('every installed lint consumer resolves the patched minimatch release with 
   const entries = new Set<string>();
   for (const [name, consumer] of consumers) {
     const manifest = JSON.parse(readFileSync(consumer.resolve('minimatch/package.json'), 'utf8'));
-    assert.equal(manifest.version, '11.0.1', name);
+    assert.equal(manifest.version, '11.0.10', name);
     const entry = consumer.resolve('minimatch');
     assert.match(entry.replaceAll('\\', '/'), /\/dist\/commonjs\/legacy\.cjs$/, name);
     entries.add(entry);
   }
   assert.equal(entries.size, 1, 'Legacy and modern lint consumers share one fixed implementation');
   const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
-  assert.equal(manifest.pnpm.overrides['minimatch@<11.0.1'], '11.0.1');
-  assert.ok(manifest.pnpm.patchedDependencies['minimatch@11.0.1']);
+  assert.equal(manifest.pnpm.overrides['minimatch@<11.0.10'], '11.0.10');
+  assert.ok(manifest.pnpm.patchedDependencies['minimatch@11.0.10']);
   assert.equal(manifest.pnpm.auditConfig?.ignoreGhsas, undefined);
   assert.equal(manifest.pnpm.auditConfig?.ignoreCves, undefined);
   assert.doesNotMatch(readFileSync('pnpm-lock.yaml', 'utf8'), /^\s+minimatch@(?:3|9|10)\./m);
@@ -98,7 +98,7 @@ test('the upstream ESM entry preserves modern named exports independently of the
   assert.deepEqual(['a.ts', 'b.js'].filter(api.filter('*.ts')), ['a.ts']);
 });
 
-test('the advisory globparts amplification pattern is bounded inside a disposable child process', () => {
+test('the advisory globparts amplification pattern is rejected within a bounded disposable child process', () => {
   // Upstream regression: github.com/isaacs/minimatch/commit/77a0f5c
   // Keep adversarial compilation outside the test runner with a hard process
   // timeout and memory ceiling so a regression cannot hang CI or exhaust it.
@@ -106,14 +106,16 @@ test('the advisory globparts amplification pattern is bounded inside a disposabl
     const assert = require('node:assert/strict');
     const { Minimatch } = require(process.argv[1]);
     const pattern = Array(30).fill('**/../a/b').join('/');
-    const matcher = new Minimatch(pattern, { optimizationLevel: 2, braceExpandMax: 64 });
-    assert.equal(matcher.set.length, 64);
+    assert.throws(
+      () => new Minimatch(pattern, { optimizationLevel: 2, braceExpandMax: 64 }),
+      /too many (?:parts|patterns)/,
+    );
     const small = new Minimatch('**/../a/b/**/../c/d', { optimizationLevel: 2 });
     assert.equal(small.set.length, 4);
     assert.equal(small.match('../a/b/../c/d'), true);
     assert.equal(small.match('x/a/b/y/c/d'), true);
     const large = new Minimatch('{x,*}/{0..999}', { optimizationLevel: 2 });
-    assert.equal(large.set.length, 2000);
+    assert.equal(large.set.length, 1);
     assert.equal(large.match('y/999'), true);
     process.stdout.write('bounded');
   `;

@@ -8,10 +8,6 @@ const listingViewReceiptTtlMs = 7 * 24 * 60 * 60_000;
 const listingViewReceiptCleanupInterval = 256;
 let listingViewReceiptWrites = 0;
 
-function isUniqueConstraintError(error: unknown) {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2002';
-}
-
 class ListingIsNoLongerPublicError extends Error {}
 
 /**
@@ -26,14 +22,16 @@ export async function recordPublicListingView(
   database: Pick<PrismaClient, '$transaction'> = prisma,
 ) {
   const key = createHash('sha256').update(visitId).digest('hex');
-  const pruneReceipts = ++listingViewReceiptWrites % listingViewReceiptCleanupInterval === 0;
   const receiptCutoff = new Date(Date.now() - listingViewReceiptTtlMs);
 
   try {
     return await database.$transaction(async (tx) => {
-      await tx.apiIdempotencyKey.create({
-        data: { namespace: listingViewReceiptNamespace, actorKey: listingId, key },
+      const receipt = await tx.apiIdempotencyKey.createMany({
+        data: [{ namespace: listingViewReceiptNamespace, actorKey: listingId, key }],
+        skipDuplicates: true,
       });
+      if (receipt.count === 0) return null;
+
       const rows = await tx.$queryRaw<Array<{ views: number }>>`
         UPDATE "Listing" AS l
         SET "views" = l."views" + 1
@@ -46,6 +44,8 @@ export async function recordPublicListingView(
       `;
 
       if (!rows.length) throw new ListingIsNoLongerPublicError();
+
+      const pruneReceipts = ++listingViewReceiptWrites % listingViewReceiptCleanupInterval === 0;
 
       await tx.apiIdempotencyKey.update({
         where: {
@@ -71,7 +71,7 @@ export async function recordPublicListingView(
       return rows[0].views;
     });
   } catch (error) {
-    if (isUniqueConstraintError(error) || error instanceof ListingIsNoLongerPublicError) return null;
+    if (error instanceof ListingIsNoLongerPublicError) return null;
     throw error;
   }
 }
