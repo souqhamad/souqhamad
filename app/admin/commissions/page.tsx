@@ -18,6 +18,7 @@ import { useSmartstoreRealtime } from '@/lib/realtime/use-smartstore-realtime';
 import { Button } from '@ui/button';
 import { ActionConfirmDialog } from '@/components/action-confirm-dialog';
 import { FloatingActionNotice } from '@/components/floating-action-notice';
+import { SaudiRiyalAmount } from '@/components/saudi-riyal-amount';
 import { useAdminAccess } from '../use-admin-access';
 
 type CommissionRecord = {
@@ -43,12 +44,8 @@ type PaginationMeta = {
   nextPage: number | null;
 };
 
-function formatMoney(value: number | null) {
-  if (typeof value !== 'number') {
-    return 'غير محدد';
-  }
-
-  return `${new Intl.NumberFormat('ar-SA').format(value)} ر.س`;
+function CommissionAmount({ value }: { value: number | null }) {
+  return value == null ? 'غير محدد' : <SaudiRiyalAmount amount={value} />;
 }
 
 function formatStatus(status: CommissionRecord['status']) {
@@ -287,11 +284,11 @@ export default function AdminCommissionsPage() {
         <section className="admin-statistics sm:grid-cols-3">
           <div>
             <div className="text-xs text-muted-foreground">{summary ? 'مستحق' : 'مستحق في السجلات المحمّلة'}</div>
-            <div className="mt-1 text-2xl font-bold">{formatMoney(summary?.totalDue ?? totalDue)}</div>
+            <div className="mt-1 text-2xl font-bold"><CommissionAmount value={summary?.totalDue ?? totalDue} /></div>
           </div>
           <div>
             <div className="text-xs text-muted-foreground">{summary ? 'مدفوع' : 'مدفوع في السجلات المحمّلة'}</div>
-            <div className="mt-1 text-2xl font-bold">{formatMoney(summary?.totalPaid ?? totalPaid)}</div>
+            <div className="mt-1 text-2xl font-bold"><CommissionAmount value={summary?.totalPaid ?? totalPaid} /></div>
           </div>
           <div>
             <div className="text-xs text-muted-foreground">{summary ? 'إجمالي السجلات' : 'السجلات المحمّلة'}</div>
@@ -331,7 +328,7 @@ export default function AdminCommissionsPage() {
                     </span>
                   </div>
 
-                  <dl className="grid gap-4 sm:grid-cols-2"><div><dt className="text-xs text-muted-foreground">قيمة البيع</dt><dd className="mt-1 text-lg font-semibold">{formatMoney(commission.productValue)}</dd></div><div><dt className="text-xs text-muted-foreground">رسوم المنصة</dt><dd className="mt-1 text-lg font-semibold">{formatMoney(commission.commissionAmount)}</dd></div></dl>
+                  <dl className="grid gap-4 sm:grid-cols-2"><div><dt className="text-xs text-muted-foreground">قيمة البيع</dt><dd className="mt-1 text-lg font-semibold"><CommissionAmount value={commission.productValue} /></dd></div><div><dt className="text-xs text-muted-foreground">رسوم المنصة</dt><dd className="mt-1 text-lg font-semibold"><CommissionAmount value={commission.commissionAmount} /></dd></div></dl>
                   <TechnicalDetails title="معرّفات سجل الرسوم" value={{ commissionId: commission.id, sellerId: commission.sellerId, listingId: commission.listingId }} />
                   <div className="admin-actions">
                     <Button

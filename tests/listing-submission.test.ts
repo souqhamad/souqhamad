@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { POST } from '@/app/api/marketplace/listings/route';
 import { PATCH } from '@/app/api/marketplace/listings/[listingId]/route';
 import { addListingImageForSeller, getListing, listSellerListings, setListingModerationStatus } from '@/agent/marketplace/repository';
 import { createSessionCookie, createSignedSession } from '@/lib/auth/session';
-import { formatPrice } from '@/lib/marketplace/listing-presentation';
+import { ListingPrice } from '@/components/saudi-riyal-amount';
 
 const details = { category: 'furniture', title: 'كرسي خشبي', description: 'كرسي نظيف بحالة جيدة', city: 'الرياض', price: 120 };
 function request(method: 'POST' | 'PATCH', owner: string, body: object, key?: string) {
@@ -142,7 +144,9 @@ test('negotiable listings carry a Riyal amount and condition follows the selecte
   const published = await PATCH(request('PATCH', owner, { action: 'publish' }), context);
   assert.equal(published.status, 200);
   const publicListing = await getListing(listing.id, { publicOnly: true });
-  assert.equal(formatPrice(publicListing?.price, publicListing?.priceMode), '١٧٥٫٥ ر.س (قابل للتفاوض)');
+  const displayedPrice = renderToStaticMarkup(createElement(ListingPrice, { price: publicListing?.price, priceMode: publicListing?.priceMode }));
+  assert.match(displayedPrice, /data-saudi-riyal-symbol.*١٧٥٫٥.*قابل للتفاوض/);
+  assert.doesNotMatch(renderToStaticMarkup(createElement(ListingPrice, { price: 'bid' })), /data-saudi-riyal-symbol/);
   const fixed = await PATCH(request('PATCH', owner, { price: 200 }), context);
   assert.equal(fixed.status, 200);
   assert.equal((await fixed.json()).listing.priceMode, undefined);

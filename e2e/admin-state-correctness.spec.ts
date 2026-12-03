@@ -119,8 +119,8 @@ test('an appointed admin sees commission totals for all pages', async ({ page, b
   } }));
   await page.goto('/admin/commissions');
   const statistics = page.locator('.admin-statistics');
-  await expect(statistics).toContainText('٤٥٠ ر.س');
-  await expect(statistics).toContainText('٩٩٠ ر.س');
+  await expect(statistics.locator('bdi').filter({ hasText: '٤٥٠' }).locator('[data-saudi-riyal-symbol]')).toBeVisible();
+  await expect(statistics.locator('bdi').filter({ hasText: '٩٩٠' }).locator('[data-saudi-riyal-symbol]')).toBeVisible();
   await expect(statistics).toContainText('١٢٥');
   await expect(page.getByText('هذه الصفحة مخصصة لمالك المنصة فقط.')).toHaveCount(0);
 });

@@ -23,7 +23,7 @@ import { FloatingActionNotice } from '@/components/floating-action-notice';
 import { useAdminRequest } from '@/components/admin/use-admin-request';
 import { useInfiniteScroll } from '@/hooks/use-infinite-scroll';
 import { useSmartstoreRealtime } from '@/lib/realtime/use-smartstore-realtime';
-import { formatPrice } from '@/lib/marketplace/listing-presentation';
+import { ListingPrice } from '@/components/saudi-riyal-amount';
 import { Button } from '@ui/button';
 import { useAdminAccess } from '../use-admin-access';
 import { EvidencePanel } from './evidence-panel';
@@ -233,7 +233,7 @@ function SensitiveListingsSection({
                 <ExternalLink className="size-4" />عرض الإعلان
               </Link>
               <div className="mt-2 flex flex-wrap gap-3 text-xs text-muted-foreground">
-                <span>{formatPrice(listing.price, listing.priceMode)}</span>
+                <span><ListingPrice price={listing.price} priceMode={listing.priceMode} /></span>
                 <span>{listing.city ?? 'السعودية'}</span>
                 <span>{listing.category}</span>
               </div>
