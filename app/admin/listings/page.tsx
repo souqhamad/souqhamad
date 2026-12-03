@@ -8,7 +8,7 @@ import { useAdminRequest } from '@/components/admin/use-admin-request';
 
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { formatMarketplaceCategory, marketplaceCategoryDefinitions, marketplaceCategoryUsesCondition } from '@/lib/marketplace/categories';
-import { formatPrice } from '@/lib/marketplace/listing-presentation';
+import { ListingPrice, SaudiRiyalAmount } from '@/components/saudi-riyal-amount';
 import { CategoryOptionSelect } from '@/components/category-option-select';
 import { CarModelSelect } from '@/components/car-model-select';
 import { getListingCarModel, getListingCategoryOption } from '@/lib/marketplace/category-options';
@@ -797,7 +797,7 @@ function AdminListingsPageContent() {
           onOpen={openListing}
           rows={listings.map(listing => ({
             id: listing.id, label: listing.title ?? 'إعلان بدون عنوان', dirty: listingIsDirty(listing),
-            cells: [<span key="title" className="admin-listing-identity">{listing.images[0] ? <ResilientImage alt="" src={listing.images[0].thumbnailUrl} className="admin-result-image" /> : <ListingNoPhoto className="size-8 shrink-0 rounded-md" />}<strong>{listing.title ?? 'إعلان بدون عنوان'}</strong></span>, listing.seller?.name ?? listing.seller?.email ?? 'غير متوفر', listing.city ?? 'غير محددة', listing.price === null ? 'غير محدد' : formatPrice(listing.price, listing.priceMode), <span key="status" className="admin-status">{statusOptions.find(option => option.value === listing.status)?.label ?? listing.status}</span>],
+            cells: [<span key="title" className="admin-listing-identity">{listing.images[0] ? <ResilientImage alt="" src={listing.images[0].thumbnailUrl} className="admin-result-image" /> : <ListingNoPhoto className="size-8 shrink-0 rounded-md" />}<strong>{listing.title ?? 'إعلان بدون عنوان'}</strong></span>, listing.seller?.name ?? listing.seller?.email ?? 'غير متوفر', listing.city ?? 'غير محددة', <ListingPrice key="price" price={listing.price} priceMode={listing.priceMode} emptyLabel="غير محدد" />, <span key="status" className="admin-status">{statusOptions.find(option => option.value === listing.status)?.label ?? listing.status}</span>],
           }))}
         />
 
@@ -953,7 +953,9 @@ function AdminListingsPageContent() {
             <p>تغيرت هذه البيانات أثناء تعديلك. راجع القيم الحالية قبل الحفظ:</p>
             <dl className="grid gap-2">{edits[selectedListing.id].conflicts.map(field => <div key={field}>
               <dt className="font-semibold">{({ title: 'العنوان', description: 'الوصف', category: 'التصنيف', categoryOption: 'نوع التصنيف', carModel: 'الموديل', city: 'المدينة', condition: 'حالة المنتج', price: 'السعر', priceMode: 'طريقة السعر', status: 'حالة الإعلان' })[field]}</dt>
-              <dd className="whitespace-pre-wrap break-words">{field === 'status' ? statusOptions.find(option => option.value === edits[selectedListing.id].base.status)?.label : edits[selectedListing.id].base[field] || 'غير محدد'}</dd>
+              <dd className="whitespace-pre-wrap break-words">{field === 'status' ? statusOptions.find(option => option.value === edits[selectedListing.id].base.status)?.label
+                : field === 'price' && edits[selectedListing.id].base.price ? <SaudiRiyalAmount amount={Number(edits[selectedListing.id].base.price)} />
+                  : edits[selectedListing.id].base[field] || 'غير محدد'}</dd>
             </div>)}</dl>
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" onClick={() => setEdits(current => ({ ...current,

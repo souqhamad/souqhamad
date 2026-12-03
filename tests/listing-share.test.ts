@@ -115,7 +115,9 @@ test('listing details localizes visible attribute labels and common values', () 
   assert.match(presentation, /return labels\[key\] \?\? labels\[normalizedKey\] \?\? labels\[camelKey\] \?\? 'تفصيل إضافي'/);
   assert.match(listingPage, /from '@\/lib\/marketplace\/listing-presentation'/);
   assert.match(listingPage, /formatAttributeLabel\(key\)/);
-  assert.match(listingPage, /formatAttributeValue\(key, value\)/);
+  assert.match(listingPage, /<ListingAttributeValue name=\{key\} value=\{value\} \/>/);
+  const attributeValue = readProjectFile('components', 'saudi-riyal-amount.tsx');
+  assert.match(attributeValue, /formatAttributeValue\(name, value\)/);
 });
 
 test('listing contact passes the selected listing into the conversation page', () => {

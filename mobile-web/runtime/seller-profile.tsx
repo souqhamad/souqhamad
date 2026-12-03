@@ -7,7 +7,7 @@ import { useParams, useSearchParams } from 'next/navigation';
 
 import { SellerAvatar } from '../../components/seller-avatar';
 import { ResilientImage } from '../../components/resilient-image';
-import { formatPrice } from '@/lib/marketplace/listing-presentation';
+import { ListingPrice } from '@/components/saudi-riyal-amount';
 import { SellerProfileActions } from '../../app/sellers/[sellerId]/seller-profile-actions';
 import { SellerProfileIdentity } from '../../app/sellers/[sellerId]/seller-profile-identity';
 import { Button } from '../../components/ui/button';
@@ -246,7 +246,7 @@ export function MobileSellerProfile() {
                           </div>
                           <div className="grid min-w-0 content-between gap-1 px-2 py-1.5 sm:px-3 sm:py-2">
                             <h3 className="line-clamp-2 text-[13px] font-bold leading-5 text-emerald-600 dark:text-emerald-300 sm:text-sm">{listing.title || 'إعلان بدون عنوان'}</h3>
-                            <div className="text-[15px] font-black leading-6 text-slate-900 dark:text-white">{formatPrice(listing.price)}</div>
+                            <div className="text-[15px] font-black leading-6 text-slate-900 dark:text-white"><ListingPrice price={listing.price} /></div>
                             <div className="flex min-w-0 items-center gap-2 text-[11px] leading-5 text-muted-foreground">
                               <Clock3 className="size-3.5 shrink-0" />
                               <span className="truncate">{formatListingTime(listing.createdAt || listing.updatedAt)}</span>

@@ -20,10 +20,8 @@ import {
 import { marketplaceCarModelAttribute } from '@/lib/marketplace/car-models';
 import {
   formatAttributeLabel,
-  formatAttributeValue,
   formatCondition,
   formatDate,
-  formatPrice,
   formatRelativeListingTime,
   formatSaleTerms,
 } from '@/lib/marketplace/listing-presentation';
@@ -31,6 +29,7 @@ import { useAuthSession } from '@/hooks/use-auth-session';
 import { Button } from '@ui/button';
 import { SellerAvatar } from '@/components/seller-avatar';
 import { ListingCardImage } from '@/components/listing-card-image';
+import { ListingAttributeValue, ListingPrice } from '@/components/saudi-riyal-amount';
 import { ListingShareButton } from '@/components/listing-share-button';
 import { ListingContactActions } from '../../app/listings/[listingId]/contact-actions';
 import { ListingImageGallery, type ListingGalleryImage } from '../../app/listings/[listingId]/listing-image-gallery';
@@ -314,7 +313,7 @@ export function MobileListingDetails({ listingId }: { listingId: string }) {
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-2 border-t border-slate-200/60 pt-3 text-xs dark:border-white/10 sm:grid-cols-3">
-                <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border/60 bg-background/45 px-3 py-2"><span className="shrink-0 text-muted-foreground">السعر</span><strong className="min-w-0 truncate text-sm text-blue-700 dark:text-blue-200">{formatPrice(listing.price)}</strong></div>
+                <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border/60 bg-background/45 px-3 py-2"><span className="shrink-0 text-muted-foreground">السعر</span><strong className="min-w-0 truncate text-sm text-blue-700 dark:text-blue-200"><ListingPrice price={listing.price} /></strong></div>
                 <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border/60 bg-background/45 px-3 py-2"><span className="shrink-0 text-muted-foreground">المدينة</span><strong className="flex min-w-0 items-center gap-1 truncate text-sm"><MapPin className="size-3.5 shrink-0 text-blue-600" />{listing.city ?? 'السعودية'}</strong></div>
                 <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border/60 bg-background/45 px-3 py-2"><span className="shrink-0 text-muted-foreground">الحالة</span><strong className="min-w-0 truncate text-sm">{formatCondition(listing.condition)}</strong></div>
                 <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border/60 bg-background/45 px-3 py-2"><span className="shrink-0 text-muted-foreground">طريقة البيع</span><strong className="min-w-0 truncate text-sm">{saleTerms}</strong></div>
@@ -334,7 +333,7 @@ export function MobileListingDetails({ listingId }: { listingId: string }) {
                   {attributes.map(([key, value]) => (
                     <div key={key} className="flex min-w-0 items-center justify-between gap-3 rounded-md border border-border/60 bg-background/45 px-3 py-2 text-xs">
                       <span className="shrink-0 text-muted-foreground">{formatAttributeLabel(key)}</span>
-                      <strong className="min-w-0 break-words text-sm">{formatAttributeValue(key, value)}</strong>
+                      <strong className="min-w-0 break-words text-sm"><ListingAttributeValue name={key} value={value} /></strong>
                     </div>
                   ))}
                 </div>
@@ -418,7 +417,7 @@ function SimilarListingsSection({ listings, sourceListingId }: { listings: Simil
               </div>
               <div className="grid min-w-0 content-center gap-1 px-3 py-2">
                 <div className="line-clamp-2 text-[13px] font-bold leading-5 text-emerald-700 dark:text-emerald-300">{listing.title ?? 'إعلان مشابه'}</div>
-                <div className="truncate text-sm font-bold">{formatPrice(listing.price)}</div>
+                <div className="truncate text-sm font-bold"><ListingPrice price={listing.price} /></div>
                 <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
                   <span className="truncate">{listing.city ?? 'السعودية'}</span>
                   <span className="truncate">{formatMarketplaceCategory(listing.category)}</span>

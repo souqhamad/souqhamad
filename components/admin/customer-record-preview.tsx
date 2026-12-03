@@ -5,7 +5,8 @@ import type { PublicSellerProfile } from '@/agent/marketplace/repository';
 import { ListingImageGallery } from '@/app/listings/[listingId]/listing-image-gallery';
 import { formatMarketplaceCategory, marketplaceCategoryUsesCondition } from '@/lib/marketplace/categories';
 import { marketplaceCategoryOptionAttribute } from '@/lib/marketplace/category-options';
-import { formatAttributeLabel, formatAttributeValue, formatCondition, formatPrice } from '@/lib/marketplace/listing-presentation';
+import { formatAttributeLabel, formatCondition } from '@/lib/marketplace/listing-presentation';
+import { ListingAttributeValue, ListingPrice } from '@/components/saudi-riyal-amount';
 import { AdminRecordAccess } from './admin-record-access';
 
 function PreviewFrame({ children, back, requiredRole = 'admin' }: { children: ReactNode; back: string; requiredRole?: 'admin' | 'moderator' }) {
@@ -33,14 +34,14 @@ export function AdminListingPreview({ listing }: { listing: ListingRecord }) {
         'معرف الإعلان': listing.id,
         'حالة الإعلان': listing.status,
         'التصنيف': formatMarketplaceCategory(listing.category),
-        'السعر': formatPrice(listing.price, listing.priceMode),
+        'السعر': <ListingPrice price={listing.price} priceMode={listing.priceMode} />,
         'المدينة': listing.city,
         ...(marketplaceCategoryUsesCondition(listing.category, listing.attributes?.[marketplaceCategoryOptionAttribute])
           ? { 'حالة المنتج': formatCondition(listing.condition) } : {}),
       }).map(([label, value]) => <div key={label} className="min-w-0 rounded-lg border p-3"><dt className="text-muted-foreground">{label}</dt><dd className="mt-1 break-words">{value || '—'}</dd></div>)}
     </dl>
     <p className="whitespace-pre-wrap break-words text-sm leading-7">{listing.description}</p>
-    <dl className="grid gap-2 text-sm">{Object.entries(listing.attributes || {}).map(([key, value]) => <div key={key} className="flex flex-wrap justify-between gap-3 border-b py-2"><dt>{formatAttributeLabel(key)}</dt><dd className="max-w-full break-words">{formatAttributeValue(key, value)}</dd></div>)}</dl>
+    <dl className="grid gap-2 text-sm">{Object.entries(listing.attributes || {}).map(([key, value]) => <div key={key} className="flex flex-wrap justify-between gap-3 border-b py-2"><dt>{formatAttributeLabel(key)}</dt><dd className="max-w-full break-words"><ListingAttributeValue name={key} value={value} /></dd></div>)}</dl>
     <ListingImageGallery images={images} showNoPhoto={listing.images.length === 0} title={listing.title || 'صور الإعلان'} />
     <p className="break-words text-sm">معرف المعلن: {listing.sellerId}</p>
   </PreviewFrame>;
@@ -51,6 +52,6 @@ export function AdminSellerPreview({ seller }: { seller: PublicSellerProfile }) 
     <h1 className="text-xl font-bold">{seller.name}</h1>
     <p className="break-words text-sm">معرف المعلن: {seller.id}</p>
     <h2 className="font-bold">الإعلانات المنشورة ({seller.publishedListingCount})</h2>
-    <div className="grid gap-2">{seller.listings.map(listing => <Link key={listing.id} href={`/listings/${encodeURIComponent(listing.id)}`} prefetch={false} className="grid gap-2 rounded-lg border p-4 text-sm"><strong>{listing.title || 'إعلان بدون عنوان'}</strong><span>{formatPrice(listing.price, listing.priceMode)} · {listing.city}</span></Link>)}</div>
+    <div className="grid gap-2">{seller.listings.map(listing => <Link key={listing.id} href={`/listings/${encodeURIComponent(listing.id)}`} prefetch={false} className="grid gap-2 rounded-lg border p-4 text-sm"><strong>{listing.title || 'إعلان بدون عنوان'}</strong><span><ListingPrice price={listing.price} priceMode={listing.priceMode} /> · {listing.city}</span></Link>)}</div>
   </PreviewFrame>;
 }

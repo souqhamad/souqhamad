@@ -11,6 +11,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { Button } from '@ui/button';
+import { SaudiRiyalAmount } from '@/components/saudi-riyal-amount';
 import type { AdminWorkspace } from '@/lib/admin/workspace';
 import type { AppUsageStats } from '@/lib/analytics/site-visits';
 import { WorkspaceCharts } from './workspace-charts';
@@ -294,7 +295,7 @@ export function WorkspaceDashboard({ appUsage, overviewLoading = false, onRefres
                         </th>
                         <th scope="col">العدد</th>
                         <th scope="col" className="text-end">
-                          المبلغ (ر.س)
+                          المبلغ
                         </th>
                       </tr>
                     </thead>
@@ -308,7 +309,7 @@ export function WorkspaceDashboard({ appUsage, overviewLoading = false, onRefres
                             {commissionLabels[row.status] ?? row.status}
                           </th>
                           <td className="text-center">{number(row.count)}</td>
-                          <td className="text-end">{number(row.amount)}</td>
+                          <td className="text-end"><SaudiRiyalAmount amount={number(row.amount)} /></td>
                         </tr>
                       ))}
                     </tbody>

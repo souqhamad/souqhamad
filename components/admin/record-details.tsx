@@ -1,5 +1,6 @@
 import { Fragment } from 'react';
 import { formatMarketplaceCategory } from '@/lib/marketplace/categories';
+import { SaudiRiyalAmount } from '@/components/saudi-riyal-amount';
 
 const labels: Record<string, string> = {
   title: 'العنوان',
@@ -153,6 +154,10 @@ export function RecordDetails({
         {field ? 'غير مسجل' : empty}
       </p>
     );
+  if (field && ['price', 'productValue', 'commissionAmount'].includes(field) &&
+      (typeof value === 'number' || (typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value)))) {
+    return <SaudiRiyalAmount amount={Number(value)} />;
+  }
   if (typeof value !== 'object')
     return (
       <span className="whitespace-pre-wrap break-words">

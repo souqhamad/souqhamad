@@ -1,20 +1,7 @@
 import type { ListingCondition } from '@/agent/marketplace/types';
 
-export function formatPrice(price: number | 'bid' | 'negotiable' | undefined, priceMode?: string | null) {
-  if (typeof price === 'number') {
-    const amount = `${new Intl.NumberFormat('ar-SA').format(price)} ر.س`;
-    return priceMode === 'negotiable' ? `${amount} (قابل للتفاوض)` : amount;
-  }
-
-  if (price === 'bid') {
-    return 'على السوم';
-  }
-
-  if (price === 'negotiable') {
-    return 'قابل للتفاوض';
-  }
-
-  return 'السعر غير محدد';
+export function isMonetaryListingAttribute(key: string) {
+  return ['askingPrice', 'finalPrice', 'minPrice', 'maxPrice', 'originalPrice', 'shippingCost'].includes(key);
 }
 
 
@@ -229,10 +216,6 @@ export function formatAttributeValue(key: string, value: unknown): string {
     return `${numberFormatter.format(value)} كم`;
   }
 
-  if (['askingPrice', 'finalPrice', 'minPrice', 'maxPrice', 'originalPrice', 'shippingCost'].includes(key) && typeof value === 'number') {
-    return `${numberFormatter.format(value)} ريال`;
-  }
-
   if (['area', 'streetWidth'].includes(key) && typeof value === 'number') {
     return `${numberFormatter.format(value)} م²`;
   }
@@ -366,21 +349,6 @@ export function formatAttributeValue(key: string, value: unknown): string {
 
   if (typeof value === 'boolean') {
     return value ? 'نعم' : 'لا';
-  }
-
-  if (Array.isArray(value)) {
-    return value
-      .filter(Boolean)
-      .map((item) => formatAttributeValue(key, item))
-      .join('، ');
-  }
-
-  if (value && typeof value === 'object') {
-    return Object.entries(value)
-      .map(([entryKey, entryValue]) => {
-        return `${formatAttributeLabel(entryKey)}: ${formatAttributeValue(entryKey, entryValue)}`;
-      })
-      .join('، ');
   }
 
   return String(value);
