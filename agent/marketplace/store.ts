@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { normalizePagination, publicMarketplacePaginationOptions } from '@/lib/pagination';
 import { createListingId } from '@/lib/marketplace/listing-id';
 import { hasPendingLocalListingReview, resolveLocalListingReviews } from '@/lib/admin/model-review';
-import { getMarketplaceListingIdLookup, getMarketplaceTitleTerms, matchesMarketplaceTitle, matchesPublicListingFilters, getTitleSearchNumber, titleSearchConditionScore, type PublicMarketplaceListingFilters } from '@/lib/marketplace/title-search';
+import { getMarketplaceListingIdLookup, getMarketplaceTitleTerms, matchesMarketplaceTitle, matchesPublicListingFilters, getTitleSearchNumber, normalizeMarketplaceTitle, titleSearchConditionScore, titleSearchRelevance, type PublicMarketplaceListingFilters } from '@/lib/marketplace/title-search';
 import { comparePublicationFeed, recordFirstPublication } from './listing-publication';
 
 import { evaluateConversationMessageSafety } from './message-safety';
@@ -713,6 +713,7 @@ export function listPublicMarketplaceListings(filters: PublicMarketplaceListingF
   );
   const ordered = terms.length ? (left: ListingRecord, right: ListingRecord) =>
     right.updatedAt.localeCompare(left.updatedAt) || right.id.localeCompare(left.id) : comparePublicationFeed;
+  const phrase = normalizeMarketplaceTitle(filters.query ?? '');
   results.sort((left, right) => {
     if (filters.sort === 'cheapest') {
       const delta = (typeof left.price === 'number' ? left.price : Infinity) - (typeof right.price === 'number' ? right.price : Infinity);
@@ -722,9 +723,14 @@ export function listPublicMarketplaceListings(filters: PublicMarketplaceListingF
       const delta = (getTitleSearchNumber(left, 'mileage') ?? Infinity) - (getTitleSearchNumber(right, 'mileage') ?? Infinity);
       if (delta && !Number.isNaN(delta)) return delta;
     }
-    if (filters.sort === 'newest') return right.updatedAt.localeCompare(left.updatedAt) || right.id.localeCompare(left.id);
+    if (filters.sort === 'newest') return (right.firstPublishedAt ?? right.createdAt)
+      .localeCompare(left.firstPublishedAt ?? left.createdAt) || right.id.localeCompare(left.id);
     if (filters.sort === 'best_condition') {
       const delta = titleSearchConditionScore(right.condition) - titleSearchConditionScore(left.condition);
+      if (delta) return delta;
+    }
+    if (phrase && listingId === null && (!filters.sort || filters.sort === 'best_match')) {
+      const delta = titleSearchRelevance(right.title, phrase) - titleSearchRelevance(left.title, phrase);
       if (delta) return delta;
     }
     return ordered(left, right);

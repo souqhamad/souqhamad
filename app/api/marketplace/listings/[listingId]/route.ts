@@ -16,6 +16,7 @@ import { InvalidMarketplaceCategoryOptionError } from '@/lib/marketplace/categor
 import { isMarketplaceCategory } from '@/lib/marketplace/categories';
 import { DirectImageUploadError } from '@/agent/marketplace/direct-image-upload-policy';
 import { recordPublicListingView } from '@/lib/marketplace/listing-views';
+import { listingVideoEnabled } from '@/agent/marketplace/listing-video';
 import { hasLegacyManualRequestHeaders } from '@/lib/marketplace/legacy-manual-request';
 
 export const dynamic = 'force-dynamic';
@@ -97,7 +98,8 @@ export async function GET(request: Request, context: RouteContext) {
   }
 
   return Response.json(
-    { listing: { ...listing, views, images: listing.images.filter(image => image.status === 'approved') } },
+    { listing: { ...listing, views, images: listing.images.filter(image => image.status === 'approved') },
+      ...(listingVideoEnabled() ? { videoEnabled: true } : {}) },
     {
       headers: noStoreHeaders,
     },

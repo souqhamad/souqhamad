@@ -235,6 +235,7 @@ export function MobileListingDetails({ listingId }: { listingId: string }) {
       'askingPrice',
       'city',
       'condition',
+      'conditionDetails',
       'location',
       'price',
       'priceType',
@@ -315,7 +316,7 @@ export function MobileListingDetails({ listingId }: { listingId: string }) {
               <div className="grid grid-cols-2 gap-2 border-t border-slate-200/60 pt-3 text-xs dark:border-white/10 sm:grid-cols-3">
                 <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border/60 bg-background/45 px-3 py-2"><span className="shrink-0 text-muted-foreground">السعر</span><strong className="min-w-0 truncate text-sm text-blue-700 dark:text-blue-200"><ListingPrice price={listing.price} /></strong></div>
                 <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border/60 bg-background/45 px-3 py-2"><span className="shrink-0 text-muted-foreground">المدينة</span><strong className="flex min-w-0 items-center gap-1 truncate text-sm"><MapPin className="size-3.5 shrink-0 text-blue-600" />{listing.city ?? 'السعودية'}</strong></div>
-                <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border/60 bg-background/45 px-3 py-2"><span className="shrink-0 text-muted-foreground">الحالة</span><strong className="min-w-0 truncate text-sm">{formatCondition(listing.condition)}</strong></div>
+                <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border/60 bg-background/45 px-3 py-2"><span className="shrink-0 text-muted-foreground">الحالة</span><strong className="min-w-0 break-words text-sm">{formatCondition(listing.condition, listing.attributes?.conditionDetails)}</strong></div>
                 <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border/60 bg-background/45 px-3 py-2"><span className="shrink-0 text-muted-foreground">طريقة البيع</span><strong className="min-w-0 truncate text-sm">{saleTerms}</strong></div>
                 <div className="col-span-2 flex min-w-0 flex-wrap items-start justify-between gap-x-2 gap-y-1 rounded-md border border-border/60 bg-background/45 px-3 py-2 sm:col-span-2" data-listing-reference>
                   <span className="shrink-0 text-muted-foreground">رقم الإعلان</span>

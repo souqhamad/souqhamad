@@ -159,6 +159,7 @@ model Listing {
 
   seller        User           @relation("SellerListings", fields: [sellerId], references: [id], onDelete: Cascade)
   images        ListingImage[]
+  videos        ListingVideo[]
   conversations Conversation[]
   favorites     Favorite[]
   reports       Report[]
@@ -170,6 +171,30 @@ model Listing {
   @@index([status, updatedAt])
   @@index([status, category, city, updatedAt])
   @@index([category, city])
+}
+
+enum ListingVideoStatus {
+  uploading
+  pending
+  approved
+  rejected
+  retired
+}
+
+model ListingVideo {
+  id             String             @id @db.Uuid
+  listingId      String?
+  listing        Listing?           @relation(fields: [listingId], references: [id], onDelete: SetNull)
+  publicKey      String             @unique @default(uuid()) @db.Uuid
+  status         ListingVideoStatus @default(uploading)
+  sizeBytes      Int
+  durationMs     Int?
+  createdAt      DateTime           @default(now())
+  expiresAt      DateTime
+  cleanedAt      DateTime?
+
+  @@index([listingId, status])
+  @@index([status, createdAt])
 }
 
 model MarketplaceSearchState {

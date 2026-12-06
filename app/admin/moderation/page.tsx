@@ -27,6 +27,7 @@ import { ListingPrice } from '@/components/saudi-riyal-amount';
 import { Button } from '@ui/button';
 import { useAdminAccess } from '../use-admin-access';
 import { EvidencePanel } from './evidence-panel';
+import { ListingVideosPanel } from './listing-videos-panel';
 
 type ListingRecord = {
   id: string;
@@ -1034,6 +1035,7 @@ function AdminModerationPageContent() {
           </div>
         )}
 
+        {isAdminAccessAllowed && <ListingVideosPanel />}
         <section className="admin-statistics sm:grid-cols-3">
           <div>
             <div className="text-xs text-muted-foreground">إعلانات تنتظر المراجعة</div>

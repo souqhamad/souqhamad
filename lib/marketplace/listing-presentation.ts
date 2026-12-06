@@ -5,7 +5,7 @@ export function isMonetaryListingAttribute(key: string) {
 }
 
 
-export function formatCondition(condition: ListingCondition | undefined) {
+export function formatCondition(condition: ListingCondition | undefined, details?: unknown) {
   const labels: Record<ListingCondition, string> = {
     new: 'جديد',
     used: 'مستخدم',
@@ -13,7 +13,8 @@ export function formatCondition(condition: ListingCondition | undefined) {
     damaged: 'يحتاج صيانة',
   };
 
-  return condition ? labels[condition] : 'غير محددة';
+  const custom = typeof details === 'string' ? details.trim().slice(0, 120) : '';
+  return condition ? labels[condition] : custom || 'غير محددة';
 }
 
 export function formatSaleTerms(

@@ -61,23 +61,29 @@ const numericAttributeKeys = {
   year: ['year', 'modelYear', '\u0633\u0646\u0629', '\u0645\u0648\u062f\u064a\u0644'],
   mileage: ['mileage', 'odometer', '\u0645\u0645\u0634\u0649', '\u0645\u0645\u0634\u0627\u0647\u0627', '\u0645\u0627\u0634\u064a\u0647'],
 };
+const scalarNumber = /^[0-9]+([.][0-9]+)?$/;
+const groupedNumber = /^[0-9]{1,3}([,٬ ])[0-9]{3}(\1[0-9]{3})*([.][0-9]+)?$/;
+const standaloneYear = /(?<![0-9])(?:19|20)[0-9]{2}(?![0-9])/;
 
 export function getTitleSearchNumber(listing: { title?: string; attributes: Record<string, unknown> }, field: 'year' | 'mileage') {
   for (const key of numericAttributeKeys[field]) {
     const value = listing.attributes[key];
-    const text = typeof value === 'number' || typeof value === 'string' ? normalizeMarketplaceTitle(String(value)) : '';
-    if (/^\d+(?:\.\d+)?$/.test(text)) return Number(text);
+    const text = typeof value === 'number' || typeof value === 'string' ? normalizeMarketplaceTitle(String(value)).replace('٫', '.') : '';
+    if (scalarNumber.test(text)) return Number(text);
+    if (groupedNumber.test(text)) return Number(text.replace(/[,٬ ]/g, ''));
   }
-  const year = field === 'year' ? normalizeMarketplaceTitle(listing.title ?? '').match(/(?:19|20)\d{2}/)?.[0] : undefined;
+  const year = field === 'year' ? normalizeMarketplaceTitle(listing.title ?? '').match(standaloneYear)?.[0] : undefined;
   return year ? Number(year) : null;
 }
 
 export function titleSearchNumberSql(field: 'year' | 'mileage') {
   const values = numericAttributeKeys[field].map(key => {
-    const value = Prisma.sql`translate("attributes" ->> ${key}, ${sourceCharacters}, ${targetCharacters})`;
-    return Prisma.sql`CASE WHEN ${value} ~ '^[0-9]+([.][0-9]+)?$' THEN (${value})::numeric END`;
+    const value = Prisma.sql`btrim(regexp_replace(translate("attributes" ->> ${key},
+      ${sourceCharacters + '٫' + '\u00a0\u202f'}, ${targetCharacters + '.  '}), '[[:space:]]+', ' ', 'g'))`;
+    return Prisma.sql`CASE WHEN ${value} ~ ${scalarNumber.source} THEN (${value})::numeric
+      WHEN ${value} ~ ${groupedNumber.source} THEN translate(${value}, ',٬ ', '')::numeric END`;
   });
-  if (field === 'year') values.push(Prisma.sql`substring(translate(coalesce("title", ''), ${sourceCharacters}, ${targetCharacters}) from '(?:19|20)[0-9]{2}')::numeric`);
+  if (field === 'year') values.push(Prisma.sql`substring(public.marketplace_normalized_title("title") from ${standaloneYear.source})::numeric`);
   return Prisma.sql`coalesce(${Prisma.join(values)}, NULL::numeric)`;
 }
 
@@ -111,6 +117,17 @@ export function titleSearchConditionSql() {
   return Prisma.sql`CASE "condition" WHEN 'new' THEN 4 WHEN 'like_new' THEN 3 WHEN 'used' THEN 2 WHEN 'damaged' THEN 1 ELSE 0 END`;
 }
 
+export function titleSearchRelevance(title: string | undefined, phrase: string) {
+  const normalized = normalizeMarketplaceTitle(title ?? '');
+  return normalized === phrase ? 3 : normalized.startsWith(phrase) ? 2 : normalized.includes(phrase) ? 1 : 0;
+}
+
+export function titleSearchRelevanceSql(phrase: string) {
+  const title = Prisma.sql`public.marketplace_normalized_title("title")`;
+  return Prisma.sql`CASE WHEN ${title} = ${phrase} THEN 3 WHEN strpos(${title}, ${phrase}) = 1 THEN 2
+    WHEN strpos(${title}, ${phrase}) > 1 THEN 1 ELSE 0 END`;
+}
+
 export function publicListingFiltersSql(filters: PublicMarketplaceListingFilters) {
   const titlePredicate = marketplaceTitleSearchPredicate(getMarketplaceTitleTerms(filters.query));
   const listingId = getMarketplaceListingIdLookup(filters.query);
@@ -123,6 +140,8 @@ export function publicListingFiltersSql(filters: PublicMarketplaceListingFilters
   if (filters.carModel) predicates.push(Prisma.sql`"attributes" ->> ${marketplaceCarModelAttribute} = ${filters.carModel}`);
   if (filters.categories?.length) predicates.push(Prisma.sql`"category" IN (${Prisma.join(filters.categories)})`);
   if (filters.condition) predicates.push(Prisma.sql`"condition" = ${filters.condition}::"ListingCondition"`);
+  if (filters.minPrice !== undefined || filters.maxPrice !== undefined)
+    predicates.push(Prisma.sql`"priceMode" IS DISTINCT FROM 'bid'`);
   if (filters.minPrice !== undefined) predicates.push(Prisma.sql`"price" >= ${filters.minPrice}`);
   if (filters.maxPrice !== undefined) predicates.push(Prisma.sql`"price" <= ${filters.maxPrice}`);
   for (const field of ['year', 'mileage'] as const) {
