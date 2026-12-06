@@ -18,7 +18,7 @@ overrides:
   flatted@<=3.4.1: 3.4.2
   js-yaml@>=4.0.0 <4.3.2: 4.3.2
   mdast-util-to-hast: 13.2.1
-  cross-spawn@<7.1.0: 7.1.0
+  cross-spawn@<7.1.1: 7.1.1
   minimatch@<11.0.10: 11.0.10
   postcss@<8.5.23: 8.5.23
   source-map-js@<1.2.2: 1.2.2
@@ -1625,8 +1625,8 @@ packages:
   convert-source-map@2.0.0:
     resolution: {integrity: sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg==}
 
-  cross-spawn@7.1.0:
-    resolution: {integrity: sha512-/PHUIV1x/hZLpJN8KmyV2aYkT8pll4RjQ59TmhwkL/9B4HdOtlBQ2pos6iB2cfVRzpGHk3HXlRa8sdVYrPjIYw==}
+  cross-spawn@7.1.1:
+    resolution: {integrity: sha512-5C1f5EJPk6MZcJQRmWrfv8T5Vo+9H/OIZTOJdrTAZlmQDeMdmZxMQD6IHJMkvmF253SajbDvJ8UHJy3xjj9tyA==}
     engines: {node: '>= 8'}
 
   csstype@3.1.3:
@@ -3162,7 +3162,7 @@ snapshots:
     dependencies:
       '@ai-sdk/provider': 4.0.13
       '@ai-sdk/provider-utils': 5.0.39(zod@4.6.6)
-      cross-spawn: 7.1.0
+      cross-spawn: 7.1.1
       pkce-challenge: 5.0.1
       zod: 4.6.6
 
@@ -4485,7 +4485,7 @@ snapshots:
 
   convert-source-map@2.0.0: {}
 
-  cross-spawn@7.1.0:
+  cross-spawn@7.1.1:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -4868,7 +4868,7 @@ snapshots:
       '@types/estree': 1.0.8
       ajv: 6.14.0
       chalk: 4.1.2
-      cross-spawn: 7.1.0
+      cross-spawn: 7.1.1
       debug: 4.4.3
       escape-string-regexp: 4.0.0
       eslint-scope: 8.4.0
