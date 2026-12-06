@@ -5,7 +5,7 @@ import type { AuthSessionUser } from '@/lib/auth/session';
 import { prisma } from '@/lib/db/prisma';
 import { createListingId } from '@/lib/marketplace/listing-id';
 import { activePublishedFavoriteWhere } from '@/lib/marketplace/favorite-visibility';
-import { getMarketplaceTitleTerms, publicListingFiltersSql, titleSearchNumberSql, titleSearchConditionSql, type PublicMarketplaceListingFilters } from '@/lib/marketplace/title-search';
+import { getMarketplaceListingIdLookup, getMarketplaceTitleTerms, normalizeMarketplaceTitle, publicListingFiltersSql, titleSearchNumberSql, titleSearchConditionSql, titleSearchRelevanceSql, type PublicMarketplaceListingFilters } from '@/lib/marketplace/title-search';
 import { createAdminAuditLog } from '@/lib/admin/audit';
 import { enqueueFollowDeliveries, enqueueNotificationDelivery, scheduleNotificationDelivery } from '@/lib/push/delivery-jobs';
 import {
@@ -1023,13 +1023,29 @@ export async function listPublicMarketplaceListings(filters: PublicMarketplaceLi
   }
   const terms = getMarketplaceTitleTerms(filters.query);
   const pagination = getListingPagination(filters, publicMarketplacePaginationOptions);
-  const defaultOrder = terms.length || filters.sort === 'newest'
+  const defaultOrder = terms.length
     ? Prisma.sql`"updatedAt" DESC, "id" DESC`
     : Prisma.sql`"firstPublishedAt" DESC NULLS LAST,
         CASE WHEN "firstPublishedAt" IS NULL THEN "updatedAt" END DESC, "id" DESC`;
-  const order = filters.sort === 'cheapest' ? Prisma.sql`"price" ASC NULLS LAST, ${defaultOrder}`
-    : filters.sort === 'lowest_mileage' ? Prisma.sql`${titleSearchNumberSql('mileage')} ASC NULLS LAST, ${defaultOrder}`
-      : filters.sort === 'best_condition' ? Prisma.sql`${titleSearchConditionSql()} DESC, ${defaultOrder}` : defaultOrder;
+  let order = defaultOrder;
+  switch (filters.sort ?? 'best_match') {
+    case 'newest':
+      order = Prisma.sql`COALESCE("firstPublishedAt", "createdAt") DESC, "id" DESC`;
+      break;
+    case 'cheapest':
+      order = Prisma.sql`CASE WHEN "priceMode" = 'bid' THEN NULL ELSE "price" END ASC NULLS LAST, ${defaultOrder}`;
+      break;
+    case 'lowest_mileage':
+      order = Prisma.sql`${titleSearchNumberSql('mileage')} ASC NULLS LAST, ${defaultOrder}`;
+      break;
+    case 'best_condition':
+      order = Prisma.sql`${titleSearchConditionSql()} DESC, ${defaultOrder}`;
+      break;
+    case 'best_match':
+      if (terms.length && !getMarketplaceListingIdLookup(filters.query))
+        order = Prisma.sql`${titleSearchRelevanceSql(normalizeMarketplaceTitle(filters.query ?? ''))} DESC, ${defaultOrder}`;
+      break;
+  }
   return prisma.$transaction(async db => {
     const ids = await db.$queryRaw<Array<{ id: string }>>(Prisma.sql`
       SELECT "id" FROM "Listing"

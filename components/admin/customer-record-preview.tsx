@@ -37,11 +37,11 @@ export function AdminListingPreview({ listing }: { listing: ListingRecord }) {
         'السعر': <ListingPrice price={listing.price} priceMode={listing.priceMode} />,
         'المدينة': listing.city,
         ...(marketplaceCategoryUsesCondition(listing.category, listing.attributes?.[marketplaceCategoryOptionAttribute])
-          ? { 'حالة المنتج': formatCondition(listing.condition) } : {}),
+          ? { 'حالة المنتج': formatCondition(listing.condition, listing.attributes?.conditionDetails) } : {}),
       }).map(([label, value]) => <div key={label} className="min-w-0 rounded-lg border p-3"><dt className="text-muted-foreground">{label}</dt><dd className="mt-1 break-words">{value || '—'}</dd></div>)}
     </dl>
     <p className="whitespace-pre-wrap break-words text-sm leading-7">{listing.description}</p>
-    <dl className="grid gap-2 text-sm">{Object.entries(listing.attributes || {}).map(([key, value]) => <div key={key} className="flex flex-wrap justify-between gap-3 border-b py-2"><dt>{formatAttributeLabel(key)}</dt><dd className="max-w-full break-words"><ListingAttributeValue name={key} value={value} /></dd></div>)}</dl>
+    <dl className="grid gap-2 text-sm">{Object.entries(listing.attributes || {}).filter(([key]) => key !== 'conditionDetails').map(([key, value]) => <div key={key} className="flex flex-wrap justify-between gap-3 border-b py-2"><dt>{formatAttributeLabel(key)}</dt><dd className="max-w-full break-words"><ListingAttributeValue name={key} value={value} /></dd></div>)}</dl>
     <ListingImageGallery images={images} showNoPhoto={listing.images.length === 0} title={listing.title || 'صور الإعلان'} />
     <p className="break-words text-sm">معرف المعلن: {listing.sellerId}</p>
   </PreviewFrame>;

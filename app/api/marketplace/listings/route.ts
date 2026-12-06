@@ -26,6 +26,8 @@ import { sortPreferenceSchema } from '@/agent/marketplace/structured-search-inte
 export const dynamic = 'force-dynamic';
 
 const maxCreateListingRequestBytes = 64 * 1024;
+const parseFilterNumber = (value: unknown) =>
+  typeof value === 'string' && /^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim()) ? Number(value) : value;
 const publicSearchSchema = z.object({
   query: z.string().trim().max(300).optional(),
   city: z.string().trim().max(80).optional(),
@@ -33,16 +35,18 @@ const publicSearchSchema = z.object({
   categoryOption: z.string().trim().min(1).max(80).optional(),
   carModel: z.string().trim().min(1).max(80).optional(),
   categories: z.array(z.enum(marketplaceCategoryIds)).max(marketplaceCategoryIds.length).optional(),
-  minPrice: z.coerce.number().nonnegative().optional(),
-  maxPrice: z.coerce.number().nonnegative().optional(),
-  yearMin: z.coerce.number().int().min(1900).max(2099).optional(),
-  yearMax: z.coerce.number().int().min(1900).max(2099).optional(),
-  mileageMin: z.coerce.number().int().nonnegative().optional(),
-  mileageMax: z.coerce.number().int().nonnegative().optional(),
+  minPrice: z.preprocess(parseFilterNumber, z.number().nonnegative()).optional(),
+  maxPrice: z.preprocess(parseFilterNumber, z.number().nonnegative()).optional(),
+  yearMin: z.preprocess(parseFilterNumber, z.number().int().min(1900).max(2099)).optional(),
+  yearMax: z.preprocess(parseFilterNumber, z.number().int().min(1900).max(2099)).optional(),
+  mileageMin: z.preprocess(parseFilterNumber, z.number().int().nonnegative()).optional(),
+  mileageMax: z.preprocess(parseFilterNumber, z.number().int().nonnegative()).optional(),
   condition: z.enum(['new', 'used', 'like_new', 'damaged']).optional(),
   sort: sortPreferenceSchema.optional(),
 }).refine(value => !value.categoryOption || Boolean(value.category && getMarketplaceCategoryOption(value.category, value.categoryOption)), { message: 'invalid_category_option' })
-  .refine(value => !value.carModel || Boolean(value.category === 'cars' && value.categoryOption && getMarketplaceCarModel(value.categoryOption, value.carModel)), { message: 'invalid_car_model' });
+  .refine(value => !value.carModel || Boolean(value.category === 'cars' && value.categoryOption && getMarketplaceCarModel(value.categoryOption, value.carModel)), { message: 'invalid_car_model' })
+  .refine(value => [[value.minPrice, value.maxPrice], [value.yearMin, value.yearMax], [value.mileageMin, value.mileageMax]]
+    .every(([min, max]) => min === undefined || max === undefined || min <= max), { message: 'invalid_filter_range' });
 const listingFields = z.object({
   category: z.enum(marketplaceCategoryIds),
   title: z.string().trim().min(2).max(140),

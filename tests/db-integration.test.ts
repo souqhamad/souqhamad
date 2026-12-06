@@ -377,6 +377,70 @@ test('database public title search normalizes Arabic, filters before pagination 
   }
 });
 
+test('public listing filters combine category, brand, model, city, condition and accurate numeric ranges', async t => {
+  if (!shouldRunDatabaseIntegration()) return t.skip('Requires the isolated PostgreSQL test database.');
+  const { prisma } = await import('@/lib/db/prisma');
+  const { GET } = await import('@/app/api/marketplace/listings/route');
+  const tag = `filter-${crypto.randomUUID()}`;
+  const sellerId = `public-filters-${tag}`;
+  const previous = process.env.SMARTSTORE_MARKETPLACE_STORE;
+  process.env.SMARTSTORE_MARKETPLACE_STORE = 'database';
+  t.after(async () => {
+    await prisma.listing.deleteMany({ where: { sellerId } });
+    await prisma.user.deleteMany({ where: { id: sellerId } });
+    await prisma.$disconnect();
+    if (previous === undefined) delete process.env.SMARTSTORE_MARKETPLACE_STORE;
+    else process.env.SMARTSTORE_MARKETPLACE_STORE = previous;
+  });
+  await prisma.user.create({ data: { id: sellerId, email: `${sellerId}@example.test` } });
+  const title = `${tag} كامري`;
+  const base = {
+    sellerId, title, category: 'cars', city: 'الرياض', status: 'published' as const, condition: 'used' as const, price: 80000,
+    attributes: { marketplaceCategoryOption: 'toyota', marketplaceCarModel: 'camry', year: '٢٠٢٤', mileage: '١٬١٢٣٬٠٠٠' },
+    firstPublishedAt: new Date('2025-01-01'), updatedAt: new Date('2025-12-01'),
+  };
+  const exact = await prisma.listing.create({ data: { ...base } });
+  const newer = await prisma.listing.create({ data: {
+    ...base, title: `${title} للبيع`, city: 'جدة', condition: 'like_new', price: 70000,
+    firstPublishedAt: new Date('2025-02-01'), updatedAt: new Date('2025-03-01'),
+    attributes: { ...base.attributes, mileage: '١٢٬٠٠٠' },
+  } });
+  const model = await prisma.listing.create({ data: {
+    ...base, title: `عرض ${title}`, attributes: { ...base.attributes, marketplaceCarModel: 'corolla', mileage: 25000 },
+  } });
+  await prisma.listing.createMany({ data: [
+    { ...base, title: `إعلان ${title}`, category: 'mobile_phones', attributes: {} },
+    { ...base, title: `إعلان ${title}`, city: 'الدمام', attributes: { ...base.attributes, marketplaceCategoryOption: 'nissan', marketplaceCarModel: 'patrol' } },
+    { ...base, title: `${title} 12024000`, attributes: { ...base.attributes, year: '' } },
+    { ...base, title: `على السوم ${title}`, priceMode: 'bid' },
+    { ...base, title: `مسودة ${title}`, status: 'draft' },
+  ] });
+  async function search(params: Record<string, string>) {
+    const response = await GET(new Request(`https://example.test/api/marketplace/listings?${new URLSearchParams({ q: tag, ...params })}`));
+    assert.equal(response.status, 200);
+    const body = await response.json() as { listings: { id: string }[] };
+    return body.listings.map(listing => listing.id);
+  }
+  const camry = { category: 'cars', categoryOption: 'toyota', carModel: 'camry' };
+  assert.deepEqual(await search({
+    ...camry, city: 'الرياض', condition: 'used', minPrice: '80000', maxPrice: '80000',
+    yearMin: '2024', yearMax: '2024', mileageMin: '1123000', mileageMax: '1123000',
+  }), [exact.id]);
+  assert.deepEqual(await search({ category: 'cars', categoryOption: 'toyota', carModel: 'corolla' }), [model.id]);
+  const group = await search({ categories: 'cars,mobile_phones', city: 'الرياض' });
+  assert.ok(group.includes(exact.id) && group.includes(model.id));
+  assert.equal(group.length, 5);
+  assert.equal((await search({ ...camry, sort: 'newest' }))[0], newer.id);
+  assert.equal((await search({ ...camry, sort: 'cheapest' }))[0], newer.id);
+  assert.equal((await search({ ...camry, sort: 'best_condition' }))[0], newer.id);
+  assert.equal((await search({ ...camry, sort: 'lowest_mileage' }))[0], newer.id);
+  assert.equal((await search({ ...camry, q: title, sort: 'best_match' }))[0], exact.id);
+  assert.equal((await search({ ...camry, sort: 'cheapest' })).length, 4);
+  for (const query of ['minPrice=', 'minPrice=5&maxPrice=4', 'yearMin=2025&yearMax=2024', 'mileageMin=2&maxPrice=1&mileageMax=1']) {
+    assert.equal((await GET(new Request(`https://example.test/api/marketplace/listings?${query}`))).status, 400);
+  }
+});
+
 test('database manual title category and option survive save, description edits and reopening without reclassification', async t => {
   if (!shouldRunDatabaseIntegration()) {
     t.skip('Set DATABASE_URL and run pnpm test:db:integration to exercise a real database.');

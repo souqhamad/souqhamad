@@ -185,7 +185,7 @@ function buildCanonicalQuery(params: Array<[string, string]>) {
     .join('&');
 }
 
-function buildPublicUrl(config: S3ObjectStorageConfig, key: string) {
+export function buildPublicUrl(config: S3ObjectStorageConfig, key: string) {
   if (!config.publicUrl) {
     throw new Error('Missing public image delivery URL.');
   }

@@ -15,6 +15,7 @@ export const marketResetModels = [
   { kind: 'Listing', label: 'الإعلانات', mode: 'delete' },
   { kind: 'ListingImage', label: 'صور الإعلانات', mode: 'delete' },
   { kind: 'ListingImageUpload', label: 'سجلات رفع الصور', mode: 'cleanup' },
+  { kind: 'ListingVideo', label: 'مقاطع فيديو الإعلانات', mode: 'cleanup' },
   { kind: 'ImageObjectCleanup', label: 'مهام تنظيف الملفات', mode: 'cleanup' },
   { kind: 'Conversation', label: 'المحادثات', mode: 'delete' },
   { kind: 'ConversationMessage', label: 'رسائل المحادثات', mode: 'delete' },
@@ -196,9 +197,16 @@ export async function executeMarketReset(input: MarketResetInput) {
     } })).count;
     await tx.listingImageUpload.updateMany({ data: { status: 'cancelled', errorCode: 'owner_market_reset', cleanupAt: null,
       leaseToken: null, leaseUntil: null } });
+    // Retain references to privately uploaded and published video objects until cleanup succeeds.
+    await tx.listingVideo.updateMany({
+      where: { status: { not: 'retired' } },
+      data: { status: 'retired', cleanedAt: null },
+    });
+    deleted.ListingVideo = 0;
     deleted.ImageObjectCleanup = (await tx.imageObjectCleanup.deleteMany({ where: { cleanupAt: { not: null } } })).count;
     const pendingStorageJobs = await tx.imageObjectCleanup.count({ where: { cleanupAt: null } }) +
-      await tx.listingImageUpload.count({ where: { cleanupAt: null } });
+      await tx.listingImageUpload.count({ where: { cleanupAt: null } }) +
+      await tx.listingVideo.count({ where: { cleanedAt: null } });
     await tx.adminAuditLog.create({ data: { id: operationId, adminId: actor.id, action: 'maintenance_cleanup',
       targetType: 'market_reset', targetId: operationId, metadata: {
         operation: purpose, reason: input.reason.trim(), deleted, preservedUsers: current.preserved.users,

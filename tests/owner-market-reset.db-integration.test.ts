@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { PrismaClient } from '@prisma/client';
 
@@ -41,6 +41,10 @@ test('owner market reset is atomic, preserves users and retains durable storage 
     const buyer = await prisma.user.create({ data: { id: 'reset-buyer', email: 'reset-buyer@example.test', role: 'user', deletedAt: new Date() } });
     const listing = await prisma.listing.create({ data: { sellerId: owner.id, category: 'furniture', title: 'Disposable reset fixture', status: 'published' } });
     const image = await prisma.listingImage.create({ data: { id: 'reset-picture', listingId: listing.id, originalUrl: owner.picture!, displayUrl: owner.picture!, thumbnailUrl: owner.picture!, qualityScore: 100, status: 'approved' } });
+    const video = await prisma.listingVideo.create({ data: {
+      id: randomUUID(), publicKey: randomUUID(), listingId: listing.id, status: 'approved',
+      sizeBytes: 100, durationMs: 1000, expiresAt: new Date(), cleanedAt: new Date(),
+    } });
     const conversation = await prisma.conversation.create({ data: { listingId: listing.id, sellerId: owner.id, buyerId: buyer.id } });
     await prisma.conversationMessage.create({ data: { conversationId: conversation.id, senderId: buyer.id, body: 'Disposable private message' } });
     await prisma.commission.create({ data: { listingId: listing.id, sellerId: owner.id, productValue: 100, commissionAmount: 1, status: 'due' } });
@@ -75,7 +79,7 @@ test('owner market reset is atomic, preserves users and retains durable storage 
 
     await t.test('preview covers every non-user model without changing data', async () => {
       const { preview } = await getMarketResetPreview(owner.id);
-      assert.equal(preview.counts.length, 27);
+      assert.equal(preview.counts.length, marketResetModels.length);
       assert.ok(preview.counts.every(row => row.count > 0), 'Every model has a populated fixture');
       assert.equal(preview.preserved.users, 2);
       assert.equal(preview.preserved.profileImages, 1);
@@ -166,6 +170,11 @@ test('owner market reset is atomic, preserves users and retains durable storage 
       assert.equal(orphan.status, 'cancelled');
       assert.equal(orphan.errorCode, 'owner_market_reset');
       assert.equal(orphan.cleanupAt, null, 'Rearm even an orphaned previously cleaned manifest while its grant remains live');
+      const retiredVideo = await prisma.listingVideo.findUniqueOrThrow({ where: { id: video.id } });
+      assert.equal(retiredVideo.listingId, null);
+      assert.equal(retiredVideo.status, 'retired');
+      assert.equal(retiredVideo.cleanedAt, null);
+      assert.equal(retiredVideo.publicKey, video.publicKey);
       const jobs = await prisma.imageObjectCleanup.findMany();
       assert.ok(jobs.some(row => row.imageId.startsWith('evidence:')));
       const rearmed = jobs.find(row => row.imageId === `evidence:${previouslyCleaned.id}`);

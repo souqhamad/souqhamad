@@ -108,7 +108,9 @@ test('database public search selects and paginates title matches before image hy
     assert.ok(!/description|searchText|category/.test(sql.text));
     assert.ok(sql.values.includes('%ايفون%'));
     assert.ok(sql.values.includes('%15%'));
-    assert.deepEqual(sql.values.slice(-3), ['الرياض', 25, 24]);
+    assert.ok(sql.values.includes('الرياض'));
+    assert.ok(sql.values.includes('ايفون 15'));
+    assert.deepEqual(sql.values.slice(-2), [25, 24]);
     assert.equal(reads.length, 0);
     assert.equal(analyze.mock.callCount(), 0);
     assert.equal(peek.mock.callCount(), 0);
