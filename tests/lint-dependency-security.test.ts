@@ -23,9 +23,10 @@ test('lint glob consumers share the replacement and the vulnerable packages are 
   assert.equal(resolverRequire.resolve('tinyglobby'), entry);
   const lock = readFileSync('pnpm-lock.yaml', 'utf8');
   assert.doesNotMatch(lock, /^\s+(?:braces|micromatch|fast-glob|picomatch|tinyglobby)@/m);
+  assert.doesNotMatch(lock, /^\s+cross-spawn@7\.(?:0\.\d+|1\.0):/m);
   const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
   assert.equal(pkg.pnpm.overrides['@next/eslint-plugin-next@16.4.0>fast-glob'], 'file:tooling/lint-glob');
-  assert.equal(pkg.pnpm.overrides['cross-spawn@<7.1.0'], '7.1.0');
+  assert.equal(pkg.pnpm.overrides['cross-spawn@<7.1.1'], '7.1.1');
   assert.deepEqual(Object.keys(pkg.pnpm.patchedDependencies).sort(), ['@next/eslint-plugin-next@16.4.0', 'minimatch@11.0.10']);
   assert.equal(pkg.pnpm.auditConfig?.ignoreGhsas, undefined);
 });
