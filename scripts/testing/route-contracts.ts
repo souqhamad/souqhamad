@@ -35,6 +35,7 @@ export const guestContracts: Record<string, string> = {
   'DELETE /api/push/subscribe': 'Subscription endpoint identifies device',
   'GET /api/marketplace/listings': 'Public listing search',
   'GET /api/marketplace/listings/[listingId]': 'Public published listing',
+  'GET /api/marketplace/listings/[listingId]/video': 'Approved public listing video; pending uploads stay private',
   'GET /api/marketplace/listings/[listingId]/contact': 'Published listing contact matching the public website',
   'GET /api/marketplace/users/[userId]/profile': 'Public seller profile and published listings',
 };

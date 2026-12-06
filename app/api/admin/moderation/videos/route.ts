@@ -14,7 +14,8 @@ const mutation = z.object({ id: z.uuid(), action: z.enum(['approve', 'reject']) 
 
 export async function GET(request: Request) {
   const session = getAuthSession(request);
-  if (!session || !await hasVerifiedModeratorAccess(session)) return listingVideoResponse({ error: 'admin_required' }, 403);
+  if (!session) return listingVideoResponse({ error: 'auth_required' }, 401);
+  if (!await hasVerifiedModeratorAccess(session)) return listingVideoResponse({ error: 'admin_required' }, 403);
   if (!listingVideoEnabled()) return listingVideoResponse({ available: false });
   const limited = await enforceApiRateLimit(request, {
     namespace: 'moderation_video_read', actorId: session.user.id, maxRequests: 60, windowMs: 60_000,
@@ -33,7 +34,8 @@ export async function GET(request: Request) {
 
 export const POST = withStaffMutationProtection(async (request: Request) => {
   const session = getAuthSession(request);
-  if (!session || !await hasVerifiedModeratorAccess(session)) return listingVideoResponse({ error: 'admin_required' }, 403);
+  if (!session) return listingVideoResponse({ error: 'auth_required' }, 401);
+  if (!await hasVerifiedModeratorAccess(session)) return listingVideoResponse({ error: 'admin_required' }, 403);
   if (!listingVideoEnabled()) return listingVideoResponse({ error: 'listing_video_unavailable' }, 503);
   const limited = await enforceApiRateLimit(request, {
     namespace: 'moderation_video_write', actorId: session.user.id, maxRequests: 24, windowMs: 60_000,

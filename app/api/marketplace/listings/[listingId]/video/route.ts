@@ -31,9 +31,9 @@ export async function GET(request: Request, { params }: Context) {
 }
 
 export async function POST(request: Request, { params }: Context) {
-  if (!listingVideoEnabled()) return listingVideoResponse({ error: 'listing_video_unavailable' }, 503);
   const actorId = getAuthSession(request)?.user.id;
   if (!actorId) return listingVideoResponse({ error: 'auth_required' }, 401);
+  if (!listingVideoEnabled()) return listingVideoResponse({ error: 'listing_video_unavailable' }, 503);
   const limited = await enforceApiRateLimit(request, {
     namespace: 'listing_video_write', actorId, maxRequests: 16, windowMs: 60_000,
   });
