@@ -220,6 +220,13 @@ jobs:
         working-directory: AI
         run: pnpm test
 
+      - name: Install FFmpeg for PostgreSQL video fixtures
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version
+          ffprobe -version
+
       - name: Verify mobile operations and isolated PostgreSQL contracts
         timeout-minutes: 15
         run: pnpm test:mobile-contracts --run-node --run-mobile --run-postgres
