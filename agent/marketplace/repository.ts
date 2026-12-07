@@ -23,7 +23,7 @@ import {
   notifySellerFollowersOfPublishedListing,
   notifySimilarListingFollowersOfPublishedListing,
 } from '@/lib/push/follow-notifications';
-import { Prisma, type AdminAuditAction } from '@prisma/client';
+import { Prisma, type AdminAuditAction, type ListingImage as DatabaseListingImage } from '@prisma/client';
 
 import { createUnassessedMarketplaceCompliance } from './policy';
 import { getMarketplaceCategorySearchIds, marketplaceCategoryUsesCondition } from '@/lib/marketplace/categories';
@@ -2880,6 +2880,87 @@ export async function addListingImageForSeller(
   return mappedListing;
 }
 
+async function removeListingImageReferences(
+  tx: Prisma.TransactionClient, listingId: string, images: DatabaseListingImage[],
+) {
+  const ids = images.map(image => image.id);
+  for (const image of images) {
+    await enqueueImageObjectCleanup(tx, { imageId: image.id, preserveForRecovery: true, urls: [
+      image.originalUrl, image.displayUrl, image.thumbnailUrl,
+    ] });
+  }
+  await tx.listingImage.deleteMany({ where: { listingId, id: { in: ids } } });
+  if (directImageUploadsEnabled()) {
+    await tx.listingImageUpload.updateMany({ where: { id: { in: ids }, listingId },
+      data: { status: 'cancelled', errorCode: 'image_deleted', leaseToken: null, leaseUntil: null } });
+  }
+  if (images.some(image => image.isPrimary)) {
+    const next = await tx.listingImage.findFirst({
+      where: { listingId, status: 'approved' }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    if (next) {
+      await tx.listingImage.updateMany({ where: { listingId, isPrimary: true }, data: { isPrimary: false } });
+      await tx.listingImage.update({ where: { id: next.id }, data: { isPrimary: true } });
+    }
+  }
+}
+
+export async function removeListingMediaForStaff(
+  listingId: string, adminId: string,
+  input: { requestId: string; imageIds: string[]; videoId?: string; reason: string },
+  authorize: StaffMutationGuard,
+): Promise<{ ok: true; imageIds: string[]; videoId?: string } | { error: string; status: number }> {
+  if (!shouldUseDatabaseStore()) return { error: 'listing_media_unavailable', status: 503 } as const;
+  const imageIds = [...new Set(input.imageIds)].sort();
+  const receiptId = createHash('sha256').update(JSON.stringify([adminId, listingId, input.requestId])).digest('hex');
+  const fingerprint = createHash('sha256').update(JSON.stringify([imageIds, input.videoId, input.reason])).digest('hex');
+  const result = await prisma.$transaction(async (tx): Promise<
+    { error: string; status: number } | { listing?: { sellerId: string; status: ListingStatus } }
+  > => {
+    const identity = await tx.listing.findUnique({ where: { id: listingId }, select: { sellerId: true } });
+    if (!identity) return { error: 'listing_not_found', status: 404 } as const;
+    await lockSellerListingEvidenceEntities(tx, listingId, identity.sellerId);
+    await tx.$executeRaw`SELECT 1 FROM "Listing" WHERE id = ${listingId} FOR UPDATE`;
+    await authorize(tx);
+    const receipt = await tx.adminAuditLog.findUnique({ where: { id: receiptId } });
+    if (receipt) {
+      const metadata = receipt.metadata as { fingerprint?: string };
+      return metadata?.fingerprint === fingerprint ? {} :
+        { error: 'listing_media_request_conflict', status: 409 } as const;
+    }
+    const listing = await tx.listing.findUnique({
+      where: { id: listingId }, select: { status: true, sellerId: true },
+    });
+    if (!listing || listing.status === 'deleted' || listing.sellerId !== identity.sellerId)
+      return { error: 'listing_not_found', status: 404 } as const;
+    const images = imageIds.length ? await tx.listingImage.findMany({ where: { listingId, id: { in: imageIds } } }) : [];
+    if (images.length !== imageIds.length) return { error: 'listing_media_not_found', status: 404 } as const;
+    if (input.videoId) {
+      const changed = await tx.listingVideo.updateMany({
+        where: { id: input.videoId, listingId, status: 'approved' }, data: { status: 'retired', cleanedAt: null },
+      });
+      if (!changed.count) return { error: 'listing_media_not_found', status: 404 } as const;
+    }
+    if (images.length) await removeListingImageReferences(tx, listingId, images);
+    await tx.listing.update({ where: { id: listingId }, data: { updatedAt: new Date() } });
+    await tx.adminAuditLog.create({ data: {
+      id: receiptId, adminId, action: 'update_listing', targetType: 'listing', targetId: listingId,
+      metadata: { operation: 'remove_listing_media', imageIds, videoId: input.videoId ?? null,
+        reason: input.reason, fingerprint, outcome: 'removed' },
+    } });
+    return { listing } as const;
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+  if ('error' in result) return result;
+  if (result.listing) {
+    const { sellerId, status } = result.listing;
+    safelyPublishRealtimeEvent({
+      type: 'ad_updated', payload: { listingId, sellerId, status, reason: 'admin_update' },
+      visibility: getListingRealtimeVisibility(sellerId, status),
+    });
+  }
+  return { imageIds, videoId: input.videoId, ok: true } as const;
+}
+
 export async function deleteListingImageForSeller(
   listingId: string,
   sellerId: string,
@@ -2919,34 +3000,7 @@ export async function deleteListingImageForSeller(
     const imageToDelete = existing.images.find(image => image.id === imageId);
     if (!imageToDelete) return null;
 
-    await enqueueImageObjectCleanup(tx, { imageId, preserveForRecovery: true, urls: [
-      imageToDelete.originalUrl, imageToDelete.displayUrl, imageToDelete.thumbnailUrl,
-    ] });
-    await tx.listingImage.delete({
-      where: { id: imageId },
-    });
-    if (directImageUploadsEnabled()) {
-      await tx.listingImageUpload.updateMany({ where: { id: imageId, listingId },
-        data: { status: 'cancelled', errorCode: 'image_deleted', leaseToken: null, leaseUntil: null } });
-    }
-
-    if (imageToDelete.isPrimary) {
-      const nextPrimaryImage = await tx.listingImage.findFirst({
-        where: {
-          listingId,
-          status: 'approved',
-        },
-        orderBy: { createdAt: 'asc' },
-      });
-
-      if (nextPrimaryImage) {
-        await tx.listingImage.updateMany({ where: { listingId, isPrimary: true }, data: { isPrimary: false } });
-        await tx.listingImage.update({
-          where: { id: nextPrimaryImage.id },
-          data: { isPrimary: true },
-        });
-      }
-    }
+    await removeListingImageReferences(tx, listingId, [imageToDelete]);
 
     return tx.listing.update({
       where: { id: listingId },
