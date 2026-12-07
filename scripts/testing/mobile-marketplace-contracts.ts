@@ -13,6 +13,7 @@ const listingEndpoint = '/api/marketplace/listings/[listingId]';
 const conversationEndpoint = '/api/marketplace/conversations/[conversationId]';
 const uploadsEndpoint = `${listingEndpoint}/image-uploads`;
 const imageEndpoint = `${listingEndpoint}/images/[imageId]`;
+const videoEndpoint = `${listingEndpoint}/video`;
 const nativeChecks = ['Verify the native screen on physical Android and iPhone, including cancellation and offline retry.'];
 
 // Each scenario below was reviewed against executable assertions. The mapping
@@ -44,6 +45,27 @@ export const mobileMarketplaceContracts = [
     scenario('mobile:tests/listing-similar-screen.test.cjs', 'public similar reads use the existing endpoint and a separate cancellable cache key', 'mobile-node',
       'Executes the actual detail query callback and verifies the existing detail path, view=similar and cancellation signal.')],
     remainingChecks: [...nativeChecks],
+  },
+  {
+    id: 'listing.video', label: 'Read, play and manage the published listing video',
+    endpoints: [`GET ${videoEndpoint}`, `POST ${videoEndpoint}`],
+    mobileFiles: ['src/features/marketplace/listing-video.tsx'],
+    serverEffects: [
+      'Read publication state and resolve the published playback URL on demand.',
+      'Reserve and validate the owner upload, publish it directly, or cancel and remove the matching clip.',
+    ],
+    scenarios: [
+      scenario('tests/listing-video.db-integration.test.ts',
+        'listing videos publish directly and keep the current clip if promotion fails', 'postgres',
+        'Uses PostgreSQL and FFmpeg with mocked storage to verify ownership, exact byte limits, publication, replacement failure, retry, and removal.'),
+      scenario('mobile:tests/listing-video-constraints.test.mjs',
+        'video size accepts exactly three million bytes and rejects one extra byte', 'mobile-node',
+        'Runs the shared picker size validator and checks the error used by the size alert.'),
+      scenario('mobile:tests/listing-similar-reconciliation.test.cjs',
+        'full and floating video keep one player, preserve state, and release on blur', 'mobile-node',
+        'Renders the player with native host substitutes and checks continuity, dragging, and release.'),
+    ],
+    remainingChecks: ['Verify signed upload, playback and cleanup against the configured R2 and CDN in a test environment.', ...nativeChecks],
   },
   {
     id: 'market.similar-follow', label: 'Read or toggle similar listing notification follow',

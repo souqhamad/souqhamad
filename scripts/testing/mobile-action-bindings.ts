@@ -4,9 +4,16 @@ import type { MobileOperationContract } from './mobile-operation-types';
 // They locate existing client branches; they are not claims that a tap was tested.
 const conversation = 'src/features/conversations/screens.tsx';
 const listings = 'src/app/(tabs)/listings.tsx';
+const listingVideo = 'src/features/marketplace/listing-video.tsx';
 const binding = (file: string, sourceText: string, description: string) => ({ file, sourceText, description });
 const anchors: Record<string, MobileOperationContract['actionEvidence']> = {
   'market.similar-cards': [binding('src/features/marketplace/listing-screen.tsx', '{ view: "similar" }', 'The detail GET uses view=similar for the separate similar-cards query.')],
+  'listing.video': [
+    binding(listingVideo, 'path, { play: 1 }', 'Resolve the public playback URL only when the viewer presses play.'),
+    binding(listingVideo, 'action: "begin"', 'Reserve one upload using the selected file byte length.'),
+    binding(listingVideo, 'action: "submit"', 'Submit the saved upload identity for server publication.'),
+    binding(listingVideo, 'action: cancel ? "cancel" : "remove"', 'Cancel an upload or remove the published clip by its identity.'),
+  ],
   'listing.publish': [binding('src/features/listing-editor/screen.tsx', 'coordinator.enqueue(', 'The editor hands the submitted snapshot to the application-owned coordinator.'),
     binding('src/core/listing-publication.ts', '{ action: "publish" }', 'The coordinator uses the existing listing PATCH after verifying all selected images.')],
   'listing.pause': [binding(listings, 'action(menuListing, "pause")', 'My listings dispatches the pause action after confirmation.')],
