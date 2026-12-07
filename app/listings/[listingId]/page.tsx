@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { getListing } from '@/agent/marketplace/repository';
+import { getPublishedListingVideo } from '@/agent/marketplace/listing-video';
 import { hasVerifiedModeratorAccess } from '@/lib/auth/authorization';
 import { getPageSession } from '@/lib/mobile/page-session';
 import { CustomerAppGateway } from '@/components/customer-app-gateway';
@@ -26,7 +27,10 @@ export default async function ListingDetailsPage({ params }: PageProps) {
   const { listingId } = await params;
   const [listing, session] = await Promise.all([getListing(listingId), getPageSession()]);
   if (!listing) notFound();
-  if (await hasVerifiedModeratorAccess(session)) return <AdminListingPreview listing={listing} />;
+  if (await hasVerifiedModeratorAccess(session)) {
+    const video = listing.status === 'published' ? await getPublishedListingVideo(listingId) : null;
+    return <AdminListingPreview listing={listing} video={video ? { id: video.id, posterUrl: video.posterUrl } : null} />;
+  }
   if (listing.status !== 'published' || !await getListing(listingId, { publicOnly: true })) notFound();
   return <CustomerAppGateway path={`/listings/${encodeURIComponent(listing.id)}`} />;
 }

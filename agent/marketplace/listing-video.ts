@@ -3,7 +3,7 @@ import { prisma } from '@/lib/db/prisma';
 import { assertStaffMutationAccess } from '@/lib/auth/staff-mutation';
 import type { AuthSession } from '@/lib/auth/session';
 import { buildPublicUrl, createPresignedRequest, deleteListingObject, getMissingObjectStorageConfig, getS3ObjectStorageConfig } from './object-storage';
-import { inspectListingVideo, ListingVideoError } from './listing-video-media';
+import { inspectListingVideo, ListingVideoError, MAX_LISTING_VIDEO_BYTES } from './listing-video-media';
 
 const uploadLifetimeMs = 5 * 60_000;
 const storageTimeoutMs = 5_000;
@@ -72,7 +72,12 @@ async function readIntake(video: ListingVideo) {
     if (response.status === 404) throw new ListingVideoError('listing_video_upload_missing', 409);
     throw new ListingVideoError('listing_video_storage_failed', 502);
   }
-  if (Number(response.headers.get('content-length')) !== video.sizeBytes ||
+  const declaredLength = response.headers.get('content-length');
+  if (declaredLength !== null && Number(declaredLength) > MAX_LISTING_VIDEO_BYTES) {
+    await response.body.cancel();
+    throw new ListingVideoError('listing_video_too_large', 413);
+  }
+  if ((declaredLength !== null && Number(declaredLength) !== video.sizeBytes) ||
       ![null, 'identity'].includes(response.headers.get('content-encoding'))) {
     await response.body.cancel();
     throw new ListingVideoError('invalid_listing_video', 422);
@@ -86,7 +91,9 @@ async function readIntake(video: ListingVideo) {
       if (done) break;
       if (offset + value.byteLength > bytes.length) {
         await reader.cancel();
-        throw new ListingVideoError('invalid_listing_video', 422);
+        throw offset + value.byteLength > MAX_LISTING_VIDEO_BYTES
+          ? new ListingVideoError('listing_video_too_large', 413)
+          : new ListingVideoError('invalid_listing_video', 422);
       }
       bytes.set(value, offset);
       offset += value.byteLength;
@@ -107,50 +114,63 @@ async function putPublicObject(key: string, mediaType: string, data: Buffer) {
   });
   const response = await fetch(uploadUrl, {
     method: 'PUT', headers, body: new Uint8Array(data), signal: AbortSignal.timeout(storageTimeoutMs), redirect: 'error',
-  });
+  }).catch(() => { throw new ListingVideoError('listing_video_storage_failed', 502); });
   if (!response.ok) throw new ListingVideoError('listing_video_storage_failed', 502);
+}
+
+export async function getPublishedListingVideo(listingId: string) {
+  const config = getVideoStorage();
+  if (!config) return null;
+  const video = await prisma.listingVideo.findFirst({ where: {
+    listingId, status: 'approved', listing: { status: 'published' },
+  } });
+  return video ? { id: video.id, url: buildPublicUrl(config.destination, videoKey(video)),
+    posterUrl: buildPublicUrl(config.destination, posterKey(video)) } : null;
 }
 
 export async function getListingVideo(listingId: string, actorId?: string, play = false) {
   const listing = await prisma.listing.findFirst({
-    where: { id: listingId, status: 'published' },
-    select: {
-      sellerId: true,
-      videos: {
-        where: { status: { in: ['approved', 'pending', 'rejected'] } },
-        orderBy: { createdAt: 'desc' },
-        take: 3,
-      },
-    },
+    where: { id: listingId, status: 'published', seller: { deletedAt: null } },
+    select: { sellerId: true, videos: { where: { status: 'approved' }, take: 1 } },
   });
   if (!listing) throw new ListingVideoError('listing_not_found', 404);
-  const approved = listing.videos.find(video => video.status === 'approved');
+  const [approved] = listing.videos;
   if (play) {
     if (!approved) throw new ListingVideoError('listing_video_not_found', 404);
     return { url: buildPublicUrl(storage().destination, videoKey(approved)) };
   }
   const owner = Boolean(actorId && actorId === listing.sellerId);
-  const review = owner ? listing.videos.find(video => ['pending', 'rejected'].includes(video.status)) : undefined;
+  const review = owner ? await prisma.listingVideo.findFirst({
+    where: { listingId, status: { in: ['pending', 'rejected'] },
+      ...(approved ? { createdAt: { gt: approved.createdAt } } : {}) },
+    orderBy: { createdAt: 'desc' },
+    select: { id: true, status: true },
+  }) : null;
   return {
     available: true,
+    directPublication: true,
     approved: approved ? {
       id: approved.id,
       posterUrl: buildPublicUrl(storage().destination, posterKey(approved)),
       durationMs: approved.durationMs,
+      width: approved.width,
+      height: approved.height,
     } : null,
-    review: review ? { id: review.id, status: review.status } : null,
+    review,
   };
 }
 
 export async function beginListingVideo(listingId: string, actorId: string, id: string, sizeBytes: number) {
+  if (sizeBytes > MAX_LISTING_VIDEO_BYTES) throw new ListingVideoError('listing_video_too_large', 413);
+  if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 16) throw new ListingVideoError('invalid_listing_video', 422);
   const video = await prisma.$transaction(async tx => {
     await publishedListingForUpdate(tx, listingId, actorId);
     const now = new Date();
-    const previous = await tx.listingVideo.findFirst({ where: { listingId, status: { in: ['pending', 'uploading'] } } });
-    if (previous?.status === 'uploading' && previous.expiresAt <= now) {
+    const previous = await tx.listingVideo.findFirst({ where: { listingId, status: 'uploading' } });
+    if (previous && previous.expiresAt <= now) {
       await tx.listingVideo.update({ where: { id: previous.id }, data: { status: 'retired' } });
     } else if (previous) {
-      if (previous.id === id && previous.status === 'uploading' && previous.sizeBytes === sizeBytes) return previous;
+      if (previous.id === id && previous.sizeBytes === sizeBytes) return previous;
       throw new ListingVideoError('listing_video_already_pending', 409);
     }
     const sameId = await tx.listingVideo.findUnique({ where: { id } });
@@ -171,19 +191,19 @@ export async function submitListingVideo(listingId: string, actorId: string, id:
     where: { id, listingId, listing: { sellerId: actorId, status: 'published' } },
   });
   if (!video || !['uploading', 'pending', 'approved'].includes(video.status)) throw new ListingVideoError('listing_video_not_found', 404);
-  if (video.status !== 'uploading') return;
+  if (video.status === 'approved' || video.status === 'pending') return { published: video.status === 'approved' };
   if (video.expiresAt <= new Date()) throw new ListingVideoError('listing_video_upload_expired', 409);
-  const { durationMs } = await inspectListingVideo(await readIntake(video));
-  await prisma.$transaction(async tx => {
+  const bytes = await readIntake(video);
+  const media = await inspectListingVideo(bytes);
+  return prisma.$transaction(async tx => {
     await publishedListingForUpdate(tx, listingId, actorId);
     const state = await tx.listingVideo.findUnique({ where: { id } });
-    if (state?.status === 'pending' || state?.status === 'approved') return;
+    if (state?.status === 'pending' || state?.status === 'approved') return { published: state.status === 'approved' };
     if (state?.status !== 'uploading' || state.expiresAt <= new Date())
       throw new ListingVideoError('listing_video_upload_expired', 409);
-    await tx.listingVideo.updateMany({ where: { listingId, status: 'rejected' }, data: { status: 'retired' } });
-    const changed = await tx.listingVideo.updateMany({ where: { id, status: 'uploading' }, data: { durationMs, status: 'pending' } });
-    if (!changed.count) throw new ListingVideoError('listing_video_upload_expired', 409);
-  });
+    await publishListingVideo(tx, listingId, state, bytes, media);
+    return { published: true };
+  }, { timeout: 12_000 });
 }
 
 export async function removeListingVideo(listingId: string, actorId: string, id: string, cancel: boolean) {
@@ -213,6 +233,22 @@ export async function listingVideoReviewSource(id: string) {
   return readIntake(video);
 }
 
+async function publishListingVideo(
+  tx: Prisma.TransactionClient, listingId: string, video: ListingVideo, bytes: Buffer,
+  { poster, durationMs, width, height }: Awaited<ReturnType<typeof inspectListingVideo>>,
+) {
+  // Keep the currently published reference until both replacement objects exist.
+  const writes = await Promise.allSettled([
+    putPublicObject(videoKey(video), 'video/mp4', bytes),
+    putPublicObject(posterKey(video), 'image/jpeg', poster),
+  ]);
+  if (writes.some(write => write.status === 'rejected')) throw new ListingVideoError('listing_video_storage_failed', 502);
+  await tx.listingVideo.updateMany({
+    where: { listingId, status: 'approved' }, data: { status: 'retired', cleanedAt: null },
+  });
+  await tx.listingVideo.update({ where: { id: video.id }, data: { status: 'approved', durationMs, width, height } });
+}
+
 export async function reviewListingVideo(id: string, session: AuthSession, approve: boolean) {
   const video = await prisma.listingVideo.findFirst({ where: { id, status: 'pending', listing: { status: 'published' } } });
   if (!video?.listingId) throw new ListingVideoError('listing_video_not_found', 404);
@@ -226,21 +262,12 @@ export async function reviewListingVideo(id: string, session: AuthSession, appro
       SELECT id FROM "ListingVideo" WHERE id = ${id}::uuid AND "status" = 'pending' FOR UPDATE`;
     if (!current) throw new ListingVideoError('listing_video_not_found', 404);
     if (bytes && media) {
-      // Keep the previous approved row until both replacement objects are ready.
-      const writes = await Promise.allSettled([
-        putPublicObject(videoKey(video), 'video/mp4', bytes),
-        putPublicObject(posterKey(video), 'image/jpeg', media.poster),
-      ]);
-      if (writes.some(write => write.status === 'rejected')) throw new ListingVideoError('listing_video_storage_failed', 502);
-      await tx.listingVideo.updateMany({
-        where: { listingId, status: 'approved' },
-        data: { status: 'retired', cleanedAt: null },
-      });
+      const newer = await tx.listingVideo.count({ where: { listingId, status: 'approved', createdAt: { gt: video.createdAt } } });
+      if (newer) throw new ListingVideoError('listing_video_superseded', 409);
+      await publishListingVideo(tx, listingId, video, bytes, media);
+    } else {
+      await tx.listingVideo.update({ where: { id }, data: { status: 'rejected' } });
     }
-    const changed = await tx.listingVideo.updateMany({
-      where: { id, status: 'pending' }, data: { status: approve ? 'approved' : 'rejected' },
-    });
-    if (!changed.count) throw new ListingVideoError('listing_video_not_found', 404);
   }, { timeout: 12_000 });
   return listingId;
 }

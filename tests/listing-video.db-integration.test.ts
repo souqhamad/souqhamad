@@ -6,10 +6,13 @@ import {
   beginListingVideo, cleanupListingVideos, getListingVideo, removeListingVideo, reviewListingVideo, submitListingVideo,
 } from '@/agent/marketplace/listing-video';
 import { inspectListingVideo } from '@/agent/marketplace/listing-video-media';
+import { removeListingMediaForStaff } from '@/agent/marketplace/repository';
+import { GET as getAdminMedia } from '@/app/api/admin/moderation/listings/[listingId]/media/route';
 import { createSignedSession, getAuthSession } from '@/lib/auth/session';
+import { assertStaffMutationAccess } from '@/lib/auth/staff-mutation';
 import { prisma } from '@/lib/db/prisma';
 
-test('listing videos keep the approved clip until a replacement is approved', async t => {
+test('listing videos publish directly and keep the current clip if promotion fails', async t => {
   const database = process.env.DATABASE_URL ? new URL(process.env.DATABASE_URL) : null;
   if (process.env.SMARTSTORE_DB_INTEGRATION !== '1' || !database ||
       !['localhost', '127.0.0.1', '[::1]'].includes(database.hostname) ||
@@ -42,34 +45,59 @@ test('listing videos keep the approved clip until a replacement is approved', as
       else process.env[name] = value;
     }
   });
-  const fixture = execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=size=160x240:duration=1',
+  const encoded = execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=size=160x240:duration=1',
     '-f', 'lavfi', '-i', 'sine=duration=1', '-c:v', 'libx264', '-threads', '1', '-c:a', 'aac',
     '-movflags', '+frag_keyframe+empty_moov', '-f', 'mp4', '-'], { maxBuffer: 100_000 });
+  const padding = Buffer.alloc(3_000_000 - encoded.length);
+  padding.writeUInt32BE(padding.length);
+  padding.write('free', 4, 'ascii');
+  const fixture = Buffer.concat([encoded, padding]);
+  assert.equal(fixture.length, 3_000_000);
   const media = await inspectListingVideo(fixture);
-  assert.ok(media.durationMs <= 1_100);
+  assert.ok(media.durationMs !== null && media.durationMs <= 1_100);
   assert.equal(media.poster.readUInt16BE(0), 0xffd8);
+  const longer = execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=size=160x240:rate=1:duration=45',
+    '-c:v', 'libx264', '-threads', '1', '-movflags', '+frag_keyframe+empty_moov', '-f', 'mp4', '-'], { maxBuffer: 100_000 });
+  assert.ok((await inspectListingVideo(longer)).durationMs! > 30_000);
+  const highResolution = execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=size=3840x2160:rate=1:duration=1',
+    '-c:v', 'libx264', '-threads', '1', '-movflags', '+frag_keyframe+empty_moov', '-f', 'mp4', '-'], { maxBuffer: 100_000 });
+  assert.equal((await inspectListingVideo(highResolution)).width, 3840);
+  const cutInsideMedia = encoded.indexOf('mdat') + 100;
+  assert.ok(cutInsideMedia > 100);
+  await assert.rejects(inspectListingVideo(encoded.subarray(0, cutInsideMedia)), /invalid_listing_video/);
 
   const owner = randomUUID();
   const staff = { id: randomUUID(), email: 'moderator-' + owner + '@example.test', role: 'moderator' as const };
   const listingId = randomUUID();
   const ids = Array.from({ length: 4 }, () => randomUUID());
+  const foreignListingId = randomUUID();
+  const [firstImage, secondImage, thirdImage, foreignImage] = Array.from({ length: 4 }, () => randomUUID());
   t.after(async () => {
     await prisma.listingVideo.deleteMany({ where: { id: { in: ids } } });
     await prisma.user.deleteMany({ where: { id: { in: [staff.id, owner] } } });
   });
   await prisma.user.createMany({ data: [staff, { id: owner, email: owner + '@example.test' }] });
-  await prisma.listing.create({ data: { id: listingId, sellerId: owner, category: 'cars', status: 'published' } });
-  await prisma.listingImage.create({ data: {
-    listingId, status: 'approved', isPrimary: true, qualityScore: 100,
+  await prisma.listing.createMany({ data: [listingId, foreignListingId].map(id => ({
+    id, sellerId: owner, category: 'cars', status: 'published',
+  })) });
+  await prisma.listingImage.createMany({ data: [firstImage, secondImage, thirdImage, foreignImage].map((id, index) => ({
+    id, listingId: id === foreignImage ? foreignListingId : listingId, status: 'approved', isPrimary: index % 3 === 0,
+    qualityScore: 100, createdAt: new Date(index),
     originalUrl: '/test.webp', displayUrl: '/test.webp', thumbnailUrl: '/test.webp',
-  } });
+  })) });
   const signed = getAuthSession(new Request('http://localhost/api/admin/moderation/videos', {
     headers: { authorization: 'Bearer ' + createSignedSession(staff) },
   }))!;
   const objects = new Set<string>();
   let failNextPublicWrite = false;
   t.mock.method(globalThis, 'fetch', async (input: URL | string, init?: RequestInit) => {
-    const { pathname } = new URL(input);
+    const { hostname, pathname } = new URL(input);
+    if (hostname === 'images.example.test') {
+      assert.equal(new Headers(init?.headers).get('range'), 'bytes=0-15');
+      assert.equal(objects.has('/public-fixture' + pathname), true);
+      return new Response(new Uint8Array(fixture.subarray(0, 16)), { status: 206,
+        headers: { 'content-range': 'bytes 0-15/3000000', 'content-length': '16', 'accept-ranges': 'bytes' } });
+    }
     assert.match(pathname, /^\/(public|private)-fixture\//);
     if (init?.method === 'PUT') {
       if (failNextPublicWrite) { failNextPublicWrite = false; return new Response(null, { status: 503 }); }
@@ -84,48 +112,86 @@ test('listing videos keep the approved clip until a replacement is approved', as
       ? new Response(new Uint8Array(fixture), { headers: { 'content-length': String(fixture.length) } })
       : new Response(null, { status: 404 });
   });
-  async function submit(id: string) {
+  async function upload(id: string) {
     const { transfer } = await beginListingVideo(listingId, owner, id, fixture.length);
     const url = new URL(transfer.url);
     assert.equal(url.pathname, `/private-fixture/video-intake/v1/${id}.mp4`);
     assert.match(url.searchParams.get('X-Amz-Credential') ?? '', /^fixture-intake-key\//);
     assert.equal(transfer.headers['If-None-Match'], '*');
     objects.add(url.pathname);
-    await submitListingVideo(listingId, owner, id);
   }
   const [first, rejected, next, cancelled] = ids;
   await assert.rejects(beginListingVideo(listingId, staff.id, first, fixture.length), /listing_video_owner_required/);
-  await submit(first);
-  await submitListingVideo(listingId, owner, first);
-  assert.equal((await getListingVideo(listingId)).review, null);
-  assert.equal((await getListingVideo(listingId, owner)).review?.status, 'pending');
+  await assert.rejects(beginListingVideo(listingId, owner, first, 3_000_001), /listing_video_too_large/);
+  await upload(first);
   await assert.rejects(getListingVideo(listingId, undefined, true), /listing_video_not_found/);
-  await reviewListingVideo(first, signed, true);
+  assert.equal((await submitListingVideo(listingId, owner, first)).published, true);
+  assert.equal((await submitListingVideo(listingId, owner, first)).published, true);
+  assert.equal((await getListingVideo(listingId)).review, null);
+  assert.equal((await getListingVideo(listingId, owner)).review, null);
   const firstUrl = (await getListingVideo(listingId, undefined, true)).url;
   assert.match(firstUrl!, /^https:\/\/images\.example\.test\/listing-videos\/v1\//);
   const firstObject = '/public-fixture' + new URL(firstUrl!).pathname;
   assert.equal(objects.has(firstObject), true);
+  const preview = (id: string, target = listingId) => getAdminMedia(
+    new Request(`http://localhost/api/admin/moderation/listings/${target}/media?video=${id}`, {
+      headers: { authorization: 'Bearer ' + createSignedSession(staff), range: 'bytes=0-15' },
+    }), { params: Promise.resolve({ listingId: target }) },
+  );
+  const partial = await preview(first);
+  assert.equal(partial.status, 206);
+  assert.equal(partial.headers.get('content-range'), 'bytes 0-15/3000000');
+  assert.equal(partial.headers.get('cache-control'), 'private, no-store');
+  assert.deepEqual(Buffer.from(await partial.arrayBuffer()), fixture.subarray(0, 16));
+  assert.equal((await preview(first, foreignListingId)).status, 404);
 
-  await submit(rejected);
-  await reviewListingVideo(rejected, signed, false);
-  assert.equal((await getListingVideo(listingId, owner)).review?.status, 'rejected');
-  assert.equal((await getListingVideo(listingId, undefined, true)).url, firstUrl);
+  // The previous release's manually reviewed rows remain historical records.
+  await prisma.listingVideo.create({ data: { id: rejected, listingId, status: 'pending', sizeBytes: fixture.length,
+    expiresAt: new Date(Date.now() + 60_000), createdAt: new Date(0) } });
+  objects.add(`/private-fixture/video-intake/v1/${rejected}.mp4`);
 
-  await submit(next);
+  await upload(next);
   failNextPublicWrite = true;
-  await assert.rejects(reviewListingVideo(next, signed, true), /listing_video_storage_failed/);
+  await assert.rejects(submitListingVideo(listingId, owner, next), /listing_video_storage_failed/);
   assert.equal((await getListingVideo(listingId, undefined, true)).url, firstUrl);
-  await reviewListingVideo(next, signed, true);
+  assert.equal((await submitListingVideo(listingId, owner, next)).published, true);
   assert.equal((await getListingVideo(listingId)).approved?.id, next);
+  assert.equal((await prisma.listingVideo.findUniqueOrThrow({ where: { id: rejected } })).status, 'pending');
+  await assert.rejects(reviewListingVideo(rejected, signed, true), /listing_video_superseded/);
   await prisma.listingVideo.updateMany({ where: { listingId }, data: { expiresAt: new Date(0) } });
   await cleanupListingVideos(listingId);
   assert.equal(objects.has(firstObject), false);
 
-  await submit(cancelled);
+  await upload(cancelled);
   await removeListingVideo(listingId, owner, cancelled, true);
   assert.equal((await getListingVideo(listingId)).approved?.id, next);
   await assert.rejects(removeListingVideo(listingId, owner, first, false), /listing_video_not_found/);
-  await removeListingVideo(listingId, owner, next, false);
+  const removeByStaff = (requestId: string, imageIds: string[], videoId?: string) =>
+    removeListingMediaForStaff(listingId, staff.id, { requestId, imageIds, videoId, reason: 'Fixture audit reason' },
+      tx => assertStaffMutationAccess(tx, signed, 'moderator'));
+  const foreignListingAttempt = await removeByStaff(randomUUID(), [firstImage, foreignImage], next);
+  assert.deepEqual(foreignListingAttempt, { error: 'listing_media_not_found', status: 404 });
+  assert.equal(await prisma.listingImage.count({ where: { listingId } }), 3);
+  assert.equal((await getListingVideo(listingId)).approved?.id, next);
+
+  const requestId = randomUUID();
+  const sameRequest = await Promise.all([
+    removeByStaff(requestId, [firstImage]), removeByStaff(requestId, [firstImage, firstImage]),
+  ]);
+  assert.ok(sameRequest.every(result => 'ok' in result));
+  assert.equal((await prisma.listingImage.findUniqueOrThrow({ where: { id: secondImage } })).isPrimary, true);
+  assert.deepEqual(await removeByStaff(requestId, [secondImage]), { error: 'listing_media_request_conflict', status: 409 });
+  assert.equal((await getListingVideo(listingId)).approved?.id, next);
+  assert.ok('ok' in await removeByStaff(randomUUID(), [], next));
   assert.equal((await getListingVideo(listingId)).approved, null);
-  assert.equal(await prisma.listingImage.count({ where: { listingId } }), 1);
+  assert.equal((await preview(next)).status, 404);
+  assert.equal(await prisma.listingImage.count({ where: { listingId } }), 2);
+  assert.ok('ok' in await removeByStaff(randomUUID(), [secondImage, thirdImage]));
+  assert.equal(await prisma.listingImage.count({ where: { listingId } }), 0);
+  assert.equal(await prisma.listingImage.count({ where: { id: foreignImage } }), 1);
+  assert.equal((await prisma.listing.findUniqueOrThrow({ where: { id: listingId } })).status, 'published');
+  const audits = await prisma.adminAuditLog.findMany({ where: { targetId: listingId, adminId: staff.id } });
+  assert.equal(audits.length, 3);
+  assert.ok(audits.every(audit => JSON.stringify(audit.metadata).includes('Fixture audit reason')));
+  await prisma.adminAuditLog.deleteMany({ where: { targetId: listingId, adminId: staff.id } });
 });

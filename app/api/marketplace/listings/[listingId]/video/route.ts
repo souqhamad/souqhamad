@@ -3,7 +3,6 @@ import { z } from 'zod';
 import {
   beginListingVideo, cleanupListingVideos, getListingVideo, listingVideoEnabled, removeListingVideo, submitListingVideo,
 } from '@/agent/marketplace/listing-video';
-import { MAX_LISTING_VIDEO_BYTES } from '@/agent/marketplace/listing-video-media';
 import { listingVideoResponse, listingVideoRoute } from '@/lib/api/listing-video-route';
 import { enforceApiRateLimit } from '@/lib/api/rate-limit';
 import { rejectOversizedRequest } from '@/lib/api/request-size';
@@ -14,7 +13,7 @@ export const runtime = 'nodejs';
 
 type Context = { params: Promise<{ listingId: string }> };
 const mutation = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('begin'), id: z.uuid(), sizeBytes: z.number().int().min(16).max(MAX_LISTING_VIDEO_BYTES) }),
+  z.object({ action: z.literal('begin'), id: z.uuid(), sizeBytes: z.number().int().min(16) }),
   z.object({ action: z.enum(['submit', 'remove', 'cancel']), id: z.uuid() }),
 ]);
 
@@ -46,11 +45,13 @@ export async function POST(request: Request, { params }: Context) {
   const body = data.data;
   return listingVideoRoute(async () => {
     if (body.action === 'begin') return beginListingVideo(listingId, actorId, body.id, body.sizeBytes);
-    if (body.action === 'submit') await submitListingVideo(listingId, actorId, body.id);
-    else {
-      await removeListingVideo(listingId, actorId, body.id, body.action === 'cancel');
+    if (body.action === 'submit') {
+      const result = await submitListingVideo(listingId, actorId, body.id);
       after(async () => { await cleanupListingVideos(listingId); });
+      return { ok: true, ...result };
     }
+    await removeListingVideo(listingId, actorId, body.id, body.action === 'cancel');
+    after(async () => { await cleanupListingVideos(listingId); });
     return { ok: true };
   });
 }

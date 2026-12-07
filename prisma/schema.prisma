@@ -189,6 +189,8 @@ model ListingVideo {
   status         ListingVideoStatus @default(uploading)
   sizeBytes      Int
   durationMs     Int?
+  width          Int?
+  height         Int?
   createdAt      DateTime           @default(now())
   expiresAt      DateTime
   cleanedAt      DateTime?
