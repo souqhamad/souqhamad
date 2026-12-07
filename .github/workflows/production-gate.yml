@@ -182,7 +182,7 @@ jobs:
         with:
           repository: souqhamad/souqhamad-app
           # Update deliberately when validating a new server/mobile version pair.
-          ref: 34f3e16297a6cd5c14c9a77bd581cc7c9cfcb874
+          ref: c53cc8b61483932c98d90af613b0a02cd052f85c
           path: AI
           persist-credentials: false
 
