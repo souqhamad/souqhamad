@@ -58,7 +58,8 @@ test('listing videos publish directly and keep the current clip if promotion fai
   assert.equal(media.poster.readUInt16BE(0), 0xffd8);
   const longer = execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=size=160x240:rate=1:duration=45',
     '-c:v', 'libx264', '-threads', '1', '-movflags', '+frag_keyframe+empty_moov', '-f', 'mp4', '-'], { maxBuffer: 100_000 });
-  assert.ok((await inspectListingVideo(longer)).durationMs! > 30_000);
+  await assert.rejects(inspectListingVideo(longer), /listing_video_too_long/);
+  assert.ok((await inspectListingVideo(longer, Infinity)).durationMs! > 30_000);
   const highResolution = execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=size=3840x2160:rate=1:duration=1',
     '-c:v', 'libx264', '-threads', '1', '-movflags', '+frag_keyframe+empty_moov', '-f', 'mp4', '-'], { maxBuffer: 100_000 });
   assert.equal((await inspectListingVideo(highResolution)).width, 3840);

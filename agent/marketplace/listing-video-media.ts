@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 export const MAX_LISTING_VIDEO_BYTES = 3_000_000;
+export const MAX_LISTING_VIDEO_MS = 30_000;
 let activeInspections = 0;
 
 export class ListingVideoError extends Error {
@@ -22,7 +23,7 @@ type VideoProbe = {
     sample_aspect_ratio?: string }[];
 };
 
-export function validateListingVideoProbe(probe: VideoProbe) {
+export function validateListingVideoProbe(probe: VideoProbe, maxDurationMs = MAX_LISTING_VIDEO_MS) {
   const streams = Array.isArray(probe.streams) ? probe.streams : [];
   const video = streams.find(stream => stream.codec_type === 'video' && !stream.disposition?.attached_pic);
   const audio = streams.filter(stream => stream.codec_type === 'audio');
@@ -36,6 +37,7 @@ export function validateListingVideoProbe(probe: VideoProbe) {
     throw new ListingVideoError('listing_video_unsupported', 422);
 
   const durationMs = Math.ceil(Math.max(...durations) * 1000);
+  if (durationMs > maxDurationMs) throw new ListingVideoError('listing_video_too_long', 422);
   const [pixelWidth, pixelHeight] = (video.sample_aspect_ratio ?? '').split(':').map(Number);
   const sar = pixelWidth > 0 && pixelHeight > 0 ? pixelWidth / pixelHeight : 1;
   const rotation = Number(video.side_data_list?.find(entry => Number.isFinite(entry.rotation))?.rotation ?? video.tags?.rotate ?? 0);
@@ -48,7 +50,7 @@ export function validateListingVideoProbe(probe: VideoProbe) {
   };
 }
 
-export async function inspectListingVideo(bytes: Buffer) {
+export async function inspectListingVideo(bytes: Buffer, maxDurationMs = MAX_LISTING_VIDEO_MS) {
   if (bytes.length > MAX_LISTING_VIDEO_BYTES) throw new ListingVideoError('listing_video_too_large', 413);
   if (bytes.length < 16)
     throw new ListingVideoError('invalid_listing_video', 422);
@@ -66,7 +68,7 @@ export async function inspectListingVideo(bytes: Buffer) {
       '-show_entries', 'format=format_name,duration:stream=codec_type,codec_name,codec_tag_string,duration,width,height,sample_aspect_ratio:stream_disposition=attached_pic:stream_tags=rotate:stream_side_data=rotation',
       '-of', 'json', source,
     ], options);
-    const media = validateListingVideoProbe(JSON.parse(probe.stdout));
+    const media = validateListingVideoProbe(JSON.parse(probe.stdout), maxDurationMs);
     const ffmpeg = process.env.SMARTSTORE_FFMPEG_PATH || 'ffmpeg';
     const input = [
       '-nostdin', '-v', 'error', '-xerror', '-max_alloc', '134217728',

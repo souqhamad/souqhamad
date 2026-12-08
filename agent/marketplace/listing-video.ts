@@ -254,7 +254,8 @@ export async function reviewListingVideo(id: string, session: AuthSession, appro
   if (!video?.listingId) throw new ListingVideoError('listing_video_not_found', 404);
   const listingId = video.listingId;
   const bytes = approve ? await readIntake(video) : null;
-  const media = bytes ? await inspectListingVideo(bytes) : null;
+  // Historical reviews retain the rules in effect when the upload was received.
+  const media = bytes ? await inspectListingVideo(bytes, Infinity) : null;
   await prisma.$transaction(async tx => {
     await publishedListingForUpdate(tx, listingId);
     await assertStaffMutationAccess(tx, session, 'moderator');

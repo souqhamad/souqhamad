@@ -12,8 +12,8 @@ test('validates a vertical H.264 video with optional AAC audio', () => {
   assert.equal(validateListingVideoProbe({ format: mp4, streams: [video] }).durationMs, 30_000);
 });
 
-test('accepts long clips and original 4K geometry while respecting rotation', () => {
-  for (const seconds of [27, 30, 45, 301]) {
+test('preserves original 4K geometry and respects rotation within the duration limit', () => {
+  for (const seconds of [27, 30]) {
     const result = validateListingVideoProbe({
       format: { ...mp4, duration: String(seconds) },
       streams: [{ ...video, duration: String(seconds), width: 3840, height: 2160, side_data_list: [{ rotation: -90 }] }],
@@ -38,4 +38,11 @@ test('distinguishes an unsupported codec and an oversized file', async () => {
     (error: unknown) => error instanceof ListingVideoError && error.code === 'listing_video_unsupported');
   await assert.rejects(inspectListingVideo(Buffer.alloc(MAX_LISTING_VIDEO_BYTES + 1)),
     (error: unknown) => error instanceof ListingVideoError && error.code === 'listing_video_too_large' && error.status === 413);
+});
+
+test('rejects uploads over the duration limit and keeps historical reviews eligible', () => {
+  const probe = { format: mp4, streams: [{ ...video, duration: '30.001' }] };
+  assert.throws(() => validateListingVideoProbe(probe),
+    (error: unknown) => error instanceof ListingVideoError && error.code === 'listing_video_too_long' && error.status === 422);
+  assert.equal(validateListingVideoProbe(probe, Infinity).durationMs, 30_001);
 });
