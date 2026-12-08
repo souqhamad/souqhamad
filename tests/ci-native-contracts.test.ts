@@ -77,9 +77,10 @@ test('native backend CI is mandatory and uses an ephemeral loopback PostgreSQL s
   assert.equal(database.username, 'codex_local');
   assert.equal(database.password, postgres.env?.POSTGRES_PASSWORD);
   assert.equal(job.env?.SMARTSTORE_CI_DB_TESTS, '1');
-  const secretReferences = JSON.stringify(job).match(/secrets\.[A-Z0-9_]+/g) ?? [];
-  assert.deepEqual(secretReferences, [],
-    'Public mobile checkout and the isolated PostgreSQL job must run without repository secrets');
+  const credentialSteps = job.steps.filter(step => /secrets\./.test(JSON.stringify(step)));
+  assert.deepEqual(credentialSteps.map(step => step.name), [
+    'Require read access to the native application', 'Checkout pinned native application',
+  ], 'Only the mobile checkout steps may receive a repository secret');
   assert.doesNotMatch(JSON.stringify(job.env), /secrets\./, 'The disposable database receives no hosted database secrets');
   assert.equal(workflow.permissions.contents, 'read');
 });
@@ -94,8 +95,13 @@ test('native CI checks a reproducible app revision and executes full mobile chec
   assert.match(String(effectiveValue(checkout.with?.ref, job)), /^[a-f0-9]{40}$/,
     'Pair this server revision with an immutable mobile commit, not mutable main');
   assert.equal(checkout.with?.['persist-credentials'], false);
-  assert.equal(checkout.with?.['ssh-key'], undefined);
-  assert.equal(checkout.with?.token, undefined, 'Use only the standard read-only workflow token');
+  const deployKey = '${{ secrets.MOBILE_APP_CHECKOUT_KEY }}';
+  assert.equal(checkout.with?.['ssh-key'], deployKey);
+  assert.equal(checkout.with?.token, undefined, 'Keep the default token scoped to the server repository');
+  const access = requiredRun(job, step => step.env?.MOBILE_APP_CHECKOUT_KEY === deployKey,
+    'private mobile checkout credential check');
+  assert.ok(job.steps.indexOf(access) < job.steps.indexOf(checkout));
+  assert.match(access.run ?? '', /exit 1/);
   const pnpm = job.steps.find(step => step.uses?.startsWith('pnpm/action-setup@'));
   assert.ok(pnpm, 'CI must install the repository package manager explicitly');
   assert.equal(String(pnpm.with?.version), '10.32.1');

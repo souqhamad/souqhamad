@@ -17,9 +17,11 @@ real React reconciliation checks have their browser prerequisite instead of skip
 This job runs on every main push, pull request and manual workflow run; it does
 not depend on the optional staging-database setting.
 
-The mobile checkout uses the public repository and the standard read-only workflow
-token, with credential persistence disabled. The same checkout works for fork pull
-requests. The database and test processes receive no hosted secrets.
+The private mobile checkout uses a read-only deploy key on the mobile repository.
+Store its private half as the `MOBILE_APP_CHECKOUT_KEY` Actions secret on the server
+repository. Credential persistence is disabled. Fork pull requests cannot access
+this secret and require a trusted branch in the server repository for this check.
+The database and test processes receive no hosted secrets.
 
 Its pinned PostgreSQL 18.3 service covers the production PostgreSQL major
 version on Render and is created for that job only. Port 55432 and database
