@@ -8,6 +8,7 @@ import {
   updateListingForSeller,
 } from '@/agent/marketplace/repository';
 import { reserveIdempotencyKey } from '@/lib/api/idempotency';
+import { listingCreationErrorResponse } from '@/lib/api/listing-creation-error';
 import { noStoreHeaders } from '@/lib/api/no-store';
 import { enforceApiRateLimit } from '@/lib/api/rate-limit';
 import { rejectOversizedRequest } from '@/lib/api/request-size';
@@ -181,6 +182,8 @@ export async function PATCH(request: Request, context: RouteContext) {
       listing = await setListingStatusForSeller(listingId, session.user.id, getActionStatus(action.data.action));
     } catch (error) {
       await idempotency?.abandon();
+      const creationError = listingCreationErrorResponse(error);
+      if (creationError) return creationError;
       if (error instanceof DirectImageUploadError) {
         return Response.json({ error: error.code, message: 'انتظر اكتمال تجهيز الصور ثم انشر الإعلان.' }, { status: error.status, headers: noStoreHeaders });
       }
@@ -257,10 +260,13 @@ export async function PATCH(request: Request, context: RouteContext) {
     updates.data,
   ).catch(async (error: unknown) => {
     await idempotency?.abandon();
+    const creationError = listingCreationErrorResponse(error);
+    if (creationError) return creationError;
     if (error instanceof InvalidMarketplaceCategoryOptionError) return error;
     throw error;
   });
 
+  if (listing instanceof Response) return listing;
   if (listing instanceof InvalidMarketplaceCategoryOptionError) {
     return Response.json({ error: 'invalid_category_option', message: listing.message }, { status: 400 });
   }

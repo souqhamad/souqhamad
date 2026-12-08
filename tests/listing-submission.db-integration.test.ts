@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { PATCH as adminUpdate } from '@/app/api/admin/listings/[listingId]/route';
 import { POST } from '@/app/api/marketplace/listings/route';
 import { PATCH } from '@/app/api/marketplace/listings/[listingId]/route';
@@ -71,3 +71,60 @@ test('PostgreSQL enforces confirmed publication, same-key replay and the submitt
   assert.equal(published.submissionImageCount, null);
   assert.ok(published.firstPublishedAt);
 });
+
+
+async function checkConcurrentWrites(t: TestContext, directUploads: boolean) {
+  const database = process.env.DATABASE_URL ? new URL(process.env.DATABASE_URL) : null;
+  if (process.env.SMARTSTORE_DB_INTEGRATION !== '1' || !database ||
+    !['127.0.0.1', 'localhost', '[::1]'].includes(database.hostname) ||
+    !/^\/smartstore_(?:codex_)?test$/.test(database.pathname)) {
+    return t.skip('Requires a disposable local PostgreSQL test database.');
+  }
+  const owner = 'creation-guard-db-' + randomUUID();
+  const actor = { id: owner, email: owner + '@example.test' };
+  const authorization = 'Bearer ' + createSignedSession(actor);
+  const previousDirectUploads = process.env.SMARTSTORE_DIRECT_IMAGE_UPLOADS;
+  process.env.SMARTSTORE_DIRECT_IMAGE_UPLOADS = String(directUploads);
+  t.after(async () => {
+    if (previousDirectUploads === undefined) delete process.env.SMARTSTORE_DIRECT_IMAGE_UPLOADS;
+    else process.env.SMARTSTORE_DIRECT_IMAGE_UPLOADS = previousDirectUploads;
+    await prisma.apiIdempotencyKey.deleteMany({ where: { actorKey: { startsWith: owner } } });
+    await prisma.user.deleteMany({ where: { id: owner } });
+  });
+
+  await prisma.user.create({ data: actor });
+  const request = (method: 'POST' | 'PATCH', key: string, body: object) => new Request('http://localhost/api/marketplace/listings', {
+    method, headers: { authorization, 'content-type': 'application/json', 'idempotency-key': key },
+    body: JSON.stringify(body),
+  });
+  const action = (listingId: string, value: string) => PATCH(request('PATCH', value + '-test-key', { action: value }),
+    { params: Promise.resolve({ listingId }) });
+  const save = (key: string) => POST(request('POST', key, { action: 'save_draft', title: 'Concurrent draft' }));
+  const drafts = await Promise.all([save('draft-1'), save('draft-2')]);
+  assert.deepEqual(drafts.map(response => response.status).sort(), [201, 409]);
+  const rejectedIndex = drafts.findIndex(response => response.status === 409);
+  assert.equal((await drafts[rejectedIndex].json()).error, 'listing_draft_limit_reached');
+  const { listing: draft } = await drafts[1 - rejectedIndex].json();
+  assert.equal((await action(draft.id, 'delete')).status, 200);
+  assert.equal((await save('draft-' + (rejectedIndex + 1))).status, 201);
+
+  const data = { action: 'publish', imageCount: 0, category: 'furniture', title: 'Desk',
+    description: 'Solid wood desk', city: 'Riyadh', price: 100 };
+  const submissions = await Promise.all(['submission-1', 'submission-2'].map(key => POST(request('POST', key, data))));
+  assert.deepEqual(submissions.map(response => response.status), [201, 201]);
+  const ids = (await Promise.all(submissions.map(response => response.json()))).map(result => result.listing.id as string);
+  const publications = await Promise.all(ids.map(id => action(id, 'publish')));
+  assert.deepEqual(publications.map(response => response.status).sort(), [200, 409]);
+  const blocked = publications.findIndex(response => response.status === 409);
+  assert.equal((await publications[blocked].json()).error, 'listing_publication_cooldown');
+  const first = ids[1 - blocked];
+  const next = ids[blocked];
+  assert.equal((await action(first, 'delete')).status, 200);
+  assert.equal((await action(next, 'publish')).status, 409);
+  assert.equal(await prisma.listing.count({ where: { sellerId: owner, firstPublishedAt: { not: null } } }), 1);
+  await prisma.listing.update({ where: { id: first }, data: { firstPublishedAt: new Date(Date.now() - 6 * 60 * 60 * 1_000) } });
+  assert.equal((await action(next, 'publish')).status, 200);
+}
+
+test('PostgreSQL serializes competing drafts and first publications (direct uploads off)', t => checkConcurrentWrites(t, false));
+test('PostgreSQL serializes competing drafts and first publications (direct uploads on)', t => checkConcurrentWrites(t, true));

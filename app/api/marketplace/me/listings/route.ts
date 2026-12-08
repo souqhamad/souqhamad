@@ -1,4 +1,5 @@
-import { listSellerListingsPage } from '@/agent/marketplace/repository';
+import { assertSellerListingCreationAvailable, listSellerListingsPage } from '@/agent/marketplace/repository';
+import { listingCreationErrorResponse } from '@/lib/api/listing-creation-error';
 import { noStoreHeaders } from '@/lib/api/no-store';
 import { getAuthSession } from '@/lib/auth/session';
 import { parsePaginationFromRequest } from '@/lib/pagination';
@@ -16,6 +17,17 @@ export async function GET(request: Request) {
       },
       { status: 401 },
     );
+  }
+
+  if (new URL(request.url).searchParams.get('checkCreation') === '1') {
+    try {
+      await assertSellerListingCreationAvailable(session.user.id);
+    } catch (error) {
+      const creationError = listingCreationErrorResponse(error);
+      if (creationError) return creationError;
+      throw error;
+    }
+    return new Response(null, { status: 204, headers: noStoreHeaders });
   }
 
   const listingsPage = await listSellerListingsPage(

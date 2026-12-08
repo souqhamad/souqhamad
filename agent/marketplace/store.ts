@@ -10,8 +10,11 @@ import { comparePublicationFeed, recordFirstPublication } from './listing-public
 
 import { evaluateConversationMessageSafety } from './message-safety';
 import {
+  ListingCreationPolicyError,
   ListingLimitReachedError,
+  assertListingPublicationAllowed,
   hasReachedSellerListingLimit,
+  isNewListingPublication,
 } from './listing-limits';
 import {
   getMaxListingImagesPerListing,
@@ -417,6 +420,18 @@ function getUserReportPriority(report: UserReportRecord) {
   return (report.status === 'open' ? 1000 : 0) + openReportsOnTarget;
 }
 
+export function assertSellerListingCreationAvailable(sellerId: string) {
+  loadStore();
+  let lastPublication: string | undefined;
+  for (const listing of listings.values()) {
+    if (listing.sellerId === sellerId && listing.firstPublishedAt &&
+        (!lastPublication || listing.firstPublishedAt > lastPublication)) {
+      lastPublication = listing.firstPublishedAt;
+    }
+  }
+  assertListingPublicationAllowed(lastPublication);
+}
+
 export function createHistoricalListingForTests(input: CreateListingRecordInput, options: { compliance?: ComplianceDecision } = {}) {
   if (process.env.NODE_ENV !== 'test') throw new Error('Test fixtures only.');
   const compliance = options.compliance ?? createUnassessedMarketplaceCompliance();
@@ -424,10 +439,15 @@ export function createHistoricalListingForTests(input: CreateListingRecordInput,
 }
 
 export function createManualListingDraft(input: CreateListingRecordInput) {
+  assertSellerListingCreationAvailable(input.sellerId);
+  if ([...listings.values()].some(listing => listing.sellerId === input.sellerId && listing.status === 'draft')) {
+    throw new ListingCreationPolicyError('listing_draft_limit_reached');
+  }
   return persistNewListing(input, { status: 'draft', compliance: createUnassessedMarketplaceCompliance() });
 }
 
 export function createListingSubmission(input: CreateListingRecordInput, imageCount: number) {
+  assertSellerListingCreationAvailable(input.sellerId);
   return persistNewListing(input, {
     status: 'submitting', submissionImageCount: imageCount, compliance: createUnassessedMarketplaceCompliance(),
   });
@@ -534,6 +554,8 @@ export function updateListingForSeller(
     return null;
   }
 
+  if (listing.status === 'draft') assertSellerListingCreationAvailable(sellerId);
+
   const attributes = mergeMarketplaceCategoryAttributes(updates.category ?? listing.category, updates.attributes, listing);
   const assessedCompliance = options.compliance ?? createUnassessedMarketplaceCompliance();
   const compliance = listing.compliance.humanDecision === 'block'
@@ -577,11 +599,14 @@ export function setListingStatusForSeller(
 
   if (status === 'published' && (listing.compliance.humanDecision === 'block' || listing.status === 'deleted' || listing.status === 'rejected')) return listing;
   if (listing.status === 'deleted' && status !== 'deleted') return null;
+  const firstPublication = status === 'published' && isNewListingPublication(listing);
+  if (firstPublication) assertSellerListingCreationAvailable(sellerId);
   if (status === 'published' && listing.compliance.decision !== 'allow') {
     listing.status =
       listing.compliance.decision === 'block' ? 'rejected' : 'pending';
   } else {
     listing.status = status;
+    if (firstPublication) listing.firstPublicationTracked = true;
   }
 
   listing.submissionImageCount = undefined;

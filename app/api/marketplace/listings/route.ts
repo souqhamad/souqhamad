@@ -12,6 +12,7 @@ import {
 } from '@/agent/marketplace/listing-limits';
 import { getMaxListingImagesPerListing } from '@/agent/marketplace/listing-image-limits';
 import { reserveIdempotencyKey } from '@/lib/api/idempotency';
+import { listingCreationErrorResponse } from '@/lib/api/listing-creation-error';
 import { noStoreHeaders } from '@/lib/api/no-store';
 import { enforceApiRateLimit } from '@/lib/api/rate-limit';
 import { rejectOversizedRequest } from '@/lib/api/request-size';
@@ -205,6 +206,11 @@ export async function POST(request: Request) {
       ? await createManualListingDraft(session.user, { ...fields, category: fields.category ?? '' }, idempotency?.operationKey)
       : await createListingSubmission(session.user, listingData, imageCount, idempotency?.operationKey);
   } catch (error) {
+    const creationError = listingCreationErrorResponse(error);
+    if (creationError) {
+      await idempotency?.abandon();
+      return creationError;
+    }
     if (error instanceof InvalidMarketplaceCategoryOptionError) {
       await idempotency?.abandon();
       return Response.json({ error: 'invalid_category_option', message: error.message }, { status: 400 });

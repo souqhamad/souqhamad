@@ -69,8 +69,8 @@ test('category option writes validate membership, preserve unrelated details, an
 
 test('every catalog brand/type survives saving, editing, publication and exact public filtering', () => {
   for (const category of marketplaceCategoryDefinitions) {
-    const sellerId = `options-${category.id}`;
     for (const option of getMarketplaceCategoryOptions(category.id)) {
+      const sellerId = `options-${category.id}-${option.id}`;
       const listing = createListingDraft({ sellerId, category: category.id, title: option.label, attributes: { [attr]: option.id, color: 'original' } });
       assert.equal(getListingCategoryOption(listing)?.id, option.id);
       const edited = updateListingForSeller(listing.id, sellerId, { description: 'Confirmed details' })!;

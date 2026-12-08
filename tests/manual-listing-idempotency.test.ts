@@ -11,7 +11,7 @@ type Receipt = {
   id: string; namespace: string; actorKey: string; key: string;
   status: string; updatedAt: Date; response: unknown; statusCode: number | null;
 };
-type Listing = Record<string, unknown> & { id: string; sellerId: string; title: string; status: string };
+type Listing = Record<string, unknown> & { id: string; sellerId: string; title: string; status: string; firstPublishedAt?: Date };
 
 function fixture(t: TestContext) {
   const values = {
@@ -66,17 +66,26 @@ function fixture(t: TestContext) {
   mockDatabaseMethod(t, prisma.listing, 'findUnique', findListing);
   t.mock.method(prisma, '$transaction', async (work: unknown) => {
     assert.equal(typeof work, 'function');
-    return (work as (tx: unknown) => Promise<unknown>)({ listing: {
-      findUnique: findListing,
-      count: async () => listings.size,
-      create: async ({ data }: { data: Listing }) => {
-        assert.ok(!listings.has(data.id), 'a replay must find the committed source before inserting');
-        const row = { ...data, createdAt: new Date(), updatedAt: new Date(), images: [], views: 0, messageCount: 0, favoriteCount: 0 };
-        creates++;
-        listings.set(row.id, row);
-        return row;
+    return (work as (tx: unknown) => Promise<unknown>)({
+      $executeRaw: async () => 1,
+      listing: {
+        findUnique: findListing,
+        findFirst: async ({ where }: { where: { sellerId: string; firstPublishedAt: { gt: Date } } }) =>
+          [...listings.values()]
+            .filter(listing => listing.sellerId === where.sellerId && listing.firstPublishedAt &&
+              listing.firstPublishedAt > where.firstPublishedAt.gt)
+            .sort((left, right) => right.firstPublishedAt!.getTime() - left.firstPublishedAt!.getTime())[0] ?? null,
+        count: async ({ where }: { where: { sellerId: string; status: { not: 'deleted' } } }) =>
+          [...listings.values()].filter(listing => listing.sellerId === where.sellerId && listing.status !== where.status.not).length,
+        create: async ({ data }: { data: Listing }) => {
+          assert.ok(!listings.has(data.id), 'a replay must find the committed source before inserting');
+          const row = { ...data, createdAt: new Date(), updatedAt: new Date(), images: [], views: 0, messageCount: 0, favoriteCount: 0 };
+          creates++;
+          listings.set(row.id, row);
+          return row;
+        },
       },
-    } });
+    });
   });
   const request = (key?: string, title = 'Original listing submission', actor = t.name) =>
     new Request('https://souqhamad.test/api/marketplace/listings', {
@@ -121,6 +130,7 @@ for (const status of ['published', 'deleted']) {
     const original = (await first.json()).listing;
     const saved = f.listings.get(original.id)!;
     saved.status = status;
+    saved.firstPublishedAt = new Date();
     saved.title = 'Canonical edited title';
     f.receipts.clear();
 
@@ -130,6 +140,9 @@ for (const status of ['published', 'deleted']) {
     assert.equal(body.listing.id, original.id);
     assert.equal(body.listing.status, status);
     assert.equal(body.listing.title, 'Canonical edited title');
+    const blocked = await createListing(f.request('different-operation'));
+    assert.equal(blocked.status, 409);
+    assert.equal((await blocked.json()).error, 'listing_publication_cooldown');
     assert.equal(f.creates(), 1);
   });
 }

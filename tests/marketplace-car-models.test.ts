@@ -75,7 +75,7 @@ test('model writes validate the category and brand, preserve other details, and 
 test('every car choice survives creation, unrelated edits and exact public filtering', () => {
   for (const [brand, choices] of Object.entries(marketplaceCarModelsByBrand)) {
     for (const model of choices) {
-      const listing = createListingDraft({ sellerId: `models-${brand}`, category: 'cars', title: 'سيارة تجريبية', attributes: { [brandAttr]: brand, [modelAttr]: model.id } });
+      const listing = createListingDraft({ sellerId: `models-${brand}-${model.id}`, category: 'cars', title: 'سيارة تجريبية', attributes: { [brandAttr]: brand, [modelAttr]: model.id } });
       assert.equal(getListingCarModel(listing)?.id, model.id);
       const edited = updateListingForSeller(listing.id, listing.sellerId, { description: 'وصف العميل' })!;
       assert.equal(getListingCarModel(edited)?.id, model.id);
