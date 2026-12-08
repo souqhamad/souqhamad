@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Prisma } from '@prisma/client';
 
 import { normalizeAuthEmail } from '@/lib/auth/identity';
@@ -17,6 +18,7 @@ import { prisma } from '@/lib/db/prisma';
 import { mergeAppleAuthorization, type AppleAuthorizationGrant } from './apple-authorization';
 
 export const selfAccountDeletionOperation = 'self_user_delete';
+const maxRegistrationAttempts = 5;
 
 // These receipts are account state: registration needs them even after the
 // owner clears market history. Keep deletion decisions (including legacy
@@ -173,8 +175,9 @@ export async function persistUserRegistration(request: Request, identity: AuthSe
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
       const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
-      if (attempt < 2 && (code === 'P2034' || code === 'P2002')) continue;
-      throw error;
+      if (attempt + 1 >= maxRegistrationAttempts || (code !== 'P2034' && code !== 'P2002')) throw error;
+      // Give concurrent writers time to commit before taking a new serializable snapshot.
+      await delay(30 * 2 ** attempt + randomInt(30));
     }
   }
 }
