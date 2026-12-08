@@ -303,16 +303,16 @@ test('registration fails closed when deletion history cannot be read', async t =
   assert.deepEqual(state.writes, []);
 });
 
-test('registration retries serialization and uniqueness races with a fixed limit', async t => {
+test('registration recovers after repeated serialization and uniqueness races', async t => {
   const state = mockRegistration(t);
   let attempts = 0;
   t.mock.method(prisma, '$transaction', (async (work: (db: Prisma.TransactionClient) => unknown) => {
     attempts++;
-    if (attempts < 3) throw Object.assign(new Error('retry'), { code: attempts === 1 ? 'P2034' : 'P2002' });
+    if (attempts < 5) throw Object.assign(new Error('retry'), { code: attempts % 2 ? 'P2034' : 'P2002' });
     return work(state.database);
   }) as never);
   assert.equal((await persistUserRegistration(request(), identity)).id, identity.id);
-  assert.equal(attempts, 3);
+  assert.equal(attempts, 5);
   assert.equal(state.writes.length, 1);
 });
 
@@ -323,7 +323,7 @@ test('administrator decisions on a retained record use the original identity ema
   assert.equal(await getRegistrationIdentityEmail(state.database, retired), identity.email);
 });
 
-test('registration stops after three unsuccessful transaction attempts', async t => {
+test('registration stops after five unsuccessful transaction attempts', async t => {
   const state = mockRegistration(t);
   let attempts = 0;
   t.mock.method(prisma, '$transaction', (async () => {
@@ -331,7 +331,7 @@ test('registration stops after three unsuccessful transaction attempts', async t
     throw Object.assign(new Error('retry exhausted'), { code: 'P2034' });
   }) as never);
   await assert.rejects(persistUserRegistration(request(), identity), /retry exhausted/);
-  assert.equal(attempts, 3);
+  assert.equal(attempts, 5);
   assert.deepEqual(state.writes, []);
 });
 
