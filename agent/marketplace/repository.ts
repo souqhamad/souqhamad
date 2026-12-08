@@ -55,8 +55,12 @@ import type {
 } from './types';
 import { evaluateConversationMessageSafety } from './message-safety';
 import {
+  ListingCreationPolicyError,
   ListingLimitReachedError,
+  assertListingPublicationAllowed,
   hasReachedSellerListingLimit,
+  isNewListingPublication,
+  listingPublicationCooldownMs,
 } from './listing-limits';
 import {
   getMaxListingImagesPerListing,
@@ -2293,6 +2297,20 @@ export async function listSellerListingsPage(
   return toPaginatedResponse(listings.map(toListingRecord), pagination);
 }
 
+async function assertDatabaseListingCreationAvailable(db: Prisma.TransactionClient, sellerId: string) {
+  const latest = await db.listing.findFirst({
+    where: { sellerId, firstPublishedAt: { gt: new Date(Date.now() - listingPublicationCooldownMs) } },
+    orderBy: { firstPublishedAt: 'desc' },
+    select: { firstPublishedAt: true },
+  });
+  assertListingPublicationAllowed(latest?.firstPublishedAt);
+}
+
+export function assertSellerListingCreationAvailable(sellerId: string) {
+  if (shouldUseDatabaseStore()) return assertDatabaseListingCreationAvailable(prisma, sellerId);
+  memoryStore.assertSellerListingCreationAvailable(sellerId);
+}
+
 export function createListingSubmission(user: AuthSessionUser, input: CreateListingInput, imageCount: number, idempotencyKey?: string) {
   return persistNewListing(user, input, { idempotencyKey, status: 'submitting', imageCount });
 }
@@ -2305,13 +2323,13 @@ export function createManualListingDraft(user: AuthSessionUser, input: CreateLis
 export function createHistoricalListingForTests(user: AuthSessionUser, input: CreateListingInput,
   options: { idempotencyKey?: string } = {}) {
   if (process.env.NODE_ENV !== 'test') throw new Error('Test fixtures only.');
-  return createManualListingDraft(user, input, options.idempotencyKey);
+  return persistNewListing(user, input, { idempotencyKey: options.idempotencyKey, status: 'draft', historicalFixture: true });
 }
 
 async function persistNewListing(
   user: AuthSessionUser,
   input: CreateListingInput,
-  options: { idempotencyKey?: string } & (
+  options: { idempotencyKey?: string; historicalFixture?: true } & (
     { status: 'submitting'; imageCount: number } | { status: 'draft'; imageCount?: never }
   ),
 ) {
@@ -2340,9 +2358,11 @@ async function persistNewListing(
       }
     }
     const data = { ...input, id, sellerId: user.id };
-    const listing = options.status === 'submitting'
-      ? memoryStore.createListingSubmission(data, options.imageCount)
-      : memoryStore.createManualListingDraft(data);
+    const listing = options.historicalFixture
+      ? memoryStore.createHistoricalListingForTests(data)
+      : options.status === 'submitting'
+        ? memoryStore.createListingSubmission(data, options.imageCount)
+        : memoryStore.createManualListingDraft(data);
 
     safelyPublishRealtimeEvent({
       type: 'ad_created',
@@ -2365,11 +2385,20 @@ async function persistNewListing(
     try {
       listing = await prisma.$transaction(
         async (tx) => {
+          // Use the same seller key as publication, deletion and draft edits.
+          // Read Committed sees the last holder's committed changes after waiting.
+          await lockSellerListingEvidenceEntities(tx, id, user.id);
           for (const replayId of replayIds) {
             const saved = await tx.listing.findUnique({ where: { id: replayId }, include: { images: true } });
             if (saved) {
               if (saved.sellerId !== user.id) throw new Error('Listing submission ownership mismatch.');
               return saved;
+            }
+          }
+          if (!options.historicalFixture) {
+            await assertDatabaseListingCreationAvailable(tx, user.id);
+            if (options.status === 'draft' && await tx.listing.count({ where: { sellerId: user.id, status: 'draft' } })) {
+              throw new ListingCreationPolicyError('listing_draft_limit_reached');
             }
           }
           const sellerListingCount = await tx.listing.count({
@@ -2407,7 +2436,7 @@ async function persistNewListing(
           });
           return created;
         },
-        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+        { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
       );
       break;
     } catch (error) {
@@ -2509,6 +2538,7 @@ export async function updateListingForSeller(
     });
     const existing = record ? toListingRecord(record) : null;
     if (!existing || existing.sellerId !== sellerId || ['deleted', 'submitting'].includes(existing.status)) return null;
+    if (existing.status === 'draft') await assertDatabaseListingCreationAvailable(tx, sellerId);
 
     const category = updates.category ?? existing.category;
     const attributes = mergeMarketplaceCategoryAttributes(category, updates.attributes, existing);
@@ -2659,10 +2689,23 @@ export async function setListingStatusForSeller(
       await tx.listingImage.count({ where: { listingId, status: 'approved' } }) < (existing.submissionImageCount ?? 0)) {
       throw new DirectImageUploadError('image_uploads_pending', 409);
     }
+    let trackLegacyDraft = false;
+    if (status === 'published' && isNewListingPublication(existing)) {
+      const current = await tx.listing.findUnique({ where: { id: listingId },
+        select: { status: true, firstPublishedAt: true, firstPublicationTracked: true } });
+      if (!current || current.status !== existing.status) return null;
+      if (isNewListingPublication(current)) {
+        await assertDatabaseListingCreationAvailable(tx, sellerId);
+        trackLegacyDraft = !current.firstPublicationTracked && nextStatus === 'published';
+      }
+    }
     await recordDatabaseFirstPublication(tx, listingId, nextStatus);
     const updatedListing = await tx.listing.update({
       where: { id: listingId, sellerId, status: existing.status, ...(status === 'published' ? { compliance: { equals: toPrismaJsonObject(existing.compliance as unknown as Record<string, unknown>) } } : {}) },
-      data: { status: nextStatus, submissionImageCount: null },
+      data: {
+        status: nextStatus, submissionImageCount: null,
+        ...(trackLegacyDraft ? { firstPublicationTracked: true, firstPublishedAt: new Date() } : {}),
+      },
       include: { images: true },
     });
 
