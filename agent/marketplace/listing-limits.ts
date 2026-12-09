@@ -44,7 +44,7 @@ export function isListingLimitReachedError(
 export const listingPublicationCooldownMs = 6 * 60 * 60 * 1_000;
 
 const creationMessages = {
-  listing_publication_cooldown: 'يمكنك إنشاء إعلان جديد بعد مرور 6 ساعات على نشر آخر إعلان.',
+  listing_publication_cooldown: 'يمكنك نشر إعلان جديد بعد مرور 6 ساعات على نشر آخر إعلان. يمكنك حفظ المسودة ونشرها لاحقًا.',
   listing_draft_limit_reached: 'لديك مسودة محفوظة. أكملها أو احذفها من «إعلاناتي» قبل حفظ مسودة جديدة.',
 };
 

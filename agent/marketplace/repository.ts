@@ -2297,7 +2297,7 @@ export async function listSellerListingsPage(
   return toPaginatedResponse(listings.map(toListingRecord), pagination);
 }
 
-async function assertDatabaseListingCreationAvailable(db: Prisma.TransactionClient, sellerId: string) {
+async function assertDatabaseListingPublicationAvailable(db: Prisma.TransactionClient, sellerId: string) {
   const latest = await db.listing.findFirst({
     where: { sellerId, firstPublishedAt: { gt: new Date(Date.now() - listingPublicationCooldownMs) } },
     orderBy: { firstPublishedAt: 'desc' },
@@ -2306,9 +2306,9 @@ async function assertDatabaseListingCreationAvailable(db: Prisma.TransactionClie
   assertListingPublicationAllowed(latest?.firstPublishedAt);
 }
 
-export function assertSellerListingCreationAvailable(sellerId: string) {
-  if (shouldUseDatabaseStore()) return assertDatabaseListingCreationAvailable(prisma, sellerId);
-  memoryStore.assertSellerListingCreationAvailable(sellerId);
+export function assertSellerListingPublicationAvailable(sellerId: string) {
+  if (shouldUseDatabaseStore()) return assertDatabaseListingPublicationAvailable(prisma, sellerId);
+  memoryStore.assertSellerListingPublicationAvailable(sellerId);
 }
 
 export function createListingSubmission(user: AuthSessionUser, input: CreateListingInput, imageCount: number, idempotencyKey?: string) {
@@ -2395,11 +2395,11 @@ async function persistNewListing(
               return saved;
             }
           }
-          if (!options.historicalFixture) {
-            await assertDatabaseListingCreationAvailable(tx, user.id);
-            if (options.status === 'draft' && await tx.listing.count({ where: { sellerId: user.id, status: 'draft' } })) {
-              throw new ListingCreationPolicyError('listing_draft_limit_reached');
-            }
+          if (options.status === 'submitting') {
+            await assertDatabaseListingPublicationAvailable(tx, user.id);
+          } else if (!options.historicalFixture &&
+            await tx.listing.count({ where: { sellerId: user.id, status: 'draft' } })) {
+            throw new ListingCreationPolicyError('listing_draft_limit_reached');
           }
           const sellerListingCount = await tx.listing.count({
             where: {
@@ -2538,7 +2538,6 @@ export async function updateListingForSeller(
     });
     const existing = record ? toListingRecord(record) : null;
     if (!existing || existing.sellerId !== sellerId || ['deleted', 'submitting'].includes(existing.status)) return null;
-    if (existing.status === 'draft') await assertDatabaseListingCreationAvailable(tx, sellerId);
 
     const category = updates.category ?? existing.category;
     const attributes = mergeMarketplaceCategoryAttributes(category, updates.attributes, existing);
@@ -2695,7 +2694,7 @@ export async function setListingStatusForSeller(
         select: { status: true, firstPublishedAt: true, firstPublicationTracked: true } });
       if (!current || current.status !== existing.status) return null;
       if (isNewListingPublication(current)) {
-        await assertDatabaseListingCreationAvailable(tx, sellerId);
+        await assertDatabaseListingPublicationAvailable(tx, sellerId);
         trackLegacyDraft = !current.firstPublicationTracked && nextStatus === 'published';
       }
     }

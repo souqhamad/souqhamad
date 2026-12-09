@@ -3,7 +3,7 @@ import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { POST } from '@/app/api/marketplace/listings/route';
-import { GET as checkCreation } from '@/app/api/marketplace/me/listings/route';
+import { GET as myListings } from '@/app/api/marketplace/me/listings/route';
 import { PATCH } from '@/app/api/marketplace/listings/[listingId]/route';
 import { addListingImageForSeller, getListing, listSellerListings, setListingModerationStatus } from '@/agent/marketplace/repository';
 import { createSessionCookie, createSignedSession } from '@/lib/auth/session';
@@ -176,20 +176,23 @@ test('a seller can replace a deleted draft immediately and a second draft stays 
   assert.equal((await listSellerListings(owner)).filter(listing => listing.status === 'draft').length, 1);
 });
 
-test('first publication blocks new listings and draft saves for exactly six hours', async t => {
+test('drafts stay writable and replaceable during a six-hour publication cooldown', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date() });
   const owner = 'listing-cooldown-owner';
+  const other = 'different-seller-cooldown-test';
   const context = (listingId: string) => ({ params: Promise.resolve({ listingId }) });
-  const check = (seller?: string) => checkCreation(new Request('http://localhost/api/marketplace/me/listings?checkCreation=1', {
+  const read = (query: URLSearchParams, seller?: string) => myListings(new Request('http://localhost/api/marketplace/me/listings?' + query, {
     headers: seller ? { cookie: createSessionCookie({ id: seller, email: seller + '@example.test' }) } : {},
   }));
+  const check = (seller?: string, listingId?: string) => read(new URLSearchParams({
+    checkPublication: '1', ...(listingId ? { listingId } : {}),
+  }), seller);
   const submit = (key: string) => POST(request('POST', owner, { ...details, action: 'publish', imageCount: 0 }, key));
   const save = (key: string) => POST(request('POST', owner, { ...details, action: 'save_draft' }, key));
   const patch = (id: string, body: object, key?: string) => PATCH(request('PATCH', owner, body, key), context(id));
 
   assert.equal((await check()).status, 401);
   assert.equal((await check(owner)).status, 204);
-  const { listing: draft } = await (await save('existing-draft')).json();
   const { listing: submission } = await (await submit('first-submission')).json();
   assert.equal((await check(owner)).status, 204);
   const published = await patch(submission.id, { action: 'publish' });
@@ -197,30 +200,50 @@ test('first publication blocks new listings and draft saves for exactly six hour
   const { listing: { firstPublishedAt } } = await published.json();
   const retryAt = new Date(Date.parse(firstPublishedAt) + 6 * 60 * 60 * 1_000).toISOString();
 
-  const attempts = [await check(owner), await submit('next-submission'), await save('next-draft'),
-    await patch(draft.id, { title: 'محاولة الحفظ' }), await patch(draft.id, { action: 'publish' })];
+  const legacyCheck = await read(new URLSearchParams({ checkCreation: '1' }), owner);
+  assert.equal(legacyCheck.status, 204);
+  assert.equal(await legacyCheck.text(), '');
+  const saved = await save('first-draft-during-cooldown');
+  assert.equal(saved.status, 201);
+  const { listing: draft } = await saved.json();
+  const updated = await patch(draft.id, { title: 'مسودة جاهزة' });
+  assert.equal(updated.status, 200);
+  assert.equal((await updated.json()).listing.title, 'مسودة جاهزة');
+  const duplicate = await save('replacement-during-cooldown');
+  assert.equal(duplicate.status, 409);
+  assert.equal((await duplicate.json()).error, 'listing_draft_limit_reached');
+
+  const attempts = [await check(owner), await check(owner, draft.id), await submit('next-submission'),
+    await patch(draft.id, { action: 'publish' }, 'first-draft-publish')];
   for (const rejected of attempts) {
     assert.equal(rejected.status, 409);
     assert.deepEqual(await rejected.json(), {
       error: 'listing_publication_cooldown',
-      message: 'يمكنك إنشاء إعلان جديد بعد مرور 6 ساعات على نشر آخر إعلان.',
+      message: 'يمكنك نشر إعلان جديد بعد مرور 6 ساعات على نشر آخر إعلان. يمكنك حفظ المسودة ونشرها لاحقًا.',
       retryAt,
     });
   }
-  assert.equal((await check('different-seller-cooldown-test')).status, 204);
+  assert.equal((await check(other)).status, 204);
+  assert.equal((await check(other, draft.id)).status, 404);
   assert.equal((await submit('first-submission')).status, 201);
   assert.equal((await patch(submission.id, { action: 'pause' })).status, 200);
+  assert.equal((await check(owner, submission.id)).status, 204);
   const restored = await patch(submission.id, { action: 'publish' });
   assert.equal(restored.status, 200);
   assert.equal((await restored.json()).listing.firstPublishedAt, firstPublishedAt);
+
+  assert.equal((await patch(draft.id, { action: 'delete' })).status, 200);
+  const replacement = await save('replacement-during-cooldown');
+  assert.equal(replacement.status, 201);
+  const { listing: nextDraft } = await replacement.json();
+  assert.notEqual(nextDraft.id, draft.id);
   assert.equal((await patch(submission.id, { action: 'delete' })).status, 200);
+  const publishReplacement = () => patch(nextDraft.id, { action: 'publish' }, 'replacement-publish');
 
   t.mock.timers.tick(6 * 60 * 60 * 1_000 - 1);
-  assert.equal((await check(owner)).status, 409);
+  assert.equal((await check(owner, nextDraft.id)).status, 409);
+  assert.equal((await publishReplacement()).status, 409);
   t.mock.timers.tick(1);
-  assert.equal((await check(owner)).status, 204);
-  assert.equal((await patch(draft.id, { title: 'مسودة بعد الانتظار' })).status, 200);
-  assert.equal((await patch(draft.id, { action: 'delete' })).status, 200);
-  assert.equal((await save('next-draft')).status, 201);
-  assert.equal((await submit('next-submission')).status, 201);
+  assert.equal((await check(owner, nextDraft.id)).status, 204);
+  assert.equal((await publishReplacement()).status, 200);
 });

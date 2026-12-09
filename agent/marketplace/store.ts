@@ -420,7 +420,7 @@ function getUserReportPriority(report: UserReportRecord) {
   return (report.status === 'open' ? 1000 : 0) + openReportsOnTarget;
 }
 
-export function assertSellerListingCreationAvailable(sellerId: string) {
+export function assertSellerListingPublicationAvailable(sellerId: string) {
   loadStore();
   let lastPublication: string | undefined;
   for (const listing of listings.values()) {
@@ -439,7 +439,7 @@ export function createHistoricalListingForTests(input: CreateListingRecordInput,
 }
 
 export function createManualListingDraft(input: CreateListingRecordInput) {
-  assertSellerListingCreationAvailable(input.sellerId);
+  loadStore();
   if ([...listings.values()].some(listing => listing.sellerId === input.sellerId && listing.status === 'draft')) {
     throw new ListingCreationPolicyError('listing_draft_limit_reached');
   }
@@ -447,7 +447,7 @@ export function createManualListingDraft(input: CreateListingRecordInput) {
 }
 
 export function createListingSubmission(input: CreateListingRecordInput, imageCount: number) {
-  assertSellerListingCreationAvailable(input.sellerId);
+  assertSellerListingPublicationAvailable(input.sellerId);
   return persistNewListing(input, {
     status: 'submitting', submissionImageCount: imageCount, compliance: createUnassessedMarketplaceCompliance(),
   });
@@ -554,8 +554,6 @@ export function updateListingForSeller(
     return null;
   }
 
-  if (listing.status === 'draft') assertSellerListingCreationAvailable(sellerId);
-
   const attributes = mergeMarketplaceCategoryAttributes(updates.category ?? listing.category, updates.attributes, listing);
   const assessedCompliance = options.compliance ?? createUnassessedMarketplaceCompliance();
   const compliance = listing.compliance.humanDecision === 'block'
@@ -600,7 +598,7 @@ export function setListingStatusForSeller(
   if (status === 'published' && (listing.compliance.humanDecision === 'block' || listing.status === 'deleted' || listing.status === 'rejected')) return listing;
   if (listing.status === 'deleted' && status !== 'deleted') return null;
   const firstPublication = status === 'published' && isNewListingPublication(listing);
-  if (firstPublication) assertSellerListingCreationAvailable(sellerId);
+  if (firstPublication) assertSellerListingPublicationAvailable(sellerId);
   if (status === 'published' && listing.compliance.decision !== 'allow') {
     listing.status =
       listing.compliance.decision === 'block' ? 'rejected' : 'pending';
