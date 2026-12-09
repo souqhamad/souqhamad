@@ -448,7 +448,7 @@ export default function AdminUsersPage() {
   if (!isAdminAccessAllowed) return <main dir="rtl"><div className="admin-page"><AdminPageHeading title="إدارة المستخدمين" /><p role="status">{adminAccessNotice || 'جارٍ التحقق من الصلاحية…'}</p></div></main>;
 
   return (
-    <main className="min-h-screen overflow-x-hidden bg-[#e8edf3] text-[#142033] dark:bg-[#0a111c] dark:text-foreground" dir="rtl">
+    <main className="min-h-screen overflow-x-hidden smartstore-stable-page bg-background text-foreground" dir="rtl">
       <FloatingActionNotice
         closeLabel="إغلاق نتيجة إجراء المستخدم"
         message={notice}
@@ -499,11 +499,11 @@ export default function AdminUsersPage() {
         }
         tone={pendingUserConfirm?.action === 'restore' ? 'default' : 'danger'}
       />
-      <div className="admin-page">
+      <div className="admin-page smartstore-stable-content">
         <AdminPageHeading title="إدارة المستخدمين" actions={<Button variant="outline" onClick={() => void refreshUsers(1)}>تحديث</Button>} />
 
         {(adminAccessNotice || notice) && (
-          <div className="rounded-md border bg-white px-4 py-3 text-sm text-muted-foreground shadow-sm dark:bg-card">
+          <div className="rounded-md border bg-card px-4 py-3 text-sm text-muted-foreground shadow-sm">
             {adminAccessNotice || notice}
           </div>
         )}
@@ -542,7 +542,7 @@ export default function AdminUsersPage() {
             <label className="grid min-w-0 gap-1 text-sm font-semibold">
               بحث
               <input
-                className="h-11 min-w-0 rounded-md border bg-background px-3 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                className="h-11 min-w-0 rounded-md border bg-background px-3 text-sm outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/20"
                 name="userSearch"
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="الاسم، البريد، رقم الجوال، أو معرف المستخدم"
@@ -553,7 +553,7 @@ export default function AdminUsersPage() {
             <label className="grid min-w-0 gap-1 text-sm font-semibold">
               الدور
               <select
-                className="h-11 min-w-0 rounded-md border bg-background px-3 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                className="h-11 min-w-0 rounded-md border bg-background px-3 text-sm outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/20"
                 name="userRoleFilter"
                 onChange={(event) => setRoleFilter(event.target.value)}
                 value={roleFilter}
@@ -564,7 +564,7 @@ export default function AdminUsersPage() {
                 <option value="admin">مدير</option>
               </select>
             </label>
-            <Button className="self-end rounded-md bg-blue-600 hover:bg-blue-700" type="submit">
+            <Button className="self-end rounded-md bg-primary hover:bg-primary/90" type="submit">
               <Search className="size-4" />
               بحث
             </Button>
@@ -575,14 +575,14 @@ export default function AdminUsersPage() {
           {users.length > 0 && <AdminResultsTable
             columns={['المستخدم', 'التواصل', 'الصلاحية', 'حالة الحساب']}
             selectedId={selectedId} onOpen={setSelectedId}
-            rows={users.map(user => ({ id: user.id, label: user.name ?? user.email, dirty: userIsDirty(user), cells: [<span key="identity" className="admin-listing-identity"><SellerAvatar alt="" className="size-10 shrink-0 rounded-md object-cover" picture={user.picture} /><strong>{user.name ?? 'مستخدم سوق حمد'}</strong></span>, <span key="contact" className="grid gap-1"><span dir="ltr">{user.email}</span>{user.phoneNumber && <span dir="ltr">{user.phoneNumber}</span>}</span>, roleLabels[user.role] ?? user.role, <span key="status" className="admin-status">{user.deletedAt ? 'حساب معطّل' : 'غير معطّل'}</span>] }))}
+            rows={users.map(user => ({ id: user.id, label: user.name ?? user.email, dirty: userIsDirty(user), cells: [<span key="identity" className="admin-listing-identity"><SellerAvatar alt="" className="size-10 shrink-0 rounded-md object-cover" picture={user.picture} /><strong>{user.name ?? 'مستخدم سوق حمد'}</strong></span>, <span key="contact" className="grid gap-1"><span dir="ltr">{user.email}</span>{user.phoneNumber && <span dir="ltr">{user.phoneNumber}</span>}</span>, roleLabels[user.role] ?? user.role, <span key="status" data-admin-status={user.deletedAt ? 'deleted' : 'active'} className="admin-status">{user.deletedAt ? 'حساب معطّل' : 'غير معطّل'}</span>] }))}
           />}
           {isLoading && users.length === 0 ? (
-            <div className="grid min-h-72 place-items-center rounded-md border bg-white text-sm text-muted-foreground shadow-sm dark:bg-card">
+            <div className="grid min-h-72 place-items-center rounded-md border bg-card text-sm text-muted-foreground shadow-sm">
               جار تحميل المستخدمين...
             </div>
           ) : users.length === 0 ? (
-            <div className="grid min-h-72 place-items-center rounded-md border border-dashed bg-white text-sm text-muted-foreground shadow-sm dark:bg-card">
+            <div className="grid min-h-72 place-items-center rounded-md border border-dashed bg-card text-sm text-muted-foreground shadow-sm">
               لا يوجد مستخدمون مطابقون.
             </div>
           ) : (
@@ -606,7 +606,7 @@ export default function AdminUsersPage() {
                   onClose={() => setSelectedId(null)}
                   onPrevious={selectedIndex > 0 ? () => setSelectedId(users[selectedIndex - 1].id) : undefined}
                   onNext={selectedIndex < users.length - 1 ? () => setSelectedId(users[selectedIndex + 1].id) : undefined}>
-                {hasConflicts && <div role="alert" className="grid gap-3 rounded-md border border-amber-500/40 p-3 text-sm">
+                {hasConflicts && <div role="alert" className="grid gap-3 rounded-md border border-(--admin-warning)/40 p-3 text-sm">
                   <p>تغيرت بيانات هذا المستخدم أثناء التعديل. راجع البيانات الحالية قبل الحفظ.</p>
                   <dl className="grid gap-2">{edit.conflicts.map(field => <div key={field}>
                     <dt className="font-semibold">{field === 'role' ? 'الصلاحية الحالية' : 'رقم التواصل الحالي'}</dt>
@@ -622,10 +622,10 @@ export default function AdminUsersPage() {
                 <article className="admin-record">
                   <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
                     <Link
-                      className="flex min-w-0 flex-1 items-center gap-3 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+                      className="flex min-w-0 flex-1 items-center gap-3 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                       href={`/sellers/${encodeURIComponent(user.id)}?source=admin-users`}
                     >
-                      <div className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-md bg-blue-50 text-blue-700 dark:bg-blue-400/10 dark:text-blue-200">
+                      <div className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-md bg-secondary text-primary">
                         <SellerAvatar
                           alt={user.name ?? user.email}
                           className="size-11 object-cover"
@@ -637,7 +637,7 @@ export default function AdminUsersPage() {
                         <p className="truncate text-xs text-muted-foreground">{user.email}</p>
                       </div>
                     </Link>
-                    <span className="shrink-0 rounded-md bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700 dark:bg-blue-400/10 dark:text-blue-200">
+                    <span className="shrink-0 rounded-md bg-secondary px-2.5 py-1 text-xs font-bold text-primary">
                       {isSoftDeleted
                         ? 'حساب معطّل'
                         : roleLabels[user.role] ?? user.role}
@@ -650,7 +650,7 @@ export default function AdminUsersPage() {
                     <label className="grid min-w-0 gap-1 text-sm font-semibold">
                       الدور
                       <select
-                        className="h-11 min-w-0 rounded-md border bg-background px-3 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                        className="h-11 min-w-0 rounded-md border bg-background px-3 text-sm outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/20"
                         name={`user-${user.id}-role`}
                         disabled={isBusy || !canChangeRole}
                         onChange={(event) =>
@@ -676,7 +676,7 @@ export default function AdminUsersPage() {
                       رقم التواصل الرسمي
                       <div className="flex min-w-0 gap-2">
                         <input
-                          className="h-11 min-w-0 flex-1 rounded-md border bg-background px-3 text-left text-sm font-medium outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                          className="h-11 min-w-0 flex-1 rounded-md border bg-background px-3 text-left text-sm font-medium outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/20"
                           dir="ltr"
                           disabled={isBusy || isOwnerAccount}
                           inputMode="tel"
@@ -704,36 +704,36 @@ export default function AdminUsersPage() {
                   </div>
 
                   <div className="admin-user-facts grid min-w-0 gap-2 text-xs text-muted-foreground sm:grid-cols-2 lg:grid-cols-3">
-                    <div className="flex min-w-0 items-center gap-2 rounded-md bg-[#f7f9fc] px-2.5 py-1.5 dark:bg-background">
-                      <Megaphone className="size-4 text-blue-600" />
+                    <div className="flex min-w-0 items-center gap-2 rounded-md bg-background px-2.5 py-1.5">
+                      <Megaphone className="size-4 text-primary" />
                       <Link className="hover:text-primary hover:underline" href={`/admin/listings?sellerId=${encodeURIComponent(user.id)}`} prefetch={false}>الإعلانات: {formatNumber(user.counts.listings)}</Link>
                     </div>
-                    <div className="flex min-w-0 items-center gap-2 rounded-md bg-[#f7f9fc] px-2.5 py-1.5 dark:bg-background">
-                      <MessageCircle className="size-4 text-blue-600" />
+                    <div className="flex min-w-0 items-center gap-2 rounded-md bg-background px-2.5 py-1.5">
+                      <MessageCircle className="size-4 text-primary" />
                       المحادثات: {formatNumber(user.counts.conversations)}
                     </div>
-                    <div className="flex min-w-0 items-center gap-2 rounded-md bg-[#f7f9fc] px-2.5 py-1.5 dark:bg-background">
-                      <Percent className="size-4 text-blue-600" />
+                    <div className="flex min-w-0 items-center gap-2 rounded-md bg-background px-2.5 py-1.5">
+                      <Percent className="size-4 text-primary" />
                       رسوم المنصة: {formatNumber(user.counts.commissions)}
                     </div>
-                    <div className="flex min-w-0 items-center gap-2 rounded-md bg-[#f7f9fc] px-2.5 py-1.5 dark:bg-background">
-                      <Phone className="size-4 text-blue-600" />
+                    <div className="flex min-w-0 items-center gap-2 rounded-md bg-background px-2.5 py-1.5">
+                      <Phone className="size-4 text-primary" />
                       الرقم: {user.phoneNumber ? 'محفوظ' : 'غير محفوظ'}
                     </div>
-                    <div className="flex min-w-0 items-center gap-2 rounded-md bg-[#f7f9fc] px-2.5 py-1.5 dark:bg-background">
-                      <BadgeCheck className="size-4 text-blue-600" />
+                    <div className="flex min-w-0 items-center gap-2 rounded-md bg-background px-2.5 py-1.5">
+                      <BadgeCheck className="size-4 text-primary" />
                       اتفاقية رسوم المنصة: {user.commissionAgreementAccepted ? 'مقبولة' : 'غير مقبولة'}
                     </div>
-                    <div className="rounded-md bg-[#f7f9fc] px-2.5 py-1.5 dark:bg-background">
+                    <div className="rounded-md bg-background px-2.5 py-1.5">
                       الرسائل: {formatNumber(user.counts.messages)}
                     </div>
-                    {typeof user.counts.userReportsReceived === 'number' && <div className="rounded-md bg-[#f7f9fc] px-2.5 py-1.5 dark:bg-background">
+                    {typeof user.counts.userReportsReceived === 'number' && <div className="rounded-md bg-background px-2.5 py-1.5">
                       بلاغات المستخدم: {formatNumber(user.counts.userReportsReceived)}
                     </div>}
-                    <div className="rounded-md bg-[#f7f9fc] px-2.5 py-1.5 dark:bg-background">
+                    <div className="rounded-md bg-background px-2.5 py-1.5">
                       آخر تحديث: {formatDate(user.updatedAt)}
                     </div>
-                    <div className="rounded-md bg-[#f7f9fc] px-2.5 py-1.5 dark:bg-background">
+                    <div className="rounded-md bg-background px-2.5 py-1.5">
                       التسجيل: {formatDate(user.createdAt)}
                     </div>
                   </div>
@@ -741,7 +741,7 @@ export default function AdminUsersPage() {
                   <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-t pt-3">
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                        <ShieldCheck className="size-4 text-blue-600" />
+                        <ShieldCheck className="size-4 text-primary" />
                         أي تعديل إداري يتم تسجيله في سجل الإدارة.
                       </div>
                       <Button asChild className="rounded-md" size="sm" variant="outline">
@@ -754,7 +754,7 @@ export default function AdminUsersPage() {
                     <details className="admin-sensitive-actions"><summary>الإجراءات الحساسة</summary><div className="mt-3 flex flex-wrap gap-2">
                     {canDisable && (
                       <Button
-                        className="rounded-md border-red-500/40 text-red-700 hover:bg-red-500/10 dark:text-red-200"
+                        className="rounded-md border-destructive/40 text-destructive hover:bg-(--admin-danger-background)"
                         disabled={isBusy}
                         onClick={() =>
                           setPendingUserConfirm({ user, action: 'soft' })
@@ -781,7 +781,7 @@ export default function AdminUsersPage() {
                     ) : null}
                     {isOwner && isSoftDeleted && !isOwnerAccount ? (
                       <Button
-                        className="rounded-md border-red-600 bg-red-600 text-white hover:bg-red-700"
+                        className="rounded-md border-(--admin-danger-fill) bg-(--admin-danger-fill) text-white hover:bg-(--admin-danger-fill)/90"
                         disabled={isBusy}
                         onClick={() =>
                           setPendingUserConfirm({ user, action: 'permanent' })
@@ -794,7 +794,7 @@ export default function AdminUsersPage() {
                     ) : null}
                     </div></details>
                     <Button
-                      className="rounded-md bg-blue-600 hover:bg-blue-700"
+                      className="rounded-md bg-primary hover:bg-primary/90"
                       disabled={isBusy || isOwnerAccount || hasConflicts}
                       onClick={() => void saveUser(user.id)}
                       type="button"

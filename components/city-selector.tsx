@@ -164,6 +164,7 @@ export function CitySelector({
         aria-controls={isOpen ? listboxId : undefined}
         aria-expanded={isOpen}
         aria-haspopup="listbox"
+        data-city-selector-trigger
         className="flex h-10 w-full items-center gap-2 rounded-md border bg-background px-3 text-right text-sm outline-none transition-colors hover:bg-accent focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-50"
         disabled={disabled}
         onClick={(event) => {

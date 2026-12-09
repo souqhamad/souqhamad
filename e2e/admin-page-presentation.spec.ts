@@ -607,3 +607,59 @@ test('workspace distributions and chart controls use recorded data and navigate 
   await page.getByRole('option', { name: 'العملاء', exact: true }).click();
   await expect(page).toHaveURL(/\/admin\/users$/);
 });
+
+test('admin applies the native palette to pages, status badges and portaled dialogs', async ({ page, baseURL }, testInfo) => {
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await prepare(page, baseURL!);
+  await page.goto('/admin/listings');
+  const sidebar = page.locator('.admin-sidebar');
+  const workspace = page.locator('.admin-workspace');
+  const published = page.locator('[data-admin-status="published"]');
+  const filter = page.getByRole('button', { name: 'بحث', exact: true });
+  const quickSearch = page.getByRole('button', { name: 'البحث في أقسام الإدارة', exact: true });
+
+  for (const palette of [
+    { mode: 'light', background: 'rgb(247, 249, 248)', card: 'rgb(255, 255, 255)', nav: 'rgb(245, 250, 247)', primary: 'rgb(35, 118, 94)', success: 'rgb(22, 122, 85)', danger: 'rgb(168, 50, 68)', warning: 'rgb(135, 97, 26)' },
+    { mode: 'dark', background: 'rgb(24, 33, 30)', card: 'rgb(38, 50, 45)', nav: 'rgb(35, 53, 45)', primary: 'rgb(55, 126, 101)', success: 'rgb(164, 223, 186)', danger: 'rgb(255, 178, 185)', warning: 'rgb(230, 196, 113)' },
+  ]) {
+    if (palette.mode === 'dark') {
+      await page.getByRole('button', { name: 'الوضع الداكن', exact: true }).click();
+    }
+    await expect(workspace).toHaveCSS('background-color', palette.background);
+    await expect(sidebar).toHaveCSS('background-color', palette.nav);
+    await expect(filter).toHaveCSS('background-color', palette.primary);
+    await expect(published).toHaveCSS('color', palette.success);
+    await page.screenshot({ path: testInfo.outputPath('admin-palette-' + palette.mode + '.png'), animations: 'disabled' });
+
+    // The Radix dialog renders outside the admin layout wrapper.
+    await quickSearch.click();
+    const dialog = page.getByRole('dialog', { name: 'الوصول السريع لأقسام الإدارة' });
+    await expect(dialog).toHaveCSS('background-color', palette.background);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+
+    await page.getByRole('button', { name: 'معاينة إعلان الاختبار', exact: true }).click();
+    const preview = page.getByRole('dialog', { name: 'معاينة الإعلان', exact: true });
+    await expect(preview).toHaveCSS('background-color', palette.card);
+    await preview.getByRole('button', { name: 'حذف', exact: true }).click();
+    const confirmation = page.getByRole('dialog', { name: 'تأكيد حذف الإعلان', exact: true });
+    await expect(confirmation.locator('[data-confirm-icon]')).toHaveCSS('color', palette.danger);
+    await expect(confirmation.getByRole('button', { name: 'حذف الإعلان', exact: true })).toHaveCSS('background-color', 'rgb(173, 52, 73)');
+    await confirmation.getByRole('button', { name: 'إلغاء', exact: true }).click();
+    await expect(page.locator('[data-confirm-tone="danger"]')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.admin-preview')).toHaveCount(0);
+
+    await page.goto('/admin/commissions');
+    await expect(page.locator('[data-admin-status="due"]')).toHaveCSS('color', palette.warning);
+    await page.goto('/admin/listings');
+    await expect(filter).toBeVisible();
+  }
+
+  await page.goto('/terms');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.locator('.admin-viewport')).toHaveCount(0);
+  expect(await page.locator('html').evaluate(element =>
+    getComputedStyle(element).getPropertyValue('--admin-link').trim(),
+  )).toBe('');
+});

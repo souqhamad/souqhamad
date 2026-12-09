@@ -88,10 +88,10 @@ export default function AdminHomePage() {
   ];
   return (
     <main
-      className="min-h-screen bg-[#e8edf3] text-[#142033] dark:bg-[#0a111c] dark:text-foreground"
+      className="min-h-screen smartstore-stable-page bg-background text-foreground"
       dir="rtl"
     >
-      <div className="admin-page">
+      <div className="admin-page smartstore-stable-content">
         <h1 className="sr-only">نظرة عامة</h1>
         {adminAccessNotice && (
           <p role="status" className="admin-notice">

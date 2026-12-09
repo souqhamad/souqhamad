@@ -33,7 +33,7 @@ export function WorkspaceCharts({ data, appUsage }: { data: AdminWorkspace; appU
   const visitLabel = source === 'web' ? 'زيارات الموقع' : 'جلسات استخدام التطبيق';
   const options: ApexOptions = {
     chart: { type: chartType, height: 280, fontFamily: 'inherit', toolbar: { show: false }, animations: { enabled: false }, foreColor: 'var(--muted-foreground)' },
-    colors: ['#3a6fb8', '#159a83'],
+    colors: ['var(--primary)', 'var(--admin-info)'],
     plotOptions: { bar: { borderRadius: 3, columnWidth: '55%' } },
     dataLabels: { enabled: false },
     xaxis: { categories: visits.map(row => row.day.slice(8)), title: { text: 'اليوم' } },

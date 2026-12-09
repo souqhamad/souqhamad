@@ -203,7 +203,7 @@ function AdminListingCard({
             <span>حفظ {formatNumber(listing.favoriteCount)}</span>
           </div>
         </div>
-        <span className="rounded-md bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 dark:bg-blue-400/10 dark:text-blue-200">
+        <span data-admin-status={listing.status} className="rounded-md px-2.5 py-1 text-xs font-semibold">
           {statusOptions.find((option) => option.value === listing.status)?.label ?? listing.status}
         </span>
       </div>
@@ -218,7 +218,7 @@ function AdminListingCard({
                 alt=""
                 className="h-full w-full object-contain"
                 decoding="async"
-                fallback={<ImageIcon className="size-5 text-slate-400" />}
+                fallback={<ImageIcon className="size-5 text-muted-foreground" />}
                 loading="lazy"
                 src={image.thumbnailUrl}
               />
@@ -311,7 +311,7 @@ function AdminListingCard({
       <div className="admin-actions">
         <Button asChild variant="outline"><Link href={`/listings/${encodeURIComponent(listing.id)}`} target="_blank" rel="noopener noreferrer"><ExternalLink className="size-4" />فتح صفحة الإعلان</Link></Button>
         <Button
-          className="rounded-md bg-blue-600 hover:bg-blue-700"
+          className="rounded-md bg-primary hover:bg-primary/90"
           disabled={saveBlocked || (isActionPending && !isSaving)}
           loading={isSaving}
           loadingText="جاري الحفظ..."
@@ -341,7 +341,7 @@ function AdminListingCard({
         {listing.status === 'deleted' ? (
           <Button
             variant="outline"
-            className="rounded-md text-red-600 hover:text-red-700"
+            className="rounded-md text-destructive hover:bg-(--admin-danger-background)"
             disabled={isActionPending && !isPermanentlyDeleting}
             loading={isPermanentlyDeleting}
             loadingText="جاري الحذف..."
@@ -797,7 +797,7 @@ function AdminListingsPageContent() {
           onOpen={openListing}
           rows={listings.map(listing => ({
             id: listing.id, label: listing.title ?? 'إعلان بدون عنوان', dirty: listingIsDirty(listing),
-            cells: [<span key="title" className="admin-listing-identity">{listing.images[0] ? <ResilientImage alt="" src={listing.images[0].thumbnailUrl} className="admin-result-image" /> : <ListingNoPhoto className="size-8 shrink-0 rounded-md" />}<strong>{listing.title ?? 'إعلان بدون عنوان'}</strong></span>, listing.seller?.name ?? listing.seller?.email ?? 'غير متوفر', listing.city ?? 'غير محددة', <ListingPrice key="price" price={listing.price} priceMode={listing.priceMode} emptyLabel="غير محدد" />, <span key="status" className="admin-status">{statusOptions.find(option => option.value === listing.status)?.label ?? listing.status}</span>],
+            cells: [<span key="title" className="admin-listing-identity">{listing.images[0] ? <ResilientImage alt="" src={listing.images[0].thumbnailUrl} className="admin-result-image" /> : <ListingNoPhoto className="size-8 shrink-0 rounded-md" />}<strong>{listing.title ?? 'إعلان بدون عنوان'}</strong></span>, listing.seller?.name ?? listing.seller?.email ?? 'غير متوفر', listing.city ?? 'غير محددة', <ListingPrice key="price" price={listing.price} priceMode={listing.priceMode} emptyLabel="غير محدد" />, <span key="status" data-admin-status={listing.status} className="admin-status">{statusOptions.find(option => option.value === listing.status)?.label ?? listing.status}</span>],
           }))}
         />
 
@@ -816,7 +816,7 @@ function AdminListingsPageContent() {
   }
 
   return (
-    <main className="min-h-screen bg-[#e8edf3] text-[#142033] dark:bg-[#0a111c] dark:text-foreground" dir="rtl">
+    <main className="min-h-screen smartstore-stable-page bg-background text-foreground" dir="rtl">
       <ActionConfirmDialog
         confirmLabel={
           pendingDeleteAction?.permanent ? 'حذف نهائي' : 'حذف الإعلان'
@@ -855,12 +855,12 @@ function AdminListingsPageContent() {
         title={actionNotice?.title}
         tone={actionNotice?.tone ?? 'info'}
       />
-      <div className="admin-page">
+      <div className="admin-page smartstore-stable-content">
         <AdminPageHeading title="إدارة الإعلانات" />
         {sellerId && <div className="admin-notice flex flex-wrap justify-between gap-2"><span>إعلانات الحساب المحدد</span><Link href="/admin/listings" onClick={clearFilters} prefetch={false} className="text-primary underline">عرض كل الإعلانات</Link></div>}
 
         {focusedListingId ? (
-          <section className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800 dark:border-blue-400/20 dark:bg-blue-400/10 dark:text-blue-100">
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-secondary px-4 py-3 text-sm text-primary">
             <div className="flex items-center gap-2 font-semibold">
               <Megaphone className="size-4" />
               مراجعة إعلان محدد من البلاغ
@@ -914,7 +914,7 @@ function AdminListingsPageContent() {
               className="h-10 w-full min-w-0 rounded-md border bg-background px-3 text-sm" />
             <CarModelSelect id="admin-listing-car-model-filter" category={category} brand={categoryOption} value={carModel} onChange={setCarModel} all
               className="h-10 w-full min-w-0 rounded-md border bg-background px-3 text-sm" />
-            <Button type="submit" className="rounded-md bg-blue-600 hover:bg-blue-700">
+            <Button type="submit" className="rounded-md bg-primary hover:bg-primary/90">
               <Search className="size-4" />
               بحث
             </Button>
@@ -922,7 +922,7 @@ function AdminListingsPageContent() {
         )}
 
         {(adminAccessNotice || notice) && (
-          <div className="rounded-md border bg-white px-4 py-3 text-sm text-muted-foreground shadow-sm dark:bg-card">
+          <div className="rounded-md border bg-card px-4 py-3 text-sm text-muted-foreground shadow-sm">
             {adminAccessNotice || notice}
           </div>
         )}
@@ -945,11 +945,11 @@ function AdminListingsPageContent() {
           onPrevious={selectedIndex > 0 ? () => openListing(listings[selectedIndex - 1].id) : undefined}
           onNext={selectedIndex >= 0 && selectedIndex < listings.length - 1 ? () => openListing(listings[selectedIndex + 1].id) : undefined}
         >
-          {previewReadError && <div role="alert" className="grid gap-3 rounded-md border border-amber-500/40 p-3 text-sm">
+          {previewReadError && <div role="alert" className="grid gap-3 rounded-md border border-(--admin-warning)/40 p-3 text-sm">
             <p>{previewReadError}</p>
             <Button variant="outline" disabled={isLoading} onClick={() => void loadListings(1)}>إعادة التحقق من الإعلان</Button>
           </div>}
-          {Boolean(edits[selectedListing.id]?.conflicts.length) && <div role="alert" className="grid gap-3 rounded-md border border-amber-500/40 p-3 text-sm">
+          {Boolean(edits[selectedListing.id]?.conflicts.length) && <div role="alert" className="grid gap-3 rounded-md border border-(--admin-warning)/40 p-3 text-sm">
             <p>تغيرت هذه البيانات أثناء تعديلك. راجع القيم الحالية قبل الحفظ:</p>
             <dl className="grid gap-2">{edits[selectedListing.id].conflicts.map(field => <div key={field}>
               <dt className="font-semibold">{({ title: 'العنوان', description: 'الوصف', category: 'التصنيف', categoryOption: 'نوع التصنيف', carModel: 'الموديل', city: 'المدينة', condition: 'حالة المنتج', price: 'السعر', priceMode: 'طريقة السعر', status: 'حالة الإعلان' })[field]}</dt>

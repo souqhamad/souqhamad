@@ -222,7 +222,7 @@ function SensitiveListingsSection({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base font-bold">{listing.title ?? 'إعلان بدون عنوان'}</h2>
-                <span className="rounded-md bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-700 dark:bg-blue-400/10 dark:text-blue-200">
+                <span className="rounded-md bg-secondary px-2 py-1 text-[11px] font-semibold text-primary">
                   {listing.status === 'published' ? 'منشور · بانتظار المراجعة' : 'بانتظار المراجعة'}
                 </span>
               </div>
@@ -230,7 +230,7 @@ function SensitiveListingsSection({
                 {listing.description ?? 'لا يوجد وصف.'}
               </p>
               <p className="mt-2 text-sm leading-7">سبب المراجعة: {listingReviewReason(listing)}</p>
-              <Link className="mt-2 inline-flex items-center gap-2 text-sm text-blue-600" href={`/admin/listings?listingId=${encodeURIComponent(listing.id)}`}>
+              <Link className="mt-2 inline-flex items-center gap-2 text-sm text-primary" href={`/admin/listings?listingId=${encodeURIComponent(listing.id)}`}>
                 <ExternalLink className="size-4" />عرض الإعلان
               </Link>
               <div className="mt-2 flex flex-wrap gap-3 text-xs text-muted-foreground">
@@ -277,7 +277,7 @@ function SensitiveListingsSection({
   return (
     <section id="pending-listings" className="admin-section">
       <div className="mb-4 flex items-center gap-2 text-sm font-bold">
-        <ShieldCheck className="size-4 text-blue-600" />
+        <ShieldCheck className="size-4 text-primary" />
         إعلانات تحتاج مراجعة
       </div>
       {content}
@@ -330,7 +330,7 @@ function ListingReportsSection({
                   <h2 className="text-base font-bold">
                     {report.listing?.title ?? 'إعلان غير متاح'}
                   </h2>
-                  <span className="rounded-md bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 dark:bg-amber-400/10 dark:text-amber-100">
+                  <span data-admin-status={report.status} className="rounded-md px-2 py-1 text-[11px] font-semibold">
                     {formatReportStatus(report.status)}
                   </span>
                 </div>
@@ -338,7 +338,7 @@ function ListingReportsSection({
                   السبب: {formatListingReportReason(report.reason)}
                 </p>
                 {report.details && (
-                  <p className="mt-1 rounded-md bg-[#f7f9fc] p-2 text-sm leading-7 text-muted-foreground dark:bg-background">
+                  <p className="mt-1 rounded-md bg-background p-2 text-sm leading-7 text-muted-foreground">
                     {report.details}
                   </p>
                 )}
@@ -379,7 +379,7 @@ function ListingReportsSection({
                   {hasActiveListing && (
                     <Button
                       variant="outline"
-                      className="rounded-md text-red-600 hover:text-red-700"
+                      className="rounded-md text-destructive hover:bg-(--admin-danger-background)"
                       disabled={Boolean(processingTargetId)}
                       onClick={() => onResolve(report, 'delete_listing')}
                     >
@@ -393,7 +393,7 @@ function ListingReportsSection({
                 <div className="flex justify-end">
                   <Button
                     variant="outline"
-                    className="rounded-md text-red-600 hover:text-red-700"
+                    className="rounded-md text-destructive hover:bg-(--admin-danger-background)"
                     disabled={Boolean(processingTargetId)}
                     onClick={() => onDelete(report.id)}
                   >
@@ -413,7 +413,7 @@ function ListingReportsSection({
   return (
     <section id="listing-reports" className="admin-section">
       <div className="mb-4 flex items-center gap-2 text-sm font-bold">
-        <Flag className="size-4 text-blue-600" />
+        <Flag className="size-4 text-primary" />
         بلاغات الإعلانات
       </div>
       {content}
@@ -463,13 +463,13 @@ function UserReportsSection({
                   السبب: {formatConversationReportReason(report.reason)} · {new Date(report.createdAt).toLocaleString('ar-SA')}
                 </p>
               </div>
-              <span className="rounded-md bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 dark:bg-amber-400/10 dark:text-amber-100">
+              <span data-admin-status={report.status} className="rounded-md px-2 py-1 text-[11px] font-semibold">
                 {formatReportStatus(report.status)}
                 {report.resolution ? ` · ${formatUserReportResolution(report.resolution)}` : ''}
               </span>
             </div>
             {report.details && (
-              <p className="rounded-md bg-[#f7f9fc] p-2 text-sm leading-7 text-muted-foreground dark:bg-background">
+              <p className="rounded-md bg-background p-2 text-sm leading-7 text-muted-foreground">
                 {report.details}
               </p>
             )}
@@ -499,7 +499,7 @@ function UserReportsSection({
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="rounded-md text-red-600 hover:text-red-700"
+                  className="rounded-md text-destructive hover:bg-(--admin-danger-background)"
                   disabled={Boolean(processingTargetId)}
                   onClick={() => onDelete(report.id)}
                 >
@@ -545,7 +545,7 @@ function UserReportsSection({
               <div className="admin-scroll-records border-t pt-3">
                 <div className="text-xs font-bold">آخر الرسائل المرتبطة بالبلاغ</div>
                 {report.conversation.messages.map((message) => (
-                  <div key={message.id} className="rounded bg-[#f7f9fc] px-2 py-1.5 text-xs dark:bg-background">
+                  <div key={message.id} className="rounded bg-background px-2 py-1.5 text-xs">
                     <span className="font-semibold">
                       {message.senderId === report.reporterId ? 'المبلّغ' : 'المبلّغ عنه'}:
                     </span>{' '}
@@ -578,7 +578,7 @@ function UserReportsSection({
                 </Button>
                 <Button
                   variant="outline"
-                  className="rounded-md text-amber-700 hover:text-amber-800 dark:text-amber-200"
+                  className="rounded-md text-(color:--admin-warning) hover:bg-(--admin-warning-background)"
                   disabled={Boolean(processingTargetId)}
                   onClick={() => onModerate(report.id, 'warn')}
                 >
@@ -587,7 +587,7 @@ function UserReportsSection({
                 </Button>
                 <Button
                   variant="outline"
-                  className="rounded-md text-red-600 hover:text-red-700"
+                  className="rounded-md text-destructive hover:bg-(--admin-danger-background)"
                   disabled={Boolean(processingTargetId) || !report.conversation}
                   onClick={() => onModerate(report.id, 'restrict')}
                 >
@@ -596,7 +596,7 @@ function UserReportsSection({
                 </Button>
                 <Button
                   variant="outline"
-                  className="rounded-md text-red-600 hover:text-red-700"
+                  className="rounded-md text-destructive hover:bg-(--admin-danger-background)"
                   disabled={Boolean(processingTargetId) || !report.conversation}
                   onClick={() => onModerate(report.id, 'close_conversation')}
                 >
@@ -615,7 +615,7 @@ function UserReportsSection({
   return (
     <section id="conversation-reports" className="admin-section">
       <div className="mb-4 flex items-center gap-2 text-sm font-bold">
-        <MessageCircle className="size-4 text-blue-600" />
+        <MessageCircle className="size-4 text-primary" />
         بلاغات المحادثات
       </div>
       {content}
@@ -1006,7 +1006,7 @@ function AdminModerationPageContent() {
   );
 
   return (
-    <main className="min-h-screen bg-[#e8edf3] text-[#142033] dark:bg-[#0a111c] dark:text-foreground" dir="rtl">
+    <main className="min-h-screen smartstore-stable-page bg-background text-foreground" dir="rtl">
       <FloatingActionNotice
         closeLabel="إغلاق نتيجة إجراء المراجعة"
         message={notice}
@@ -1025,12 +1025,12 @@ function AdminModerationPageContent() {
         title={pendingModerationConfirm?.title ?? 'تأكيد الإجراء'}
         tone={pendingModerationConfirm?.tone ?? 'default'}
       />
-      <div className="admin-page">
+      <div className="admin-page smartstore-stable-content">
         <AdminPageHeading title="البلاغات والأدلة" />
         {focusedReportId && <div className="admin-notice flex flex-wrap justify-between gap-3"><span>البلاغ المحدد من الإشعارات</span><Link href="/admin/moderation" prefetch={false} className="text-primary underline">عرض كل البلاغات</Link></div>}
 
         {(adminAccessNotice || notice) && (
-          <div className="rounded-md border bg-white px-4 py-3 text-sm text-muted-foreground shadow-sm dark:bg-card">
+          <div className="rounded-md border bg-card px-4 py-3 text-sm text-muted-foreground shadow-sm">
             {adminAccessNotice || notice}
           </div>
         )}

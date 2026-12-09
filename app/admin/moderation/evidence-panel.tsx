@@ -154,7 +154,7 @@ export function EvidencePanel({
         {busy ? 'جارٍ التحميل...' : 'الأدلة المحفوظة'}
       </Button>
       {error && (
-        <p role="alert" className="text-red-600">
+        <p role="alert" className="text-destructive">
           {error}
         </p>
       )}
@@ -165,23 +165,23 @@ export function EvidencePanel({
               event.action === 'case.opened' &&
               (event.payload as { legacy?: boolean } | null)?.legacy,
           ) && (
-            <p className="text-xs text-amber-700 dark:text-amber-300">
+            <p className="text-xs text-(color:--admin-warning)">
               حُفظت هذه القضية القديمة من البيانات المتبقية وقت الترحيل، وليست
               نسخة مؤكدة من وقت البلاغ الأصلي.
             </p>
           )}
           <div className="admin-evidence-summary">
-            <span className="admin-status">
+            <span data-admin-status={current.status} className="admin-status">
               القضية: {statusLabels[current.status] ?? current.status}
             </span>
-            <span className="admin-status" role="status">
+            <span data-admin-status={current.captureStatus} className="admin-status" role="status">
               {statusLabels[current.captureStatus] ?? current.captureStatus}
             </span>
             {current.retainUntil && (
               <span>الاحتفاظ حتى: {date(current.retainUntil)}</span>
             )}
             {current.legalHold && (
-              <span className="text-amber-700 dark:text-amber-300">
+              <span className="text-(color:--admin-warning)">
                 الإتلاف معلّق
               </span>
             )}
@@ -404,7 +404,7 @@ export function EvidencePanel({
                     <Button
                       type="button"
                       variant="outline"
-                      className="text-red-600"
+                      className="text-destructive"
                       disabled={
                         busy ||
                         reason.trim().length < 5 ||

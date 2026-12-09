@@ -251,7 +251,7 @@ export default function AdminCommissionsPage() {
   if (!isAdminAccessAllowed) return <main dir="rtl"><div className="admin-page"><AdminPageHeading title="إدارة رسوم المنصة" /><p role="status">{adminAccessNotice || 'جارٍ التحقق من الصلاحية…'}</p></div></main>;
 
   return (
-    <main className="min-h-screen bg-[#e8edf3] text-[#142033] dark:bg-[#0a111c] dark:text-foreground" dir="rtl">
+    <main className="min-h-screen smartstore-stable-page bg-background text-foreground" dir="rtl">
       <FloatingActionNotice
         closeLabel="إغلاق نتيجة إجراء الرسوم"
         message={notice}
@@ -272,11 +272,11 @@ export default function AdminCommissionsPage() {
         title="تأكيد حذف سجل الرسوم"
         tone="danger"
       />
-      <div className="admin-page">
+      <div className="admin-page smartstore-stable-content">
         <AdminPageHeading title="إدارة رسوم المنصة" />
 
         {(adminAccessNotice || notice) && (
-          <div className="rounded-md border bg-white px-4 py-3 text-sm text-muted-foreground shadow-sm dark:bg-card">
+          <div className="rounded-md border bg-card px-4 py-3 text-sm text-muted-foreground shadow-sm">
             {adminAccessNotice || notice}
           </div>
         )}
@@ -298,7 +298,7 @@ export default function AdminCommissionsPage() {
 
         <section className="admin-section">
           <div className="mb-4 flex items-center gap-2 text-sm font-bold">
-            <Receipt className="size-4 text-blue-600" />
+            <Receipt className="size-4 text-primary" />
             سجل رسوم المنصة
           </div>
 
@@ -320,9 +320,9 @@ export default function AdminCommissionsPage() {
                       <h2 className="text-base font-bold">
                         {commission.listing?.title ?? 'إعلان غير متاح'}
                       </h2>
-                      <span className="admin-status mt-2">{formatStatus(commission.status)}</span>
+                      <span data-admin-status={commission.status} className="admin-status mt-2">{formatStatus(commission.status)}</span>
                     </div>
-                    <span className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 dark:bg-blue-400/10 dark:text-blue-200">
+                    <span className="inline-flex items-center gap-1 rounded-md bg-secondary px-2.5 py-1 text-xs font-semibold text-primary">
                       <ShieldCheck className="size-3.5" />
                       {commission.commissionRatePercent}%
                     </span>
