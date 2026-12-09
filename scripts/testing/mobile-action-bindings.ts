@@ -14,7 +14,9 @@ const anchors: Record<string, MobileOperationContract['actionEvidence']> = {
     binding(listingVideo, 'action: "submit"', 'Submit the saved upload identity for server publication.'),
     binding(listingVideo, 'action: cancel ? "cancel" : "remove"', 'Cancel an upload or remove the published clip by its identity.'),
   ],
-  'listing.publish': [binding('src/features/listing-editor/screen.tsx', 'coordinator.enqueue(', 'The editor hands the submitted snapshot to the application-owned coordinator.'),
+  'listing.publish': [
+    binding('src/features/listing-editor/screen.tsx', 'checkPublication: "1"', 'The preview checks publication eligibility when the seller presses publish.'),
+    binding('src/features/listing-editor/screen.tsx', 'coordinator.enqueue(', 'The editor hands the submitted snapshot to the application-owned coordinator.'),
     binding('src/core/listing-publication.ts', '{ action: "publish" }', 'The coordinator uses the existing listing PATCH after verifying all selected images.')],
   'listing.pause': [binding(listings, 'action(menuListing, "pause")', 'My listings dispatches the pause action after confirmation.')],
   'listing.mark-sold': [binding(listings, 'action(menuListing, "mark_sold")', 'My listings dispatches the sold action after confirmation.')],

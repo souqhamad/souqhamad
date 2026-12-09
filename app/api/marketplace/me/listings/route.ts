@@ -1,4 +1,5 @@
-import { assertSellerListingCreationAvailable, listSellerListingsPage } from '@/agent/marketplace/repository';
+import { isNewListingPublication } from '@/agent/marketplace/listing-limits';
+import { assertSellerListingPublicationAvailable, getListing, listSellerListingsPage } from '@/agent/marketplace/repository';
 import { listingCreationErrorResponse } from '@/lib/api/listing-creation-error';
 import { noStoreHeaders } from '@/lib/api/no-store';
 import { getAuthSession } from '@/lib/auth/session';
@@ -19,14 +20,25 @@ export async function GET(request: Request) {
     );
   }
 
-  if (new URL(request.url).searchParams.get('checkCreation') === '1') {
+  const { searchParams } = new URL(request.url);
+  if (searchParams.get('checkPublication') === '1') {
+    const listingId = searchParams.get('listingId');
+    const listing = listingId ? await getListing(listingId) : null;
+    if (listingId && (!listing || listing.sellerId !== session.user.id || listing.status === 'deleted')) {
+      return Response.json({ error: 'listing_not_found' }, { status: 404, headers: noStoreHeaders });
+    }
     try {
-      await assertSellerListingCreationAvailable(session.user.id);
+      if (!listing || isNewListingPublication(listing)) await assertSellerListingPublicationAvailable(session.user.id);
     } catch (error) {
       const creationError = listingCreationErrorResponse(error);
       if (creationError) return creationError;
       throw error;
     }
+    return new Response(null, { status: 204, headers: noStoreHeaders });
+  }
+
+  // Released clients check before opening the editor. Saving has its own draft limit.
+  if (searchParams.get('checkCreation') === '1') {
     return new Response(null, { status: 204, headers: noStoreHeaders });
   }
 

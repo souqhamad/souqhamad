@@ -106,7 +106,9 @@ async function checkConcurrentWrites(t: TestContext, directUploads: boolean) {
   assert.equal((await drafts[rejectedIndex].json()).error, 'listing_draft_limit_reached');
   const { listing: draft } = await drafts[1 - rejectedIndex].json();
   assert.equal((await action(draft.id, 'delete')).status, 200);
-  assert.equal((await save('draft-' + (rejectedIndex + 1))).status, 201);
+  const replacement = await save('draft-' + (rejectedIndex + 1));
+  assert.equal(replacement.status, 201);
+  const { listing: savedDraft } = await replacement.json();
 
   const data = { action: 'publish', imageCount: 0, category: 'furniture', title: 'Desk',
     description: 'Solid wood desk', city: 'Riyadh', price: 100 };
@@ -121,6 +123,14 @@ async function checkConcurrentWrites(t: TestContext, directUploads: boolean) {
   const next = ids[blocked];
   assert.equal((await action(first, 'delete')).status, 200);
   assert.equal((await action(next, 'publish')).status, 409);
+  const update = await PATCH(request('PATCH', 'edit-during-cooldown', { title: 'Edited in cooldown' }),
+    { params: Promise.resolve({ listingId: savedDraft.id }) });
+  assert.equal(update.status, 200);
+  assert.equal((await update.json()).listing.title, 'Edited in cooldown');
+  assert.equal((await action(savedDraft.id, 'delete')).status, 200);
+  const duringCooldown = await Promise.all([save('cooldown-draft-1'), save('cooldown-draft-2')]);
+  assert.deepEqual(duringCooldown.map(response => response.status).sort(), [201, 409]);
+  assert.equal((await duringCooldown.find(response => response.status === 409)!.json()).error, 'listing_draft_limit_reached');
   assert.equal(await prisma.listing.count({ where: { sellerId: owner, firstPublishedAt: { not: null } } }), 1);
   await prisma.listing.update({ where: { id: first }, data: { firstPublishedAt: new Date(Date.now() - 6 * 60 * 60 * 1_000) } });
   assert.equal((await action(next, 'publish')).status, 200);

@@ -41,6 +41,10 @@ async function main() {
       category: 'mobile_phones', title: 'هاتف لاختبار التخزين المحلي' });
     await webPush.savePushSubscription({ userId, endpoint, p256dh: 'synthetic-p256dh', auth: 'synthetic-auth' });
     await mobilePush.saveMobilePushToken({ userId, token, platform: 'android' });
+  } else {
+    assert.throws(() => marketplace.createManualListingDraft({
+      sellerId: userId, category: 'mobile_phones', title: 'مسودة ثانية',
+    }), { code: 'listing_draft_limit_reached' });
   }
   const listing = marketplace.getListing(listingId);
   const subscriptions = await webPush.listActiveSubscriptionsForUser(userId);
