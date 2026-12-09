@@ -70,10 +70,10 @@ export function ActionConfirmDialog({
         }
       }}
     >
-      <DialogContent className="max-w-[22rem] rounded-lg p-0 text-right" dir="rtl">
+      <DialogContent data-confirm-tone={tone} className="max-w-[22rem] rounded-lg p-0 text-right" dir="rtl">
         <div className="grid gap-4 px-5 pb-5 pt-6">
           <DialogHeader className="items-center text-center">
-            <div className={`grid size-12 place-items-center rounded-full ${config.iconClass}`}>
+            <div data-confirm-icon className={`grid size-12 place-items-center rounded-full ${config.iconClass}`}>
               <Icon className="size-6" />
             </div>
             <DialogTitle className="text-lg font-bold text-slate-950 dark:text-foreground">

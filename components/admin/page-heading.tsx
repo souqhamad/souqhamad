@@ -10,7 +10,7 @@ export function AdminPageHeading({
   actions?: ReactNode;
 }) {
   return (
-    <header className="admin-page-heading">
+    <header className="admin-page-heading smartstore-stable-header">
       <div className="min-w-0">
         <div className="mb-2 flex items-center gap-1 text-xs text-muted-foreground">
           <Link href="/admin" prefetch={false} className="hover:text-primary">

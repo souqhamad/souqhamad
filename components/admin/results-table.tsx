@@ -59,7 +59,7 @@ export function AdminResultsTable({
               ))}
               <td className="admin-result-open">
                 {row.dirty && (
-                  <span className="text-xs text-amber-700 dark:text-amber-300">
+                  <span className="text-xs text-(color:--admin-warning)">
                     مسودة
                   </span>
                 )}

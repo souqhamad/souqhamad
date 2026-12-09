@@ -109,11 +109,13 @@ export function FloatingActionNotice({
       className="viewport-notice pointer-events-none fixed inset-x-0 top-1/2 z-[2147483647] grid -translate-y-1/2 place-items-center px-4 [padding-bottom:env(safe-area-inset-bottom)] [padding-top:env(safe-area-inset-top)]"
       ref={noticeRef}
       dir="rtl"
+      data-notice-tone={tone}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
       role={tone === 'success' || tone === 'info' ? 'status' : 'alert'}
     >
       <section
+        data-notice-part="surface"
         className={cn(
           'pointer-events-auto relative isolate max-h-[calc(var(--overlay-height,100dvh)-2rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] w-full overflow-x-hidden overflow-y-auto rounded-lg border border-border/80 bg-card/95 text-card-foreground shadow-2xl backdrop-blur-xl dark:border-white/10 dark:bg-card/95',
           'motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:slide-in-from-bottom-2 motion-safe:duration-200',
@@ -125,6 +127,7 @@ export function FloatingActionNotice({
       >
         <div
           aria-hidden="true"
+          data-notice-part="accent"
           className={cn(
             'absolute inset-x-0 top-0 h-1 bg-gradient-to-l',
             toneConfig.accent,
@@ -132,6 +135,7 @@ export function FloatingActionNotice({
         />
         <div
           aria-hidden="true"
+          data-notice-part="accent"
           className={cn(
             'absolute -top-20 right-1/2 size-36 translate-x-1/2 rounded-full bg-gradient-to-br opacity-10 blur-2xl',
             toneConfig.accent,
@@ -149,6 +153,7 @@ export function FloatingActionNotice({
           <X className="size-5" />
         </button>
         <div
+          data-notice-part="tone"
           className={cn(
             'grid place-items-center rounded-full ring-1',
             toneConfig.iconRing,
@@ -156,6 +161,7 @@ export function FloatingActionNotice({
           )}
         >
           <span
+            data-notice-part="icon"
             className={cn(
               'grid place-items-center rounded-full shadow-lg',
               toneConfig.icon,
@@ -190,6 +196,7 @@ export function FloatingActionNotice({
             )}
             {statusLabel && (
               <span
+                data-notice-part="tone"
                 className={cn(
                   'inline-flex max-w-full items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold ring-1',
                   toneConfig.status,

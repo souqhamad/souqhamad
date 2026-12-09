@@ -139,7 +139,7 @@ export default function AdminSiteMessagePage() {
   const fieldsDisabled = !isAdminAccessAllowed || !hasLoaded || isLoading || isSaving;
 
   return (
-    <main className="min-h-screen bg-[#e8edf3] text-[#142033] dark:bg-[#0a111c] dark:text-foreground" dir="rtl">
+    <main className="min-h-screen smartstore-stable-page bg-background text-foreground" dir="rtl">
       <FloatingActionNotice
         closeLabel="إغلاق نتيجة إجراء رسائل التطبيق"
         message={notice}
@@ -147,17 +147,17 @@ export default function AdminSiteMessagePage() {
         open={Boolean(notice)}
         tone={notice.startsWith('تم') ? 'success' : 'danger'}
       />
-      <div className="admin-page">
+      <div className="admin-page smartstore-stable-content">
         <AdminPageHeading title="رسائل التطبيق" />
         {adminAccessNotice && (
-          <p role="status" className="rounded-md border bg-white px-4 py-3 text-sm text-muted-foreground shadow-sm dark:bg-card">
+          <p role="status" className="rounded-md border bg-card px-4 py-3 text-sm text-muted-foreground shadow-sm">
             {adminAccessNotice}
           </p>
         )}
 
         <section className="admin-section grid gap-4" hidden={!isAdminAccessAllowed} aria-busy={isLoading || isSaving}>
           <div className="flex items-start gap-3">
-            <Megaphone className="mt-0.5 size-5 text-blue-700 dark:text-blue-300" />
+            <Megaphone className="mt-0.5 size-5 text-primary" />
             <div>
               <h2 className="text-sm font-bold">رسائل التطبيق</h2>
               <p className="mt-1 text-xs text-muted-foreground">رسالة عامة تظهر داخل التطبيق دون إيقاف عمله.</p>

@@ -2,13 +2,13 @@ import Link from 'next/link';
 import type { CSSProperties } from 'react';
 
 const colors = [
-  '#3a6fb8',
-  '#159a83',
-  '#ca8a04',
-  '#9f5077',
-  '#64748b',
-  '#0891b2',
-  '#dc6060',
+  'var(--admin-link)',
+  'var(--admin-success)',
+  'var(--admin-warning)',
+  'var(--admin-chart-accent)',
+  'var(--muted-foreground)',
+  'var(--admin-info)',
+  'var(--admin-danger)',
 ];
 export function StatusDistribution({
   title,

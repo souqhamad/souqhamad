@@ -104,8 +104,8 @@ export default function AdminAuditLogPage() {
   if (!isAdminAccessAllowed) return <main dir="rtl"><div className="admin-page"><AdminPageHeading title="سجل الإدارة" /><p role="status">{adminAccessNotice || 'جارٍ التحقق من الصلاحية…'}</p></div></main>;
 
   return (
-    <main className="min-h-screen bg-[#e8edf3] text-[#142033] dark:bg-[#0a111c] dark:text-foreground" dir="rtl">
-      <div className="admin-page">
+    <main className="min-h-screen smartstore-stable-page bg-background text-foreground" dir="rtl">
+      <div className="admin-page smartstore-stable-content">
         <AdminPageHeading title="سجل الإدارة" />
 
         {(adminAccessNotice || notice) && <p className="text-sm text-muted-foreground">{adminAccessNotice || notice}</p>}
@@ -145,7 +145,7 @@ export default function AdminAuditLogPage() {
                     <p className="mt-1 break-all text-xs text-muted-foreground">listing: loading-placeholder</p>
                     <p className="mt-2 text-xs">admin@example.com</p>
                     <div className="mt-3 text-xs">
-                      <span className="cursor-pointer text-blue-700 dark:text-blue-300">عرض التفاصيل</span>
+                      <span className="cursor-pointer text-primary">عرض التفاصيل</span>
                     </div>
                   </div>
                   <time className="text-xs text-muted-foreground">١٣ أكتوبر ٢٠٢٦، ٨:٠٠ ص</time>
@@ -163,7 +163,7 @@ export default function AdminAuditLogPage() {
                   <p className="mt-2 min-h-4 text-xs">{record.admin ? record.admin.name || record.admin.email : 'حساب إداري محذوف'}</p>
                   {Object.keys(record.metadata ?? {}).length > 0 && (
                     <details className="mt-3 min-h-4 text-xs">
-                      <summary className="cursor-pointer text-blue-700 dark:text-blue-300">عرض التفاصيل</summary>
+                      <summary className="cursor-pointer text-primary">عرض التفاصيل</summary>
                       <div className="mt-3"><RecordDetails value={record.metadata} /></div>
                     </details>
                   )}
