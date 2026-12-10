@@ -30,15 +30,15 @@ function StoreOption({ platform, url, recommended }: {
     aria-label={`تطبيق ${name}`}
     data-store-platform={platform}
     data-store-state={url ? 'configured' : 'unpublished'}
-    className={`rounded-2xl border p-5 ${recommended ? 'border-emerald-200/55 bg-emerald-100/10' : 'border-white/15 bg-white/5'}`}
+    className={`rounded-2xl border p-5 ${recommended ? 'border-emerald-200/55 bg-[#102c2c]' : 'border-white/15 bg-[#0a2525]'}`}
   >
     <div className="mb-4 flex items-center justify-between gap-3">
       <h2 className="flex items-center gap-2 text-lg font-bold"><Smartphone aria-hidden="true" className="size-5 text-emerald-200" /><span dir="ltr">{name}</span></h2>
-      <span className="rounded-full bg-white/10 px-2.5 py-1 text-xs text-emerald-100">{url ? store : 'قريبًا'}</span>
+      <span className="rounded-full bg-[#102c2c] px-2.5 py-1 text-xs text-emerald-100">{url ? store : 'قريبًا'}</span>
     </div>
     {url ? <a className={`${className} bg-emerald-200 text-[#0a2525] hover:bg-emerald-100`} href={url} rel="noreferrer">
       الانتقال إلى {store}<ArrowUpLeft aria-hidden="true" className="size-4" />
-    </a> : <button className={`${className} cursor-default bg-white/10 text-white/65`} type="button" disabled>
+    </a> : <button className={`${className} cursor-default bg-[#102c2c] text-white/65`} type="button" disabled>
       {name} — قريبًا
     </button>}
     {recommended && <p className="mt-3 flex items-center gap-1.5 text-xs text-emerald-100"><Check aria-hidden="true" className="size-3.5" />مناسب لجهازك</p>}
@@ -51,7 +51,6 @@ export function AppDownloadGateway({ platform, androidStoreUrl, iosStoreUrl, tar
   const noStoreLinks = !androidStoreUrl && !iosStoreUrl;
 
   return <main className="app-download-gateway relative isolate min-h-dvh overflow-hidden bg-[#081b20] px-5 py-9 text-white sm:px-8 sm:py-14" dir="rtl" data-customer-gateway-target={destination.nativePath}>
-    <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top_right,rgba(28,194,111,0.22),transparent_60%),radial-gradient(ellipse_at_bottom_left,rgba(17,124,139,0.28),transparent_65%)]" />
     <div className="mx-auto flex min-h-[calc(100dvh-4.5rem)] w-full max-w-5xl flex-col justify-between gap-10 sm:min-h-[calc(100dvh-7rem)]">
       <header className="flex items-center gap-3">
         <Image alt="شعار سوق حمد" src="/hamad-market-logo.webp" width={52} height={52} className="rounded-2xl" priority />
@@ -70,7 +69,7 @@ export function AppDownloadGateway({ platform, androidStoreUrl, iosStoreUrl, tar
             <p className="text-sm leading-7 text-slate-300" aria-live="polite">{openingAttempted
               ? 'إذا لم يفتح التطبيق، تأكد أنه مثبت على جوالك. ستظهر روابط التحميل الرسمية أدناه عند إتاحتها.'
               : 'إذا كان التطبيق مثبتًا على جوالك، يمكنك فتحه مباشرة.'}</p>
-          </div> : <div className="flex max-w-md items-center gap-4 rounded-2xl border border-white/15 bg-white/5 p-4" data-app-download-qr>
+          </div> : <div className="flex max-w-md items-center gap-4 rounded-2xl border border-white/15 bg-[#0a2525] p-4" data-app-download-qr>
             <a href={destination.webUrl} aria-label="رابط سوق حمد للجوال" className="shrink-0 rounded-xl bg-white p-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-200">
               <QRCodeSVG value={destination.webUrl} title="افتح سوق حمد على جوالك" size={104} marginSize={4} fgColor="#0a2525" bgColor="#ffffff" />
             </a>

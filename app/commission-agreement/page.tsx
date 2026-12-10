@@ -128,7 +128,7 @@ export default function CommissionAgreementPage() {
               </span>
             </label>
 
-            <div className="fixed inset-x-0 bottom-0 z-40 mx-auto grid w-full max-w-4xl grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-t border-slate-200 bg-[#e8edf3]/95 px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur dark:border-slate-700 dark:bg-[#0a111c]/95 sm:static sm:grid-cols-[1fr_auto] sm:gap-3 sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 sm:backdrop-blur-none">
+            <div className="fixed inset-x-0 bottom-0 z-40 mx-auto grid w-full max-w-4xl grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-t border-slate-200 bg-[#e8edf3] px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] dark:border-slate-700 dark:bg-[#0a111c] sm:static sm:grid-cols-[1fr_auto] sm:gap-3 sm:border-0 sm:bg-transparent sm:px-0 sm:py-0">
               <div className="flex items-start gap-2 text-xs leading-4 text-muted-foreground">
                 <BadgeCheck className="mt-1 size-4 shrink-0 text-blue-600" />
                 يتم حفظ الإقرار قبل تحويلك إلى مزود الدخول المختار.
