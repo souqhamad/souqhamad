@@ -17,6 +17,7 @@ type ChatRequest = {
   messages?: unknown;
   chatOwnerId?: unknown;
   chatConversationId?: unknown;
+  listingEditorVersion?: unknown;
 };
 
 function textResponse(generate: () => Promise<string>, release: () => Promise<void> = async () => {}) {
@@ -79,7 +80,8 @@ export async function POST(request: Request) {
   const admission = await reserveChatGeneration(session);
   if (admission.response) return admission.response;
   return textResponse(
-    () => answerPlatformQuestion(question, buildHamadHistory(messages.slice(0, messages.lastIndexOf(latest))), request.signal),
+    () => answerPlatformQuestion(question, buildHamadHistory(messages.slice(0, messages.lastIndexOf(latest))),
+      request.signal, body.listingEditorVersion === 2),
     admission.release,
   );
 }

@@ -41,15 +41,22 @@ export function isListingLimitReachedError(
 }
 
 // New publications consume the cooldown once, even if the listing is later deleted.
-export const listingPublicationCooldownMs = 6 * 60 * 60 * 1_000;
+export const listingPublicationCooldownHours = 6;
+export const listingPublicationCooldownMs = listingPublicationCooldownHours * 60 * 60 * 1_000;
+export const listingPublicationWindowMessage =
+  `يمكنك نشر إعلان جديد بعد مرور ${listingPublicationCooldownHours} ساعات على نشر آخر إعلان.`;
 
 const creationMessages = {
-  listing_publication_cooldown: 'يمكنك نشر إعلان جديد بعد مرور 6 ساعات على نشر آخر إعلان. يمكنك حفظ المسودة ونشرها لاحقًا.',
+  listing_publication_cooldown: `${listingPublicationWindowMessage} يمكنك حفظ المسودة ونشرها لاحقًا.`,
   listing_draft_limit_reached: 'لديك مسودة محفوظة. أكملها أو احذفها من «إعلاناتي» قبل حفظ مسودة جديدة.',
 };
 
 export class ListingCreationPolicyError extends Error {
-  constructor(readonly code: keyof typeof creationMessages, readonly retryAt?: string) {
+  constructor(
+    readonly code: keyof typeof creationMessages,
+    readonly retryAt?: string,
+    readonly existingDraft?: { id: string; title: string },
+  ) {
     super(creationMessages[code]);
     this.name = 'ListingCreationPolicyError';
   }

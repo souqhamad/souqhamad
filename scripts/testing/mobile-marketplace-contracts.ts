@@ -186,9 +186,11 @@ export const mobileMarketplaceContracts = [
   },
   {
     id: 'listing.delete', label: 'Delete my listing',
-    endpoints: [`PATCH ${listingEndpoint}`], mobileFiles: ['src/app/(tabs)/listings.tsx'],
-    serverEffects: ['Apply action=delete through the owner route and preserve retention/storage cleanup rules.'],
+    endpoints: [`PATCH ${listingEndpoint}`], mobileFiles: ['src/app/(tabs)/listings.tsx', 'src/features/listing-editor/screen.tsx'],
+    serverEffects: ['Delete an owned listing, or condition deletion on draft status from the editor. Preserve retention/storage cleanup rules.'],
     scenarios: [lifecycle('Actual PATCH action=delete returns deleted after the lifecycle ownership checks.'),
+    scenario('tests/listing-submission.test.ts', 'a seller can replace a deleted draft immediately and a second draft stays blocked', 'node',
+      'The draft conflict identifies the owner’s saved draft. The draft-only deletion enforces ownership and frees the slot.'),
     directDatabase('database cancellation, deletion and account deactivation reject late completion',
       'An image worker completion arriving after listing deletion cannot attach an image.')],
     remainingChecks: ['The lifecycle scenario does not certify all evidence-retention or object-storage deletion permutations; those have separate evidence/storage suites.', ...nativeChecks],

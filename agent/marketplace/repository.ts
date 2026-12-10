@@ -2397,9 +2397,12 @@ async function persistNewListing(
           }
           if (options.status === 'submitting') {
             await assertDatabaseListingPublicationAvailable(tx, user.id);
-          } else if (!options.historicalFixture &&
-            await tx.listing.count({ where: { sellerId: user.id, status: 'draft' } })) {
-            throw new ListingCreationPolicyError('listing_draft_limit_reached');
+          } else if (!options.historicalFixture) {
+            const draft = await tx.listing.findFirst({
+              where: { sellerId: user.id, status: 'draft' },
+              select: { id: true, title: true },
+            });
+            if (draft) throw new ListingCreationPolicyError('listing_draft_limit_reached', undefined, { id: draft.id, title: draft.title ?? '' });
           }
           const sellerListingCount = await tx.listing.count({
             where: {
@@ -2613,10 +2616,11 @@ export async function setListingStatusForSeller(
   listingId: string,
   sellerId: string,
   status: Extract<ListingStatus, 'published' | 'paused' | 'sold' | 'deleted'>,
+  requiredStatus?: ListingStatus,
 ) {
   if (!shouldUseDatabaseStore()) {
     const existingListing = memoryStore.getListing(listingId);
-    if (!existingListing || existingListing.sellerId !== sellerId) return null;
+    if (!existingListing || existingListing.sellerId !== sellerId || (requiredStatus && existingListing.status !== requiredStatus)) return null;
     if (status === 'published' && !existingListing.category.trim()) return existingListing;
     const previousStatus = existingListing.status;
     if (previousStatus === 'submitting' && status !== 'published' && status !== 'deleted') return null;
@@ -2665,7 +2669,7 @@ export async function setListingStatusForSeller(
 
   const existing = await getListing(listingId);
 
-  if (!existing || existing.sellerId !== sellerId) {
+  if (!existing || existing.sellerId !== sellerId || (requiredStatus && existing.status !== requiredStatus)) {
     return null;
   }
 

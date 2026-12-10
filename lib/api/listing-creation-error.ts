@@ -7,5 +7,6 @@ export function listingCreationErrorResponse(error: unknown) {
     error: error.code,
     message: error.message,
     retryAt: error.retryAt,
+    existingDraft: error.existingDraft,
   }, { status: 409, headers: noStoreHeaders });
 }
