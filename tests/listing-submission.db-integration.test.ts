@@ -103,9 +103,11 @@ async function checkConcurrentWrites(t: TestContext, directUploads: boolean) {
   const drafts = await Promise.all([save('draft-1'), save('draft-2')]);
   assert.deepEqual(drafts.map(response => response.status).sort(), [201, 409]);
   const rejectedIndex = drafts.findIndex(response => response.status === 409);
-  assert.equal((await drafts[rejectedIndex].json()).error, 'listing_draft_limit_reached');
   const { listing: draft } = await drafts[1 - rejectedIndex].json();
-  assert.equal((await action(draft.id, 'delete')).status, 200);
+  const conflict = await drafts[rejectedIndex].json();
+  assert.equal(conflict.error, 'listing_draft_limit_reached');
+  assert.deepEqual(conflict.existingDraft, { id: draft.id, title: 'Concurrent draft' });
+  assert.equal((await action(draft.id, 'delete_draft')).status, 200);
   const replacement = await save('draft-' + (rejectedIndex + 1));
   assert.equal(replacement.status, 201);
   const { listing: savedDraft } = await replacement.json();
@@ -121,6 +123,8 @@ async function checkConcurrentWrites(t: TestContext, directUploads: boolean) {
   assert.equal((await publications[blocked].json()).error, 'listing_publication_cooldown');
   const first = ids[1 - blocked];
   const next = ids[blocked];
+  assert.equal((await action(first, 'delete_draft')).status, 404);
+  assert.equal((await prisma.listing.findUniqueOrThrow({ where: { id: first } })).status, 'published');
   assert.equal((await action(first, 'delete')).status, 200);
   assert.equal((await action(next, 'publish')).status, 409);
   const update = await PATCH(request('PATCH', 'edit-during-cooldown', { title: 'Edited in cooldown' }),

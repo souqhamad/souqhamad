@@ -167,10 +167,16 @@ test('a seller can replace a deleted draft immediately and a second draft stays 
 
   const duplicate = await save('draft-replacement');
   assert.equal(duplicate.status, 409);
-  assert.equal((await duplicate.json()).error, 'listing_draft_limit_reached');
+  assert.deepEqual(await duplicate.json(), {
+    error: 'listing_draft_limit_reached',
+    message: 'لديك مسودة محفوظة. أكملها أو احذفها من «إعلاناتي» قبل حفظ مسودة جديدة.',
+    existingDraft: { id: listing.id, title: details.title },
+  });
   assert.equal((await PATCH(request('PATCH', owner, { title: 'استكمال المسودة' }),
     { params: Promise.resolve({ listingId: listing.id }) })).status, 200);
-  assert.equal((await PATCH(request('PATCH', owner, { action: 'delete' }),
+  assert.equal((await PATCH(request('PATCH', 'not-draft-owner', { action: 'delete_draft' }),
+    { params: Promise.resolve({ listingId: listing.id }) })).status, 404);
+  assert.equal((await PATCH(request('PATCH', owner, { action: 'delete_draft' }),
     { params: Promise.resolve({ listingId: listing.id }) })).status, 200);
   assert.equal((await save('draft-replacement')).status, 201);
   assert.equal((await listSellerListings(owner)).filter(listing => listing.status === 'draft').length, 1);
@@ -197,6 +203,8 @@ test('drafts stay writable and replaceable during a six-hour publication cooldow
   assert.equal((await check(owner)).status, 204);
   const published = await patch(submission.id, { action: 'publish' });
   assert.equal(published.status, 200);
+  assert.equal((await patch(submission.id, { action: 'delete_draft' })).status, 404);
+  assert.equal((await getListing(submission.id))?.status, 'published');
   const { listing: { firstPublishedAt } } = await published.json();
   const retryAt = new Date(Date.parse(firstPublishedAt) + 6 * 60 * 60 * 1_000).toISOString();
 

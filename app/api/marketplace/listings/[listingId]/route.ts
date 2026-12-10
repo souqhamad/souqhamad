@@ -36,7 +36,7 @@ const updateListingSchema = z.object({
 }).refine(validListingPriceMode, { path: ['price'], message: 'negotiable_price_requires_amount' });
 
 const actionSchema = z.object({
-  action: z.enum(['publish', 'pause', 'mark_sold', 'delete']),
+  action: z.enum(['publish', 'pause', 'mark_sold', 'delete', 'delete_draft']),
 });
 
 type RouteContext = {
@@ -179,7 +179,8 @@ export async function PATCH(request: Request, context: RouteContext) {
             message: 'أكمل العنوان والوصف والمدينة والسعر قبل نشر المسودة.' }, { status: 422, headers: noStoreHeaders });
         }
       }
-      listing = await setListingStatusForSeller(listingId, session.user.id, getActionStatus(action.data.action));
+      listing = await setListingStatusForSeller(listingId, session.user.id, getActionStatus(action.data.action),
+        action.data.action === 'delete_draft' ? 'draft' : undefined);
     } catch (error) {
       await idempotency?.abandon();
       const creationError = listingCreationErrorResponse(error);

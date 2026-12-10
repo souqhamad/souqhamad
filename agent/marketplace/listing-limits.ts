@@ -49,7 +49,11 @@ const creationMessages = {
 };
 
 export class ListingCreationPolicyError extends Error {
-  constructor(readonly code: keyof typeof creationMessages, readonly retryAt?: string) {
+  constructor(
+    readonly code: keyof typeof creationMessages,
+    readonly retryAt?: string,
+    readonly existingDraft?: { id: string; title: string },
+  ) {
     super(creationMessages[code]);
     this.name = 'ListingCreationPolicyError';
   }

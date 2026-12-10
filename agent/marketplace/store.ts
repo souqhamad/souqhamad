@@ -440,8 +440,9 @@ export function createHistoricalListingForTests(input: CreateListingRecordInput,
 
 export function createManualListingDraft(input: CreateListingRecordInput) {
   loadStore();
-  if ([...listings.values()].some(listing => listing.sellerId === input.sellerId && listing.status === 'draft')) {
-    throw new ListingCreationPolicyError('listing_draft_limit_reached');
+  const draft = [...listings.values()].find(listing => listing.sellerId === input.sellerId && listing.status === 'draft');
+  if (draft) {
+    throw new ListingCreationPolicyError('listing_draft_limit_reached', undefined, { id: draft.id, title: draft.title ?? '' });
   }
   return persistNewListing(input, { status: 'draft', compliance: createUnassessedMarketplaceCompliance() });
 }
