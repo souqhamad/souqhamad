@@ -17,6 +17,8 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const mobileFallback = url.searchParams.get('native_fallback') === '1';
   const returnTo = sanitizeAuthReturnTo(url.searchParams.get('return_to'));
+  const isMobileAuth = isMobileAppRequest(request) || mobileFallback;
+  const adminSignIn = !isMobileAuth && url.searchParams.get('scope') === 'admin' && returnTo !== '/';
 
   const rateLimitResponse = await enforceApiRateLimit(request, {
     namespace: 'auth_google_start',
@@ -28,7 +30,7 @@ export async function GET(request: Request) {
     return rateLimitResponse;
   }
 
-  if (!hasCommissionAgreement(request)) {
+  if (!adminSignIn && !hasCommissionAgreement(request)) {
     const agreementUrl = new URL('/commission-agreement', getAppBaseUrl(request));
     agreementUrl.searchParams.set('provider', 'google');
     if (returnTo !== '/') agreementUrl.searchParams.set('return_to', returnTo);
@@ -48,8 +50,7 @@ export async function GET(request: Request) {
     });
   }
 
-  const isMobileAuth = isMobileAppRequest(request) || mobileFallback;
-  const oauthState = isMobileAuth ? createMobileAuthState() : createOauthState(returnTo);
+  const oauthState = isMobileAuth ? createMobileAuthState() : createOauthState(returnTo, adminSignIn ? 'admin' : undefined);
   const callbackUrl = new URL('/api/auth/google/callback', getAppBaseUrl(request));
   const authorizationUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
 

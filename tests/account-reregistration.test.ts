@@ -143,6 +143,23 @@ test('first registration preserves the verified identity and agreement', async t
   assert.equal(state.writes.length, 1);
 });
 
+test('administrative registration uses stored staff roles without recording customer consent', async t => {
+  const moderator = account({ role: 'moderator' });
+  const administrator = account({ id: 'google:staff', email: 'admin@example.test', role: 'admin' });
+  const customer = account({ id: 'google:regular', email: 'regular@example.test' });
+  const state = mockRegistration(t, [moderator, administrator, customer]);
+  for (const staff of [moderator, administrator]) {
+    const user = await persistGoogleUserRegistration(request(), { id: staff.id, email: staff.email }, 'admin');
+    assert.equal(user.role, staff.role);
+    assert.equal(state.users.get(user.id)?.commissionAgreementAccepted, undefined);
+  }
+  await assert.rejects(
+    persistGoogleUserRegistration(request(), { id: customer.id, email: customer.email }, 'admin'),
+    /ADMIN_ACCESS_REQUIRED/,
+  );
+  assert.deepEqual(state.writes.map(write => write.id), [moderator.id, administrator.id]);
+});
+
 test('Apple registration stores an encrypted revocation grant on the linked account and excludes it from the session', async t => {
   const state = mockRegistration(t, [account()]);
   const signingKey = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
@@ -336,7 +353,8 @@ test('registration stops after five unsuccessful transaction attempts', async t 
 });
 
 test('Google browser/native and Apple callbacks share the same registration policy', () => {
-  assert.match(readFileSync('lib/auth/google.ts', 'utf8'), /return persistUserRegistration\(request, user\)/);
+  assert.match(readFileSync('lib/auth/google.ts', 'utf8'), /return persistUserRegistration\(request, user, undefined, scope\)/);
+  assert.match(readFileSync('app/api/auth/google/callback/route.ts', 'utf8'), /persistGoogleUserRegistration\(request, user, scope\)/);
   assert.match(readFileSync('app/api/auth/apple/callback/route.ts', 'utf8'), /registeredUser = await persistUserRegistration\(request, user, authorization\)/);
   assert.match(readFileSync('app/api/auth/google/native/route.ts', 'utf8'), /persistGoogleUserRegistration\(request, user\)/);
 });

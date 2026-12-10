@@ -129,7 +129,7 @@ test('google auth callback uses bounded external provider calls', () => {
   assert.match(callbackRoute, /normalizeAuthEmail\(userInfo\.email\)/);
   assert.match(callbackRoute, /tokenResponse\.json\(\)\.catch/);
   assert.match(callbackRoute, /userInfoResponse\.json\(\)\.catch/);
-  assert.match(callbackRoute, /isOauthStateValid\(state, storedState\)/);
+  assert.match(callbackRoute, /isOauthStateValid\(state, storedState, scope\)/);
   assert.doesNotMatch(callbackRoute, /rememberGoogleAuthCodeSession|duplicate_callback_recovered/);
   assert.doesNotMatch(callbackRoute, /new Response\('Google token exchange failed\.'/);
 });

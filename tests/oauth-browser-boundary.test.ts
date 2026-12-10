@@ -4,10 +4,11 @@ import test from 'node:test';
 
 import { GET as startGoogle } from '@/app/api/auth/google/start/route';
 import { GET as callbackGoogle } from '@/app/api/auth/google/callback/route';
+import { GET as readSession } from '@/app/api/auth/session/route';
 import { POST as callbackApple } from '@/app/api/auth/apple/callback/route';
 import { GET as startApple } from '@/app/api/auth/apple/start/route';
 import { createMobileAuthState } from '@/lib/auth/mobile-oauth';
-import { createCommissionAgreementCookie, createOauthState, createOauthStateCookie, createSessionCookie, isOauthStateValid } from '@/lib/auth/session';
+import { createCommissionAgreementCookie, createOauthState, createOauthStateCookie, createSessionCookie, getAuthSession, isOauthStateValid, parseOauthState } from '@/lib/auth/session';
 
 function testEnvironment(overrides: Record<string, string> = {}) {
   const changes = {
@@ -40,6 +41,9 @@ test('browser OAuth state requires its matching signed browser cookie', () => {
   assert.equal(isOauthStateValid('unsigned-state', 'unsigned-state'), false);
   assert.equal(isOauthStateValid(`${state}tampered`, `${state}tampered`), false);
   assert.equal(isOauthStateValid(state, state), true);
+  const adminState = createOauthState('/admin', 'admin');
+  assert.equal(isOauthStateValid(adminState, adminState), false);
+  assert.equal(isOauthStateValid(adminState, adminState, 'admin'), true);
 });
 
 test('Google callback rejects missing and different browser cookies before contacting Google', async () => {
@@ -146,6 +150,71 @@ test('Google administrative sign-in returns to the signed administration destina
   } finally { globalThis.fetch = originalFetch; restore(); }
 });
 
+test('explicit administrative sign-in issues an admin-only session without a customer agreement', async () => {
+  const owner = 'scoped-owner@example.invalid';
+  const restore = testEnvironment({ SMARTSTORE_ADMIN_EMAILS: owner });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async input => String(input) === 'https://oauth2.googleapis.com/token'
+    ? Response.json({ access_token: 'synthetic-scoped-owner-access' })
+    : Response.json({ sub: 'scoped-admin', email: owner, email_verified: true });
+  try {
+    const started = await startGoogle(new Request('https://souqhamad.com/api/auth/google/start?scope=admin&return_to=%2Fadmin%2Fusers'));
+    assert.equal(started.status, 302);
+    const authorization = new URL(started.headers.get('location')!);
+    assert.equal(authorization.hostname, 'accounts.google.com');
+    const state = authorization.searchParams.get('state')!;
+    assert.equal(parseOauthState(state)?.scope, 'admin');
+    const browserCookie = cookiePair(started.headers.getSetCookie()[0]);
+    const callback = new URL('/api/auth/google/callback', 'https://souqhamad.com');
+    callback.searchParams.set('state', state);
+    callback.searchParams.set('code', 'scoped-owner-code');
+    const signedIn = await callbackGoogle(new Request(callback, { headers: { cookie: browserCookie } }));
+    assert.equal(new URL(signedIn.headers.get('location')!).pathname, '/admin/users');
+    assert.ok(sessionCookie(signedIn));
+    const cookie = cookiePair(sessionCookie(signedIn)!);
+    const request = (path: string, headers: Record<string, string> = {}) =>
+      new Request(new URL(path, 'https://souqhamad.com'), { headers: { cookie, ...headers } });
+    assert.equal(getAuthSession(request('/api/admin/users'))?.scope, 'admin');
+    assert.equal(getAuthSession(request('/admin/site-message'))?.scope, 'admin');
+    assert.equal(getAuthSession(request('/api/marketplace/me/listings', { 'x-souq-hamad-session-scope': 'admin' })), null);
+    assert.equal(getAuthSession(request('/api/auth/mobile/open')), null);
+    assert.equal((await (await readSession(request('/api/auth/session'))).json()).authenticated, false);
+    const adminSession = await (await readSession(request('/api/auth/session', { 'x-souq-hamad-session-scope': 'admin' }))).json();
+    assert.equal(adminSession.authenticated, true);
+    assert.equal(adminSession.user.role, 'owner');
+    assert.equal(adminSession.commissionAgreementAccepted, false);
+  } finally { globalThis.fetch = originalFetch; restore(); }
+});
+
+test('administrative sign-in denies a customer account before creating a session', async () => {
+  const restore = testEnvironment({ SMARTSTORE_ADMIN_EMAILS: 'another-owner@example.invalid' });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async input => String(input) === 'https://oauth2.googleapis.com/token'
+    ? Response.json({ access_token: 'synthetic-non-staff-access' })
+    : Response.json({ sub: 'not-admin', email: 'market-user@example.invalid', email_verified: true });
+  try {
+    const started = await startGoogle(new Request('https://souqhamad.com/api/auth/google/start?scope=admin&return_to=%2Fadmin'));
+    const state = new URL(started.headers.get('location')!).searchParams.get('state')!;
+    const response = await callbackGoogle(new Request(
+      `https://souqhamad.com/api/auth/google/callback?code=scoped-customer-code&state=${encodeURIComponent(state)}`,
+      { headers: { cookie: cookiePair(started.headers.getSetCookie()[0]) } },
+    ));
+    assert.equal(response.status, 403);
+    assert.equal(sessionCookie(response), undefined);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+  } finally { globalThis.fetch = originalFetch; restore(); }
+});
+
+test('admin scope requires an administrative return path and preserves mobile agreement requirements', async () => {
+  const restore = testEnvironment();
+  try {
+    for (const query of ['scope=admin&return_to=%2Ffavorites', 'scope=admin&return_to=%2Fadmin&native_fallback=1']) {
+      const response = await startGoogle(new Request(`https://souqhamad.com/api/auth/google/start?${query}`));
+      assert.equal(new URL(response.headers.get('location')!).pathname, '/commission-agreement');
+    }
+  } finally { restore(); }
+});
+
 test('Google sign-in without a destination sends only administrative accounts to the admin page', async () => {
   const owner = 'google-owner@example.invalid';
   const restore = testEnvironment({ SMARTSTORE_ADMIN_EMAILS: owner });
@@ -179,13 +248,21 @@ test('Apple form_post rejects an absent browser binding before external token ex
   let calls = 0;
   globalThis.fetch = async () => { calls++; throw new Error('Unexpected provider request'); };
   try {
-    const state = createOauthState();
-    const response = await callbackApple(new Request('https://souqhamad.com/api/auth/apple/callback', {
-      method: 'POST', body: new URLSearchParams({ code: 'apple-code', id_token: 'apple-token', state }),
-    }));
-    assert.equal(response.status, 400);
-    assert.equal(sessionCookie(response), undefined);
+    const adminState = createOauthState('/admin', 'admin');
+    for (const [state, cookie] of [
+      [createOauthState(), ''],
+      [adminState, cookiePair(createOauthStateCookie(adminState))],
+    ]) {
+      const response = await callbackApple(new Request('https://souqhamad.com/api/auth/apple/callback', {
+        method: 'POST',
+        headers: { cookie },
+        body: new URLSearchParams({ code: 'apple-code', id_token: 'apple-token', state }),
+      }));
+      assert.equal(response.status, 400);
+      assert.equal(sessionCookie(response), undefined);
+    }
     assert.equal(calls, 0);
+    const state = createOauthState();
     const cookie = createOauthStateCookie(state, { sameSite: 'None', secure: true });
     assert.match(cookie, /SameSite=None/);
     assert.match(cookie, /Secure/);

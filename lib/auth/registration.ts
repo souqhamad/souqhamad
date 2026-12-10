@@ -8,10 +8,12 @@ import {
   commissionPolicyVersion,
   getCommissionAgreement,
   getConfiguredRoleForEmail,
+  isConfiguredAdminEmail,
   listingPolicyVersion,
   platformAgreementVersion,
   privacyPolicyVersion,
   termsVersion,
+  type AuthSession,
   type AuthSessionUser,
 } from '@/lib/auth/session';
 import { prisma } from '@/lib/db/prisma';
@@ -62,14 +64,21 @@ export async function getRegistrationIdentityEmail(
   return normalizeAuthEmail(email);
 }
 
-export async function persistUserRegistration(request: Request, identity: AuthSessionUser, appleAuthorization?: AppleAuthorizationGrant) {
+export async function persistUserRegistration(
+  request: Request,
+  identity: AuthSessionUser,
+  appleAuthorization?: AppleAuthorizationGrant,
+  scope?: AuthSession['scope'],
+) {
+  const owner = isConfiguredAdminEmail(identity.email);
   if (process.env.SMARTSTORE_MARKETPLACE_STORE !== 'database') {
     if (process.env.NODE_ENV === 'production') throw new Error('DATABASE_USER_REGISTRATION_REQUIRED');
+    if (scope === 'admin' && !owner) throw new Error('ADMIN_ACCESS_REQUIRED');
     return identity;
   }
 
   const user = { ...identity, email: normalizeAuthEmail(identity.email) };
-  const agreement = getCommissionAgreement(request);
+  const agreement = scope === 'admin' ? null : getCommissionAgreement(request);
   const registrationData = {
     email: user.email,
     name: user.name,
@@ -139,6 +148,10 @@ export async function persistUserRegistration(request: Request, identity: AuthSe
         }
 
         const existing = byEmail ?? (byIdentity && !byIdentity.deletedAt ? byIdentity : null);
+        if (scope === 'admin' && !owner &&
+            (!existing || existing.deletedAt || (existing.role !== 'admin' && existing.role !== 'moderator'))) {
+          throw new Error('ADMIN_ACCESS_REQUIRED');
+        }
         if (existing && !existing.deletedAt) {
           const updated = await database.user.update({
             where: { id: existing.id },

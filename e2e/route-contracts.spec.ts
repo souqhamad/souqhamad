@@ -28,7 +28,7 @@ for (const entry of pages) {
       {
         await expect(page.locator('[data-admin-entry]')).toBeVisible();
         if (role === 'guest') {
-          await expect(page.getByRole('link', { name: 'تسجيل الدخول باستخدام Google' })).toHaveAttribute('href', `/api/auth/google/start?return_to=${encodeURIComponent(path)}`);
+          await expect(page.getByRole('link', { name: 'تسجيل الدخول باستخدام Google' })).toHaveAttribute('href', `/api/auth/google/start?scope=admin&return_to=${encodeURIComponent(path)}`);
         } else {
           await expect(page.getByText('هذا الحساب لا يملك صلاحية الإدارة.')).toBeVisible();
         }

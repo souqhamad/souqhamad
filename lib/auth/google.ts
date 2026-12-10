@@ -4,7 +4,7 @@ import type { JsonWebKey as CryptoJsonWebKey } from 'node:crypto';
 import { fetchWithTimeout } from '@/lib/api/fetch-timeout';
 import { normalizeAuthEmail } from '@/lib/auth/identity';
 import { persistUserRegistration } from '@/lib/auth/registration';
-import type { AuthSessionUser } from '@/lib/auth/session';
+import type { AuthSession, AuthSessionUser } from '@/lib/auth/session';
 
 const googleIssuer = 'https://accounts.google.com';
 const googleIssuerLegacy = 'accounts.google.com';
@@ -137,6 +137,7 @@ export async function verifyGoogleIdentityToken(
 export async function persistGoogleUserRegistration(
   request: Request,
   user: AuthSessionUser,
+  scope?: AuthSession['scope'],
 ) {
-  return persistUserRegistration(request, user);
+  return persistUserRegistration(request, user, undefined, scope);
 }
