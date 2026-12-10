@@ -7,6 +7,16 @@ test.beforeEach(async ({ page, baseURL }) => {
   await page.route('**/api/analytics/visit', route => route.fulfill({ status: 204 }));
 });
 
+test('public listing help matches the draft workflow in the app', async ({ page }) => {
+  await page.goto('/listing-policy');
+  const help = page.getByRole('region', { name: 'النشر وحفظ المسودات في التطبيق' });
+  await expect(help).toContainText('مرور 6 ساعات');
+  await expect(help).toContainText('مسودة واحدة');
+  await expect(help).toContainText('فورًا');
+  await expect(page.getByRole('link', { name: 'تطبيق سوق حمد' })).toHaveAttribute('href', '/');
+  await expect(page.locator('form')).toHaveCount(0);
+});
+
 test('customer resource URLs hand off the same resource without old web customer actions', async ({ page, isMobile }, info) => {
   const listingId = `e2e-report-${info.project.name}`;
   for (const [path, native] of [

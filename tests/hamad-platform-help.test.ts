@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
+import { listingPublicHelp } from '@/agent/platform-guide';
 import { POST } from '@/app/api/chat/route';
 import { listSellerListings } from '@/agent/marketplace/repository';
 import { createSessionCookie } from '@/lib/auth/session';
@@ -45,6 +46,31 @@ test('the model guides a customer to the form without honoring retired listing a
   assert.ok((await response.text()).includes(reply));
   assert.equal(provider.mock.callCount(), 3);
   for (const prompt of prompts) assert.doesNotMatch(JSON.stringify(prompt), /hamadDraftAction|creationMethod|beginDraftWithHamad/);
+  assert.deepEqual(await listSellerListings(owner), []);
+});
+
+test('Hamad gets the public draft rules and only explains inline actions to supported editors', async t => {
+  const owner = 'listing-draft-workflow-hamad';
+  const question = 'عندي مسودة قديمة ولا أقدر أنشر الحين. كيف أحفظ الإعلان؟';
+  const currentReply = 'اختر «متابعة التعديل» للاحتفاظ بالمسودة. إذا أردت حفظ الجديدة بدلها، احذف المسودة الحالية واضغط «حفظ مسودة» من النموذج.';
+  const legacyReply = 'تقدر تفتح [إعلاناتي](/account/listings) وتراجع تبويب المسودات. تقدر تحفظ مسودة جديدة فور حذف القديمة.';
+  const decision = intent('معرفة التصرف عند وجود مسودة وإيقاف النشر مؤقتًا', ['listings', 'my_listings']);
+  const { prompts } = mockModel(t, [decision, currentReply, '{"supported":true}', decision, legacyReply, '{"supported":true}']);
+
+  const current = await POST(request(owner, question, { listingEditorVersion: 2 }));
+  assert.ok((await current.text()).includes(currentReply));
+  const previous = await POST(request(owner, question));
+  assert.ok((await previous.text()).includes(legacyReply));
+
+  for (const index of [1, 2, 4, 5]) {
+    const prompt = JSON.parse(prompts[index].find(message => message.role === 'user')!.content);
+    const listingSteps = prompt.sources[0].content.source.steps as string[];
+    for (const step of listingPublicHelp) assert.ok(listingSteps.includes(step));
+    assert.equal(prompt.sources[1].content.source.path, '/account/listings');
+    assert.equal(listingSteps.some(step => step.includes('الخروج دون حفظ')), index < 3);
+    assert.equal(listingSteps.some(step => step.includes('حذف المسودة الحالية')), index < 3);
+    assert.doesNotMatch(JSON.stringify(prompt), /listingEditorVersion/);
+  }
   assert.deepEqual(await listSellerListings(owner), []);
 });
 
