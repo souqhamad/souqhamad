@@ -81,6 +81,7 @@ export async function GET(request: Request) {
   const mobileState = parseMobileAuthState(state);
   const browserState = parseOauthState(state);
   const browserReturnTo = browserState?.returnTo ?? '/';
+  const scope = browserState?.scope;
   const browserFallback = browserState?.returnTo === '/'
     ? browserDestination(browserReturnTo, getAuthSession(request)?.user)
     : browserReturnTo;
@@ -91,7 +92,7 @@ export async function GET(request: Request) {
 
   const validState = mobileState
     ? isMobileAuthStateValid(state, storedState)
-    : isOauthStateValid(state, storedState);
+    : isOauthStateValid(state, storedState, scope);
   if (!code || !validState) {
     if (isMobileStateAttempt) {
       return redirectToMobileAuthError('google_invalid_state');
@@ -215,7 +216,7 @@ export async function GET(request: Request) {
     !userInfoResponse.ok ||
     !userInfo?.sub ||
     !userInfo.email ||
-    userInfo.email_verified === false
+    (scope === 'admin' ? userInfo.email_verified !== true : userInfo.email_verified === false)
   ) {
     if (mobileState) {
       return redirectToMobileAuthError('google_profile_failed');
@@ -234,10 +235,17 @@ export async function GET(request: Request) {
   };
   let registeredUser = user;
 
-    try {
-    registeredUser = await persistGoogleUserRegistration(request, user);
+  try {
+    registeredUser = await persistGoogleUserRegistration(request, user, scope);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : 'UnknownError';
+
+    if (errorMessage === 'ADMIN_ACCESS_REQUIRED') {
+      return new Response('هذا الحساب لا يملك صلاحية الإدارة.', {
+        status: 403,
+        headers: { 'Cache-Control': 'no-store', 'Set-Cookie': clearOauthStateCookie() },
+      });
+    }
 
     if (errorMessage === 'ACCOUNT_SOFT_DELETED') {
       if (mobileState) {
@@ -273,6 +281,6 @@ export async function GET(request: Request) {
     return response;
   }
 
-  const sessionCookie = createSessionCookie(registeredUser);
+  const sessionCookie = createSessionCookie(registeredUser, scope);
   return redirectAfterGoogleAuth(request, browserDestination(browserReturnTo, registeredUser), { sessionCookie });
 }

@@ -1,5 +1,7 @@
 'use client';
 
+import { adminSignInHref } from '@/lib/auth/admin-sign-in';
+
 import { AdminPageHeading } from '@/components/admin/page-heading';
 import { TechnicalDetails } from '@/components/admin/record-details';
 import { useAdminRequest } from '@/components/admin/use-admin-request';
@@ -116,7 +118,7 @@ export default function AdminCommissionsPage() {
       if (!request.isCurrent()) return;
 
       if (response.status === 401) {
-        router.push('/api/auth/google/start');
+        router.push(adminSignInHref('/admin/commissions'));
         return;
       }
 

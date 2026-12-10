@@ -47,9 +47,12 @@ const signedOutSession: AuthSessionPayload = {
 
 const AuthSessionContext = createContext<AuthSessionContextValue | null>(null);
 
-async function fetchAuthSession(): Promise<AuthSessionPayload> {
+async function fetchAuthSession(scope: 'market' | 'admin'): Promise<AuthSessionPayload> {
   try {
-    const response = await fetch('/api/auth/session', { cache: 'no-store' });
+    const response = await fetch('/api/auth/session', {
+      cache: 'no-store',
+      headers: scope === 'admin' ? { 'x-souq-hamad-session-scope': 'admin' } : undefined,
+    });
 
     if (!response.ok) {
       return signedOutSession;
@@ -66,19 +69,22 @@ async function fetchAuthSession(): Promise<AuthSessionPayload> {
   }
 }
 
-export function AuthSessionProvider({ children }: { children: ReactNode }) {
+export function AuthSessionProvider({
+  children, scope = 'market',
+}: { children: ReactNode; scope?: 'market' | 'admin' }) {
   const [session, setSessionState] = useState<AuthSessionPayload>(signedOutSession);
   const [isSessionLoading, setIsSessionLoading] = useState(true);
   const requestVersion = useRef(0);
   const lastCommittedOwner = useRef<string | null | undefined>(undefined);
   const chatOwnerId = session.authenticated ? session.user?.id ?? null : null;
   useLayoutEffect(() => {
+    if (scope === 'admin') return;
     setChatSessionOwner(chatOwnerId);
     if (isSessionLoading) return;
     const previousOwner = lastCommittedOwner.current;
     lastCommittedOwner.current = chatOwnerId;
     if (previousOwner !== undefined && previousOwner !== chatOwnerId) announceAuthSessionChange();
-  }, [chatOwnerId, isSessionLoading]);
+  }, [chatOwnerId, isSessionLoading, scope]);
 
   const invalidateSessionRequests = useCallback(() => {
     requestVersion.current++;
@@ -93,7 +99,7 @@ export function AuthSessionProvider({ children }: { children: ReactNode }) {
   const syncSession = useCallback(async (hidePrivateContent = false, announcedElsewhere = false) => {
     const version = ++requestVersion.current;
     if (hidePrivateContent) setIsSessionLoading(true);
-    const nextSession = await fetchAuthSession();
+    const nextSession = await fetchAuthSession(scope);
     // A response started before logout or a newer verification cannot restore stale identity.
     if (version === requestVersion.current) {
       if (announcedElsewhere) lastCommittedOwner.current = nextSession.authenticated ? nextSession.user?.id ?? null : null;
@@ -101,7 +107,7 @@ export function AuthSessionProvider({ children }: { children: ReactNode }) {
       setIsSessionLoading(false);
     }
     return nextSession;
-  }, []);
+  }, [scope]);
 
   const refreshSession = useCallback(() => syncSession(true), [syncSession]);
   const verifySession = useCallback(() => syncSession(), [syncSession]);
@@ -109,7 +115,7 @@ export function AuthSessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void syncSession();
     const unsubscribe = subscribeAuthSessionChanges(() => {
-      setChatSessionOwner(null);
+      if (scope === 'market') setChatSessionOwner(null);
       setSessionState(signedOutSession);
       void syncSession(true, true);
     });
@@ -130,7 +136,7 @@ export function AuthSessionProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('pagehide', onPageHide);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [invalidateSessionRequests, syncSession]);
+  }, [invalidateSessionRequests, scope, syncSession]);
 
   const value = useMemo(
     () => ({

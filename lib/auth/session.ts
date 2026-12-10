@@ -14,6 +14,7 @@ export type AuthSession = {
   user: AuthSessionUser;
   issuedAt: number;
   expiresAt: number;
+  scope?: 'admin';
 };
 
 const sessionCookieName = 'smartstore_session';
@@ -109,12 +110,13 @@ function serializeCookie(
   return parts.join('; ');
 }
 
-export function createSignedSession(user: AuthSessionUser) {
+export function createSignedSession(user: AuthSessionUser, scope?: AuthSession['scope']) {
   const now = Math.floor(Date.now() / 1000);
   const session: AuthSession = {
     user,
     issuedAt: now,
     expiresAt: now + sessionMaxAgeSeconds,
+    scope,
   };
   const payload = base64UrlEncode(JSON.stringify(session));
   const signature = signPayload(payload);
@@ -139,6 +141,7 @@ export function parseSignedSession(value: string | undefined | null) {
     if (
       !parsed.user?.id ||
       !parsed.user.email ||
+      (parsed.scope !== undefined && parsed.scope !== 'admin') ||
       (parsed.user.sessionVersion !== undefined && (!Number.isSafeInteger(parsed.user.sessionVersion) || parsed.user.sessionVersion < 0)) ||
       typeof parsed.expiresAt !== 'number' ||
       parsed.expiresAt <= Math.floor(Date.now() / 1000)
@@ -181,15 +184,21 @@ export function getAuthSession(request: Request) {
     ? authorization.slice(bearerPrefix.length).trim()
     : '';
 
-  return parseSignedSession(
+  const session = parseSignedSession(
     getCookieValue(request, sessionCookieName) ?? bearerToken,
   );
+  if (session?.scope !== 'admin') return session;
+
+  const { pathname } = new URL(request.url);
+  const isAdminRequest = adminAuthDestinations.has(pathname) || pathname.startsWith('/api/admin/') ||
+    (pathname === '/api/auth/session' && request.headers.get('x-souq-hamad-session-scope') === 'admin');
+  return isAdminRequest ? session : null;
 }
 
-export function createSessionCookie(user: AuthSessionUser) {
+export function createSessionCookie(user: AuthSessionUser, scope?: AuthSession['scope']) {
   return serializeCookie(
     sessionCookieName,
-    encodeURIComponent(createSignedSession(user)),
+    encodeURIComponent(createSignedSession(user, scope)),
     { maxAge: sessionMaxAgeSeconds },
   );
 }
@@ -329,13 +338,14 @@ export function sanitizeAuthReturnTo(value: string | null | undefined) {
   }
 }
 
-export function createOauthState(returnTo?: string) {
+export function createOauthState(returnTo?: string, scope?: AuthSession['scope']) {
   const now = Math.floor(Date.now() / 1000);
   const state = {
     nonce: randomBytes(24).toString('base64url'),
     issuedAt: now,
     expiresAt: now + oauthStateMaxAgeSeconds,
     returnTo: sanitizeAuthReturnTo(returnTo),
+    scope,
   };
   const payload = base64UrlEncode(JSON.stringify(state));
   const signature = signPayload(`oauth-state:${payload}`);
@@ -363,17 +373,20 @@ export function parseOauthState(value: string | null | undefined) {
       nonce: string;
       expiresAt: number;
       returnTo: string;
+      scope: AuthSession['scope'];
     }>;
 
+    const returnTo = sanitizeAuthReturnTo(parsed.returnTo);
     if (
       !parsed.nonce ||
+      (parsed.scope !== undefined && (parsed.scope !== 'admin' || returnTo === '/')) ||
       typeof parsed.expiresAt !== 'number' ||
       parsed.expiresAt <= Math.floor(Date.now() / 1000)
     ) {
       return null;
     }
 
-    return { ...parsed, returnTo: sanitizeAuthReturnTo(parsed.returnTo) };
+    return { ...parsed, returnTo };
   } catch {
     return null;
   }
@@ -382,10 +395,13 @@ export function parseOauthState(value: string | null | undefined) {
 export function isOauthStateValid(
   state: string | null | undefined,
   storedState: string | undefined,
+  scope?: AuthSession['scope'],
 ) {
   // The signature proves the state came from this server, not that the browser
   // presenting it initiated this login. Require both halves of the browser flow.
-  return Boolean(state && storedState && safeEqual(state, storedState) && parseOauthState(state));
+  if (!state || !storedState || !safeEqual(state, storedState)) return false;
+  const parsed = parseOauthState(state);
+  return parsed !== null && parsed.scope === scope;
 }
 
 export function createOauthStateCookie(

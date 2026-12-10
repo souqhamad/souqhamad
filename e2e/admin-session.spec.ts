@@ -13,6 +13,7 @@ test('admin entry is independent, explicit, and preserves the requested admin de
     authStarts++;
     const url = new URL(route.request().url());
     expect(url.searchParams.get('return_to')).toBe('/admin/listings');
+    expect(url.searchParams.get('scope')).toBe('admin');
     return route.fulfill({ status: 302, headers: { location: '/admin?auth-fixture=1' } });
   });
   const response = await page.goto('/admin/listings');
@@ -22,7 +23,7 @@ test('admin entry is independent, explicit, and preserves the requested admin de
   await expect(page.locator('[data-admin-entry]')).toBeVisible();
   expect((await page.locator('[data-admin-entry]').boundingBox())?.y).toBe(0);
   const login = page.getByRole('link', { name: 'تسجيل الدخول باستخدام Google' });
-  await expect(login).toHaveAttribute('href', '/api/auth/google/start?return_to=%2Fadmin%2Flistings');
+  await expect(login).toHaveAttribute('href', '/api/auth/google/start?scope=admin&return_to=%2Fadmin%2Flistings');
   await expect(page.locator('.admin-content, .app-download-gateway, .marketplace-bottom-nav, .open-in-app-banner')).toHaveCount(0);
   expect(authStarts).toBe(0);
   await page.screenshot({ path: info.outputPath('admin-entry.png'), fullPage: true });
@@ -31,7 +32,7 @@ test('admin entry is independent, explicit, and preserves the requested admin de
   await expect(page).toHaveURL(url => url.pathname === '/admin');
 });
 
-test('admin authentication keeps the existing agreement and return-to contract', async ({ page }) => {
+test('customer authentication preserves its agreement when carrying an admin destination', async ({ page }) => {
   const response = await page.request.get('/api/auth/google/start?return_to=%2Fadmin%2Fusers', { maxRedirects: 0 });
   expect(response.status()).toBe(307);
   const location = new URL(response.headers().location);
@@ -42,6 +43,10 @@ test('admin authentication keeps the existing agreement and return-to contract',
 
 test('real logout clears the cookie, hides protected content and returns to admin', async ({ page, baseURL }) => {
   await prepare(page, baseURL!);
+  const [name, value] = createSessionCookie({
+    id: 'presentation-admin', email: 'presentation-admin@example.test', role: 'admin',
+  }, 'admin').split(';')[0].split('=');
+  await page.context().addCookies([{ name, value, url: baseURL! }]);
   // Exercise the real local session and logout handlers, rather than mocking sign-out.
   await page.unroute('**/api/auth/session');
   await page.goto('/admin');

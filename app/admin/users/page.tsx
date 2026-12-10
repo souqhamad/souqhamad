@@ -1,5 +1,7 @@
 'use client';
 
+import { adminSignInHref } from '@/lib/auth/admin-sign-in';
+
 import { AdminPageHeading } from '@/components/admin/page-heading';
 import { AdminRecordPreview } from '@/components/admin/record-preview';
 import { AdminResultsTable } from '@/components/admin/results-table';
@@ -162,7 +164,7 @@ export default function AdminUsersPage() {
         if (!request.isCurrent()) return;
 
         if (response.status === 401) {
-          router.push('/api/auth/google/start');
+          router.push(adminSignInHref('/admin/users'));
           return;
         }
 
@@ -305,7 +307,7 @@ export default function AdminUsersPage() {
         if (!request.isCurrent()) return;
 
         if (response.status === 401) {
-          router.push('/api/auth/google/start');
+          router.push(adminSignInHref('/admin/users'));
           return;
         }
 
@@ -359,7 +361,7 @@ export default function AdminUsersPage() {
         if (!request.isCurrent()) return;
 
         if (response.status === 401) {
-          router.push('/api/auth/google/start');
+          router.push(adminSignInHref('/admin/users'));
           return;
         }
 

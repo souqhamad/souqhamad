@@ -34,6 +34,7 @@ import { useAdminAccess } from '@/app/admin/use-admin-access';
 import { AdminReportNotifications } from './report-notifications';
 import { useAuthSession } from '@/hooks/use-auth-session';
 import { announceAuthSessionChange } from '@/lib/auth/session-sync';
+import { adminSignInHref } from '@/lib/auth/admin-sign-in';
 
 // Adapted from TailAdmin's sidebar/header layout; see docs/licenses/tailadmin.txt.
 const sections = [
@@ -133,7 +134,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         <h1 className="text-xl font-bold">لوحة إدارة سوق حمد</h1>
         {isAdminAccessChecking || signingOut ? <p role="status" className="text-sm text-muted-foreground">{signingOut ? 'جارٍ تسجيل الخروج…' : 'جارٍ التحقق من الدخول…'}</p> : <>
           <p role="status" className="text-sm text-muted-foreground">{session.authenticated ? 'هذا الحساب لا يملك صلاحية الإدارة.' : 'سجّل الدخول بحساب الإدارة.'}</p>
-          <a className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground" href={`/api/auth/google/start?return_to=${encodeURIComponent(returnTo)}`}>{session.authenticated ? 'الدخول بحساب آخر' : 'تسجيل الدخول باستخدام Google'}</a>
+          <a className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground" href={adminSignInHref(returnTo)}>{session.authenticated ? 'الدخول بحساب آخر' : 'تسجيل الدخول باستخدام Google'}</a>
           {session.authenticated && <Button variant="outline" className="w-full" onClick={() => void signOut()}><LogOut className="size-4" />تسجيل الخروج</Button>}
           <Button variant="ghost" onClick={() => void verifyAdminAccess()}>إعادة التحقق</Button>
         </>}
