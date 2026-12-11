@@ -63,6 +63,54 @@ test('admin listing pages return exactly their limit without repeating the looka
   }
 });
 
+test('admin listing filters constrain both results and totals before pagination', async t => {
+  const request = environment(t);
+  const expected = {
+    status: 'published', city: 'الرياض',
+    price: { gte: 0, lte: 250.5 },
+    createdAt: { gte: new Date('2026-11-06T21:00:00Z'), lt: new Date('2026-11-07T21:00:00Z') },
+    seller: { is: { OR: [{ id: 'seller' }, { name: { contains: 'seller', mode: 'insensitive' } }, { email: { contains: 'seller', mode: 'insensitive' } }] } },
+  };
+  let reads = 0;
+  mockDatabaseMethod(t, prisma.listing, 'findMany', async ({ where, orderBy }: { where: unknown; orderBy: unknown }) => {
+    reads++;
+    assert.deepEqual(where, expected);
+    assert.deepEqual(orderBy, [{ createdAt: 'asc' }, { id: 'asc' }]);
+    return [];
+  });
+  mockDatabaseMethod(t, prisma.listing, 'count', async ({ where }: { where: unknown }) => {
+    reads++;
+    assert.deepEqual(where, expected);
+    return 0;
+  });
+  const params = new URLSearchParams({ status: 'published', city: 'الرياض', seller: 'seller', from: '2026-11-07', to: '2026-11-07', minPrice: '0', maxPrice: '250.50', sort: 'oldest' });
+  assert.equal((await getListings(request(`/api/admin/listings?${params}`))).status, 200);
+  for (const query of ['from=2026-02-30', 'minPrice=100&maxPrice=10', 'sort=constructor']) {
+    assert.equal((await getListings(request(`/api/admin/listings?${query}`))).status, 400);
+  }
+  assert.equal(reads, 2);
+});
+
+test('listing detail audit preserves the existing admin-only permission', async t => {
+  const request = environment(t);
+  mockDatabaseMethod(t, prisma.listing, 'findUnique', async () => ({ status: 'paused', _count: { reports: 1, images: 0 }, videos: [] }));
+  let auditReads = 0;
+  mockDatabaseMethod(t, prisma.adminAuditLog, 'findMany', async ({ where }: { where: unknown }) => {
+    auditReads++;
+    assert.deepEqual(where, { targetId: 'exact-listing', targetType: { in: ['listing', 'listing_activity'] } });
+    return [{ id: 'audit' }];
+  });
+  const url = '/api/admin/listings?view=details&listingId=exact-listing';
+  const admin = await getListings(request(url));
+  assert.equal((await admin.json()).history.records[0].id, 'audit');
+  mockDatabaseMethod(t, prisma.user, 'findUnique', async () => ({ ...activeStaffAccount, role: 'moderator' }));
+  const moderatorToken = createSignedSession({ id: 'moderator', email: 'moderator@example.test' });
+  const moderator = await getListings(new Request(`https://example.test${url}`, { headers: { Authorization: `Bearer ${moderatorToken}` } }));
+  assert.equal(moderator.status, 200);
+  assert.equal((await moderator.json()).history, null);
+  assert.equal(auditReads, 1);
+});
+
 test('audit date filters include the whole Saudi day and exclude the adjoining days', async t => {
   const request = environment(t);
   const fixtures = [

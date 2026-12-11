@@ -61,9 +61,20 @@ test('PostgreSQL serializes partial listing merges without losing attributes or 
     assert.equal(rejected?.status, 'rejected');
     assert.equal(rejected?.compliance.humanDecision, 'block');
     assert.equal(rejected?.compliance.decision, 'block');
+    const activity = await prisma.adminAuditLog.findMany({ where: { targetType: 'listing_activity', targetId: listingId } });
+    assert.equal(activity.length, 5);
+    assert.ok(activity.every(entry => entry.adminId === null));
+    const edits = activity.map(entry => entry.metadata as { editedFields: string[]; previous: object; updates: object });
+    assert.deepEqual(edits.find(entry => entry.editedFields.includes('price')), {
+      editedFields: ['price'], previous: { price: '10' }, updates: { price: '25' },
+    });
+    assert.deepEqual(edits.find(entry => entry.editedFields.includes('description')), {
+      editedFields: ['description'], previous: {}, updates: {},
+    });
   } finally {
     // Unique fixture-owned account only. Its listing has no financial/evidence
     // records, so the existing cascade removes only these local test fixtures.
+    await prisma.adminAuditLog.deleteMany({ where: { targetType: 'listing_activity', targetId: listingId } });
     await prisma.user.deleteMany({ where: { id: sellerId } });
   }
 });

@@ -6,7 +6,8 @@ import { prisma } from '@/lib/db/prisma';
 import { createListingId } from '@/lib/marketplace/listing-id';
 import { activePublishedFavoriteWhere } from '@/lib/marketplace/favorite-visibility';
 import { getMarketplaceListingIdLookup, getMarketplaceTitleTerms, normalizeMarketplaceTitle, publicListingFiltersSql, titleSearchNumberSql, titleSearchConditionSql, titleSearchRelevanceSql, type PublicMarketplaceListingFilters } from '@/lib/marketplace/title-search';
-import { createAdminAuditLog } from '@/lib/admin/audit';
+import { createAdminAuditLog, recordSellerListingActivity } from '@/lib/admin/audit';
+import { isDeepStrictEqual } from 'node:util';
 import { enqueueFollowDeliveries, enqueueNotificationDelivery, scheduleNotificationDelivery } from '@/lib/push/delivery-jobs';
 import {
   type PaginationInput,
@@ -2539,8 +2540,8 @@ export async function updateListingForSeller(
       where: { id: listingId },
       include: { images: true },
     });
-    const existing = record ? toListingRecord(record) : null;
-    if (!existing || existing.sellerId !== sellerId || ['deleted', 'submitting'].includes(existing.status)) return null;
+    if (!record || record.sellerId !== sellerId || ['deleted', 'submitting'].includes(record.status)) return null;
+    const existing = toListingRecord(record);
 
     const category = updates.category ?? existing.category;
     const attributes = mergeMarketplaceCategoryAttributes(category, updates.attributes, existing);
@@ -2585,6 +2586,23 @@ export async function updateListingForSeller(
       },
       include: { images: true },
     });
+    const fields = ['category', 'title', 'description', 'price', 'priceMode', 'city', 'condition', 'status', 'attributes'] as const;
+    const previous: Record<string, Prisma.InputJsonValue | null> = {};
+    const changes: Record<string, Prisma.InputJsonValue | null> = {};
+    const editedFields = [];
+    for (const field of fields) {
+      const old = field === 'price' ? record.price?.toString() ?? null : record[field];
+      const next = field === 'price' ? updated.price?.toString() ?? null : updated[field];
+      if (isDeepStrictEqual(old, next)) continue;
+      editedFields.push(field);
+      // Keep the field names without retaining removed free-form content.
+      if (field === 'title' || field === 'description' || field === 'attributes') continue;
+      previous[field] = old as string | null;
+      changes[field] = next as string | null;
+    }
+    if (editedFields.length > 0) {
+      await recordSellerListingActivity(tx, listingId, { previous, updates: changes, editedFields });
+    }
     return updated;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted }).catch((error: unknown) => {
     if (isPrismaKnownRequestError(error, 'P2025')) return null;
@@ -2719,6 +2737,10 @@ export async function setListingStatusForSeller(
       });
     }
 
+    if (existing.status !== updatedListing.status) {
+      await recordSellerListingActivity(tx, listingId, { previousStatus: existing.status, nextStatus: updatedListing.status },
+        updatedListing.status === 'deleted' ? 'delete_listing' : 'update_listing');
+    }
     await ensureDatabaseSaleCommission(tx, updatedListing);
     if (updatedListing.status === 'published' && existing.status !== 'published') {
       await enqueueNotificationDelivery(tx, 'listing-published', updatedListing.id, { listingId: updatedListing.id });
