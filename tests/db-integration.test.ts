@@ -482,15 +482,14 @@ test('database manual title category and option survive save, description edits 
   }
 });
 
-test('database advisory review survives shared reads and closes only after a human listing decision', async t => {
+test('database manual listing review isolates pending listings from the reports inbox', async t => {
   if (!shouldRunDatabaseIntegration()) {
     t.skip('Set DATABASE_URL and run pnpm test:db:integration to exercise a real database.');
     return;
   }
   const { prisma } = await import('@/lib/db/prisma');
   const repository = await import('@/agent/marketplace/repository');
-  const { recordModelReview } = await import('@/lib/admin/model-review');
-  const { acknowledgeReportNotification, listReportNotifications } = await import('@/lib/admin/report-notifications');
+  const { listReportNotifications } = await import('@/lib/admin/report-notifications');
   const suffix = crypto.randomUUID();
   const seller = { id: `review-seller-${suffix}`, email: `review-seller-${suffix}@example.test` };
   const admin = { id: `review-admin-${suffix}`, email: `review-admin-${suffix}@example.test` };
@@ -502,25 +501,20 @@ test('database advisory review survives shared reads and closes only after a hum
     await prisma.user.createMany({ data: [seller, { ...admin, role: 'admin' }] });
     const listing = await prisma.listing.create({ data: { sellerId: seller.id, category: 'other', title: 'Review fixture',
       status: 'published', compliance: { decision: 'allow', reasons: [] } } });
-    const review = { subject: 'listing' as const, subjectId: listing.id, listingId: listing.id, userId: seller.id,
-      text: JSON.stringify({ title: listing.title }), assessment: { decision: 'needs_review' as const, reasons: ['fixture_review'] } };
-    await recordModelReview(review);
-    const queued = async () => (await repository.listModerationQueuePage({ limit: 80 })).listings.some(item => item.id === listing.id);
-    assert.equal(await queued(), true);
-    assert.equal((await repository.getListing(listing.id))?.status, 'published');
-    const inbox = await listReportNotifications(1, 100);
-    const notification = inbox.notifications.find(item => item.sourceType === 'ModelReview' && item.listingId === listing.id)!;
-    assert.ok(notification);
-    assert.equal(notification.details, 'Review fixture');
-    const acknowledgements = await Promise.all(Array.from({ length: 4 }, () => acknowledgeReportNotification(notification.id, admin.id)));
-    assert.ok(acknowledgements.every(Boolean));
-    assert.equal(await prisma.adminAuditLog.count({ where: { targetType: 'ModelReviewRead', targetId: notification.id } }), 1);
-    assert.ok(!(await listReportNotifications(1, 100)).notifications.some(item => item.id === notification.id));
-    assert.equal(await queued(), true, 'Reading an alert must not decide the content outcome');
-    await repository.setListingModerationStatus(listing.id, 'published', admin);
+    const queued = async () => (await repository.listModerationQueuePage({ limit: 48 })).listings.some(item => item.id === listing.id);
     assert.equal(await queued(), false);
-    await recordModelReview({ ...review, subject: 'image', text: 'Later image assessment' });
-    assert.equal(await queued(), true, 'A later assessment must reopen review');
+    await prisma.listing.update({ where: { id: listing.id }, data: {
+      status: 'pending', compliance: { decision: 'allow', humanDecision: 'block', reasons: [] },
+    } });
+    assert.equal(await queued(), true);
+    await repository.updateListingForSeller(listing.id, seller.id, { title: 'Edited during review' });
+    assert.equal(await queued(), true);
+    const inbox = await listReportNotifications(1, 100);
+    assert.ok(!inbox.notifications.some(item => item.listingId === listing.id));
+    assert.equal((await repository.setListingStatusForSeller(listing.id, seller.id, 'published'))?.status, 'pending');
+    await repository.setListingModerationStatus(listing.id, 'published', admin);
+    assert.equal((await repository.getListing(listing.id))?.status, 'published');
+    assert.equal(await queued(), false);
     await repository.setListingModerationStatus(listing.id, 'rejected', admin);
     assert.equal(await queued(), false);
     await repository.updateListingForSeller(listing.id, seller.id, { title: 'Seller cannot bypass rejection' });
@@ -555,7 +549,6 @@ test('database concurrent confirmed submissions create one record without model 
     assert.ok(results.every(item => item.status === 'submitting' && item.compliance.decision === 'allow'));
     assert.equal(await prisma.listing.count({ where: { sellerId: seller.id } }), 1);
     const listingId = results[0].id;
-    assert.equal(await prisma.adminAuditLog.count({ where: { targetType: 'ModelReview', targetId: listingId } }), 0);
     assert.equal(await prisma.report.count({ where: { listingId } }), 0);
     const replay = await repository.createListingSubmission(seller, { ...input, title: 'Different retry wording' }, 0, suffix);
     assert.equal(replay.id, listingId);

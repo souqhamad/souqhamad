@@ -3,14 +3,14 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { enqueueImageObjectCleanup } from '@/agent/marketplace/image-object-cleanup';
 
-export const maintenanceScopes = ['closed_reports', 'closed_user_reports', 'search_state', 'purge_deleted_listings', 'old_model_reviews'] as const;
+export const maintenanceScopes = ['closed_reports', 'closed_user_reports', 'search_state', 'purge_deleted_listings'] as const;
 export type MaintenanceScope = typeof maintenanceScopes[number];
 export const maintenanceBatchSize = 50;
 const previewLifetimeMs = 10 * 60_000;
 const day = 86_400_000;
 const labels: Record<MaintenanceScope, string> = {
   closed_reports: 'بلاغات الإعلانات المغلقة', closed_user_reports: 'بلاغات العملاء المغلقة',
-  search_state: 'البحث والطلبات المكتملة القديمة', purge_deleted_listings: 'الإعلانات المحذوفة', old_model_reviews: 'ملاحظات النماذج القديمة',
+  search_state: 'البحث والطلبات المكتملة القديمة', purge_deleted_listings: 'الإعلانات المحذوفة',
 };
 type Candidate = { id: string; kind: string; fingerprint: string; blocked: string | null; entityKeys: string[] };
 type Totals = { total: bigint; eligible: bigint; protected: bigint };
@@ -34,12 +34,6 @@ function source(scope: MaintenanceScope, asOf: Date): Prisma.Sql {
       CASE WHEN s."updatedAt">=${cutoff} THEN 'recent' ELSE NULL END AS blocked, ARRAY[]::text[] AS "entityKeys" FROM "MarketplaceSearchState" s
       UNION ALL SELECT k.id, 'ApiIdempotencyKey'::text, md5(to_jsonb(k)::text),
       CASE WHEN k.status<>'completed' THEN 'request_in_progress' WHEN k."updatedAt">=${cutoff} THEN 'recent' ELSE NULL END, ARRAY[]::text[] FROM "ApiIdempotencyKey" k`;
-  }
-  if (scope === 'old_model_reviews') {
-    const cutoff = new Date(asOf.getTime() - 30 * day);
-    return Prisma.sql`SELECT a.id, 'AdminAuditLog'::text AS kind, md5(to_jsonb(a)::text) AS fingerprint,
-      CASE WHEN a."createdAt">=${cutoff} THEN 'recent' ELSE NULL END AS blocked, ARRAY[]::text[] AS "entityKeys"
-      FROM "AdminAuditLog" a WHERE a."targetType"='ModelReview' AND a."adminId" IS NULL`;
   }
   const deletedListingCutoff = new Date(asOf.getTime() - 30 * day);
   const closedReportCutoff = new Date(asOf.getTime() - 180 * day);
@@ -106,12 +100,12 @@ export async function getMaintenancePreview(actorId: string, selected?: Maintena
         previewToken: signMaintenancePreview({ actorId, scope, asOf: asOf.getTime(), fingerprint: view.fingerprint }),
         expiresAt: new Date(asOf.getTime()+previewLifetimeMs).toISOString() });
     }
-    const [deletedListings, deletedListingImages, closedReports, closedUserReports, searchStates, idempotencyKeys, modelReviews] = await Promise.all([
+    const [deletedListings, deletedListingImages, closedReports, closedUserReports, searchStates, idempotencyKeys] = await Promise.all([
       tx.listing.count({ where: { status: 'deleted' } }), tx.listingImage.count({ where: { listing: { status: 'deleted' } } }),
       tx.report.count({ where: { status: { in: ['reviewed','dismissed'] } } }), tx.userReport.count({ where: { status: { in: ['reviewed','dismissed'] } } }),
-      tx.marketplaceSearchState.count(), tx.apiIdempotencyKey.count(), tx.adminAuditLog.count({ where: { targetType: 'ModelReview', adminId: null } }),
+      tx.marketplaceSearchState.count(), tx.apiIdempotencyKey.count(),
     ]);
-    return { counts: { deletedListings, deletedListingImages, closedReports, closedUserReports, searchStates, idempotencyKeys, modelReviews }, scopes, productionCleanupEnabled: true, maxBatchSize: maintenanceBatchSize };
+    return { counts: { deletedListings, deletedListingImages, closedReports, closedUserReports, searchStates, idempotencyKeys }, scopes, productionCleanupEnabled: true, maxBatchSize: maintenanceBatchSize };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 20_000, maxWait: 3000 });
 }
 export async function executeMaintenanceCleanup(input: { actorId: string; scope: MaintenanceScope; reason: string; previewToken: string }) {
@@ -130,7 +124,7 @@ export async function executeMaintenanceCleanup(input: { actorId: string; scope:
     for (const key of [...keys].sort()) await tx.$executeRaw`SELECT pg_advisory_xact_lock(771204, hashtext(${key}))`;
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(771203, 1)`;
     for (const row of initial.rows) {
-      const tables: Record<string, Prisma.Sql> = { Report: Prisma.sql`"Report"`, UserReport: Prisma.sql`"UserReport"`, Listing: Prisma.sql`"Listing"`, MarketplaceSearchState: Prisma.sql`"MarketplaceSearchState"`, ApiIdempotencyKey: Prisma.sql`"ApiIdempotencyKey"`, AdminAuditLog: Prisma.sql`"AdminAuditLog"` };
+      const tables: Record<string, Prisma.Sql> = { Report: Prisma.sql`"Report"`, UserReport: Prisma.sql`"UserReport"`, Listing: Prisma.sql`"Listing"`, MarketplaceSearchState: Prisma.sql`"MarketplaceSearchState"`, ApiIdempotencyKey: Prisma.sql`"ApiIdempotencyKey"` };
       await tx.$queryRaw(Prisma.sql`SELECT id FROM ${tables[row.kind]} WHERE id=${row.id} FOR UPDATE`);
     }
     const current = await inspect(tx, input.scope, new Date(claim.asOf));
@@ -158,8 +152,6 @@ export async function executeMaintenanceCleanup(input: { actorId: string; scope:
     else if (input.scope === 'search_state') {
       deleted.searchStates = (await tx.marketplaceSearchState.deleteMany({ where: { id: { in: current.rows.filter(r => r.kind === 'MarketplaceSearchState').map(r=>r.id) } } })).count;
       deleted.idempotencyKeys = (await tx.apiIdempotencyKey.deleteMany({ where: { id: { in: current.rows.filter(r => r.kind === 'ApiIdempotencyKey').map(r=>r.id) }, status: 'completed' } })).count;
-    } else {
-      deleted.modelReviews = (await tx.adminAuditLog.deleteMany({ where: { id: { in: ids }, targetType: 'ModelReview', adminId: null } })).count;
     }
     const actor = await tx.user.findUnique({ where: { id: input.actorId }, select: { id: true } });
     await tx.adminAuditLog.create({ data: { adminId: actor?.id ?? null, action: 'maintenance_cleanup', targetType: 'maintenance', targetId: input.scope,

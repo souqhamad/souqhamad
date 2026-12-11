@@ -4,7 +4,7 @@ import { marketplaceTextAnalysisSchema, marketplaceTextAnalyzer, type Marketplac
 export function textAnalysis(overrides: Partial<MarketplaceTextAnalysis> = {}): MarketplaceTextAnalysis {
   return marketplaceTextAnalysisSchema.parse({
     category: 'other', confidence: 0.95, offerKind: 'product', aliases: [], search: {},
-    compliance: { decision: 'allow', reasons: [], shariaSensitive: false }, ...overrides,
+    ...overrides,
   });
 }
 

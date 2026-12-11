@@ -41,14 +41,6 @@ type ListingRecord = {
   priceMode?: 'negotiable';
   city?: string;
   status: string;
-  reviewSubject?: string | null;
-  reviewReasons?: string[];
-  compliance: {
-    decision: 'allow' | 'block' | 'needs_review';
-    reasons: string[];
-    prohibitedCategory?: string;
-    modelAssessment?: { reasons: string[] };
-  };
 };
 
 type ReportRecord = {
@@ -115,14 +107,6 @@ type PaginationMeta = {
 type ListingModerationAction = 'approve' | 'reject' | 'delete';
 
 type ListingReportAction = 'dismiss' | 'reject_listing' | 'delete_listing';
-
-function listingReviewReason(listing: ListingRecord) {
-  const reasons = listing.reviewReasons ?? listing.compliance.modelAssessment?.reasons ?? listing.compliance.reasons;
-  const readable = reasons.filter(reason => /[\u0600-\u06ff]/.test(reason));
-  return readable.length ? readable.join('، ') : listing.reviewSubject === 'image'
-    ? 'ملاحظة آلية على صور الإعلان تحتاج مراجعة بشرية.'
-    : 'محتوى الإعلان يحتاج مراجعة الإدارة.';
-}
 
 function formatUserReportResolution(resolution: UserReportResolution) {
   const labels: Record<UserReportResolution, string> = {
@@ -225,13 +209,12 @@ function SensitiveListingsSection({
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base font-bold">{listing.title ?? 'إعلان بدون عنوان'}</h2>
                 <span className="rounded-md bg-secondary px-2 py-1 text-[11px] font-semibold text-primary">
-                  {listing.status === 'published' ? 'منشور · بانتظار المراجعة' : 'بانتظار المراجعة'}
+                  بانتظار المراجعة
                 </span>
               </div>
               <p className="mt-2 line-clamp-2 text-sm leading-7 text-muted-foreground">
                 {listing.description ?? 'لا يوجد وصف.'}
               </p>
-              <p className="mt-2 text-sm leading-7">سبب المراجعة: {listingReviewReason(listing)}</p>
               <Link className="mt-2 inline-flex items-center gap-2 text-sm text-primary" href={`/admin/listings?listingId=${encodeURIComponent(listing.id)}`}>
                 <ExternalLink className="size-4" />عرض الإعلان
               </Link>
@@ -249,7 +232,7 @@ function SensitiveListingsSection({
                 onClick={() => onModerate(listing.id, 'approve')}
               >
                 <CheckCircle2 className="size-4" />
-                {listing.status === 'published' ? 'إبقاء الإعلان' : 'اعتماد'}
+                اعتماد
               </Button>
               <Button
                 variant="outline"

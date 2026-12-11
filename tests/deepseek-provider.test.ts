@@ -22,8 +22,6 @@ const modelEnvKeys = [
   'DEEPSEEK_CHAT_MODEL',
   'DEEPSEEK_SCOPE_MODEL',
   'DEEPSEEK_SEARCH_MODEL',
-  'DEEPSEEK_MODERATION_MODEL',
-  'DEEPSEEK_VISION_MODEL',
   'SMARTSTORE_DEEPSEEK_MAX_CONCURRENT_REQUESTS',
   'SMARTSTORE_DEEPSEEK_MAX_QUEUED_REQUESTS',
   'SMARTSTORE_DEEPSEEK_QUEUE_TIMEOUT_MS',
@@ -63,11 +61,6 @@ test('uses configured default DeepSeek models for every profile', () => {
     assert.equal(getDeepseekModelName('chat'), appConfig.models.chat);
     assert.equal(getDeepseekModelName('scope'), appConfig.models.scope);
     assert.equal(getDeepseekModelName('search'), appConfig.models.search);
-    assert.equal(
-      getDeepseekModelName('moderation'),
-      appConfig.models.moderation,
-    );
-    assert.equal(getDeepseekModelName('vision'), appConfig.models.vision);
   });
 });
 
@@ -76,8 +69,6 @@ test('allows one global DeepSeek model override', () => {
     assert.equal(getDeepseekModelName('chat'), 'deepseek-v4-pro');
     assert.equal(getDeepseekModelName('scope'), 'deepseek-v4-pro');
     assert.equal(getDeepseekModelName('search'), 'deepseek-v4-pro');
-    assert.equal(getDeepseekModelName('moderation'), 'deepseek-v4-pro');
-    assert.equal(getDeepseekModelName('vision'), 'deepseek-v4-pro');
   });
 });
 
@@ -87,14 +78,11 @@ test('uses profile-specific DeepSeek model overrides first', () => {
       DEEPSEEK_MODEL: 'deepseek-flash',
       DEEPSEEK_SCOPE_MODEL: 'deepseek-v4-pro',
       DEEPSEEK_SEARCH_MODEL: 'deepseek-v4-search',
-      DEEPSEEK_VISION_MODEL: 'deepseek-flash',
     },
     () => {
       assert.equal(getDeepseekModelName('chat'), 'deepseek-flash');
       assert.equal(getDeepseekModelName('scope'), 'deepseek-v4-pro');
       assert.equal(getDeepseekModelName('search'), 'deepseek-v4-search');
-      assert.equal(getDeepseekModelName('moderation'), 'deepseek-flash');
-      assert.equal(getDeepseekModelName('vision'), 'deepseek-flash');
     },
   );
 });

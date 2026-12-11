@@ -213,12 +213,8 @@ test('focused report navigation excludes the listing review queue and preserves 
   ];
   const calls: unknown[] = [];
   const reviewQueries: unknown[] = [];
-  t.mock.method(prisma, '$queryRaw', async (query: unknown) => {
-    reviewQueries.push(query);
-    return [];
-  });
   prisma.listing.findMany = t.mock.fn(async (args: unknown) => {
-    calls.push(args);
+    reviewQueries.push(args);
     return [];
   }) as typeof prisma.listing.findMany;
   prisma.report.findMany = t.mock.fn(async (args: unknown) => {
@@ -245,6 +241,7 @@ test('focused report navigation excludes the listing review queue and preserves 
     calls.length = 0;
     await listModerationQueuePage();
     assert.equal(reviewQueries.length, 1);
+    assert.deepEqual((reviewQueries[0] as { where: unknown }).where, { status: 'pending' });
     assert.equal('where' in (calls[0] as object), false);
     assert.equal('where' in (calls[1] as object), false);
   } finally {

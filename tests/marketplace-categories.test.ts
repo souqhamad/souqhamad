@@ -11,7 +11,6 @@ import {
 } from '@/lib/marketplace/categories';
 import { resolveListingCategory } from '@/agent/marketplace/listing-category';
 import { parseMarketplaceSearchQuery } from '@/agent/marketplace/search';
-import { inferExpectedMarketplaceCategory } from '@/agent/marketplace/vision-compliance';
 import { createHistoricalListingForTests as createListingDraft, listMarketplaceListings, setListingStatusForSeller, updateListingForSeller } from '@/agent/marketplace/store';
 
 const legacyIds = [
@@ -55,11 +54,10 @@ const goodsExamples = [
 ] as const;
 
 for (const [id, title] of goodsExamples) {
-  test(`search and image context consume the same model category ${id}, storage preserves the supplied category`, t => {
+  test(`search uses the suggested category ${id}, storage preserves the supplied category`, t => {
     t.mock.method(marketplaceTextAnalyzer, 'peek', () => textAnalysis({ category: id }));
     assert.equal(parseMarketplaceSearchQuery(title).category, id);
     assert.equal(resolveListingCategory({ category: id, autoCategory: true, title }), id);
-    assert.equal(inferExpectedMarketplaceCategory(title), id);
     assert.equal(resolveListingCategory({ category: id, autoCategory: true, title: 'Unspecified', description: title }), id);
     assert.equal(resolveListingCategory({ category: 'furniture', title }), 'furniture');
   });
@@ -70,7 +68,7 @@ test('shared model category schema accepts every catalog ID and rejects invented
   assert.equal(marketplaceTextAnalysisSchema.safeParse({ ...textAnalysis(), category: 'invented-category' }).success, false);
 });
 
-test('search and image context honor model decisions instead of classifying word fragments', t => {
+test('search honors the suggested categories instead of classifying word fragments', t => {
   for (const [title, expected] of [
     ['قابل للتفاوض ساعة', 'watches_accessories'],
     ['نقطة وصول راوتر', 'networking'],
@@ -83,7 +81,6 @@ test('search and image context honor model decisions instead of classifying word
   ] as const) {
     t.mock.method(marketplaceTextAnalyzer, 'peek', () => textAnalysis({ category: expected }));
     assert.equal(parseMarketplaceSearchQuery(title).category, expected, title);
-    assert.equal(inferExpectedMarketplaceCategory(title), expected, title);
   }
 });
 
@@ -104,11 +101,11 @@ test('model categories retain older broad listings without rewriting or widening
   assert.deepEqual(getMarketplaceCategorySearchIds('legacy-custom-category'), ['legacy-custom-category']);
 });
 
-test('manual category selection does not attach unrelated model concerns', t => {
-  t.mock.method(marketplaceTextAnalyzer, 'peek', () => textAnalysis({ category: 'food', compliance: { decision: 'block', reasons: ['prohibited_product'], shariaSensitive: true } }));
+test('manual category selection is retained when a different category is suggested', t => {
+  t.mock.method(marketplaceTextAnalyzer, 'peek', () => textAnalysis({ category: 'furniture' }));
   const listing = createListingDraft({ sellerId: 'catalog-policy', category: 'food', title: 'مشروب كحولي للبيع' });
   assert.equal(listing.status, 'draft');
-  assert.equal(listing.compliance.modelAssessment, undefined);
+  assert.equal(listing.category, 'food');
 });
 
 test('database searches use the same legacy category expansion and keep explicit filters exact', async t => {

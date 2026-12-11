@@ -470,7 +470,7 @@ test('conversation reports stay compact until an administrator opens details', (
 test('retained offline bounded cleanup keeps protected customer and financial data out of its inventory', () => {
   const cleanup = readProjectFile('lib', 'admin', 'maintenance.ts');
 
-  for (const scope of ['purge_deleted_listings', 'closed_reports', 'closed_user_reports', 'search_state', 'old_model_reviews']) {
+  for (const scope of ['purge_deleted_listings', 'closed_reports', 'closed_user_reports', 'search_state']) {
     assert.ok(cleanup.includes(scope));
   }
   for (const table of ['commission', 'conversation', 'userBlock', 'sellerFollow', 'sellerRating', 'pushSubscription', 'siteVisitDaily']) {
@@ -493,7 +493,7 @@ test('retained offline bounded cleanup keeps protected customer and financial da
   assert.match(cleanup, /tx\.listing\.deleteMany\(\{ where: \{ id: \{ in: ids \}, status: 'deleted' \}/);
   assert.match(cleanup, /enqueueImageObjectCleanup\(tx/);
   assert.match(cleanup, /status: 'completed'/);
-  assert.match(cleanup, /targetType: 'ModelReview', adminId: null/);
+  assert.doesNotMatch(cleanup, /tx\.adminAuditLog\.deleteMany/);
   assert.match(cleanup, /action: 'maintenance_cleanup'/);
   assert.match(cleanup, /reason: input\.reason/);
 });

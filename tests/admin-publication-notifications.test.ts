@@ -108,11 +108,10 @@ test('moderation approval uses the locked current state for compliance, audit an
   const f = fixture(t);
   f.beforeTransaction(() => {
     f.listing.status = 'published';
-    f.listing.compliance = { decision: 'needs_review', checkStatus: 'unavailable', reasons: ['newest review'] };
+    f.listing.compliance = { decision: 'needs_review', reasons: ['newest review'] };
   });
   const result = await f.moderate('published');
   assert.equal(result.status, 'published');
-  assert.equal(result.listing?.compliance.checkStatus, 'unavailable');
   assert.deepEqual(result.listing?.compliance.reasons, ['newest review']);
   assert.equal(f.audit[0].metadata?.previousStatus, 'published');
   assert.equal(f.jobs.length, 0);

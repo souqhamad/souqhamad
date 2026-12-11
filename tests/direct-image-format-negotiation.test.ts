@@ -132,7 +132,6 @@ for (const useWrongDisplay of [false, true]) {
       data: variant === 'display' && useWrongDisplay ? jpeg : webp,
       mediaType: variant === 'display' && useWrongDisplay ? 'image/jpeg' : 'image/webp', etag: '"test"',
     }));
-    t.mock.method(directImageUploadEffects, 'review', async () => { throw new Error('finalization_must_not_request_model_review'); });
     t.mock.method(directImageUploadEffects, 'verifyDelivery', async () => {});
     t.mock.method(directImageUploadEffects, 'promote', async (_job: DirectImageObjectJob, _deadline: number,
       verifiedSources: readonly VerifiedProcessedImageSource[]) => {
@@ -165,7 +164,6 @@ for (const useWrongDisplay of [false, true]) {
       const saved = attached as Record<string, unknown>;
       for (const field of ['originalUrl', 'displayUrl', 'thumbnailUrl']) assert.ok(String(saved[field]).endsWith('.webp'));
       assert.equal(saved.originalUrl, saved.displayUrl);
-      assert.equal(saved.contentReviewStatus, 'not_checked');
       assert.equal(saved.createdAt, job.createdAt);
     }
   });

@@ -53,11 +53,10 @@ test('documented policy help limits Hamad to documented help and keeps review de
   assert.match(role, /المساعدة الموثقة/);
   assert.match(role, /البحث عن المنتجات والمقارنة والتسعير والتفاوض ليست خدمات يقدمها حمد/);
   assert.match(role, /ينفذ المستخدم النشر/);
-  assert.match(role, /تعذر التقييم/);
-  assert.match(role, /لا تؤدي وحدها إلى رفض المحتوى أو إيقافه أو حذفه تلقائيًا/);
+  assert.match(role, /يراجع المشرفون البلاغات/);
 
   const listings = JSON.stringify(getPlatformHelp('listing_policy').source);
-  assert.match(listings, /قرارات بشرية/);
+  assert.match(listings, /يتخذ المشرفون قرارات اعتماد الإعلان أو رفضه/);
   assert.match(listings, /ضوابط الرفع والملكية وقرارات المشرفين نافذة/);
   assert.doesNotMatch(listings, /قبول الإعلان آليًا/);
 });

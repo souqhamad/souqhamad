@@ -33,10 +33,9 @@
 - Public market search uses the shared repository's literal normalized title
   search with explicit filters before pagination. Preserve its deterministic
   behavior; retained calculation services do not grant Hamad new capabilities.
-- Model assessments are advisory. Human moderation decisions, authentication,
-  ownership, blocked conversations and technical upload validation remain
-  enforced. An assessment outage or concern creates review information rather
-  than automatically deleting, suspending or rejecting customer content.
+- Keep reporting separate from the pending listing queue. Enforce human
+  moderation decisions, authentication, ownership, blocked conversations and
+  technical upload validation. Preserve seller control over category suggestions.
 - Never invent listings, sellers, prices, availability, payment recipients or
   policies. Preserve Arabic/RTL usability and truthful product images. Keep
   private account/conversation state isolated when the signed-in user changes.

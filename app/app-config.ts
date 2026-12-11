@@ -4,8 +4,6 @@ export const appConfig = {
     chat: 'deepseek-flash',
     scope: 'deepseek-flash',
     search: 'deepseek-flash',
-    moderation: 'deepseek-flash',
-    vision: 'deepseek-flash',
   },
   metadata: {
     title: 'سوق حمد | حراج بيع وشراء وتسويق',

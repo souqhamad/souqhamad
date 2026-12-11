@@ -9,7 +9,6 @@ import { discardUnattachedListingImage, storeListingImageDelivery } from '@/agen
 import { storeListingObject } from '@/agent/marketplace/object-storage';
 import { addListingImageForSeller, createHistoricalListingForTests as createListingDraft, getListing } from '@/agent/marketplace/store';
 import { createSessionCookie } from '@/lib/auth/session';
-import { mockImageContentReview } from './helpers/image-content';
 
 // Storage assertions concern signed PUT/DELETE operations. Serve valid public
 // derivatives separately so the actual readiness check still executes.
@@ -84,7 +83,6 @@ test('transient variant failure recovers without storing original-sized aliases'
 
 test('incomplete upload is not attached and the same idempotency key can retry successfully', async t => {
   storageEnvironment(t);
-  mockImageContentReview(t, 'allow');
   const providerFetch = globalThis.fetch;
   let fail = true;
   mockStorageFetch(t, async (input: string | URL | Request, init?: RequestInit) => {
@@ -160,7 +158,6 @@ test('concurrent uploads report the actual saved image and clean up the rejected
       displayUrl: '', thumbnailUrl: '', isPrimary: index === 0, status: 'approved', qualityScore: 90, enhancements: [],
     });
   }
-  mockImageContentReview(t, 'allow');
   const previousFetch = globalThis.fetch;
   let started = 0;
   let release!: () => void;
@@ -203,7 +200,6 @@ test('replays the final allowed upload after a lost response without adding anot
       status: 'approved', qualityScore: 90, enhancements: [],
     });
   }
-  mockImageContentReview(t, 'allow');
   const providerFetch = globalThis.fetch;
   let objectWrites = 0;
   mockStorageFetch(t, async (input: string | URL | Request, init?: RequestInit) => {

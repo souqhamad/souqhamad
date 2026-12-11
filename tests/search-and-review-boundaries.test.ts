@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Prisma, type PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { marketplaceTextAnalyzer } from '@/agent/marketplace/text-understanding';
 import * as store from '@/agent/marketplace/store';
 import * as repository from '@/agent/marketplace/repository';
 import { GET } from '@/app/api/marketplace/listings/route';
-import { recordModelReview } from '@/lib/admin/model-review';
-import { acknowledgeReportNotification, listReportNotifications } from '@/lib/admin/report-notifications';
 import { textAnalysis } from './helpers/text-understanding';
 
 test('market search uses title matches and independent explicit filters even when every model is unavailable', async t => {
@@ -103,39 +101,5 @@ test('a concurrent human moderation decision cannot be overwritten by a seller c
     prisma.$transaction = originalTransaction;
     if (previous === undefined) delete process.env.SMARTSTORE_MARKETPLACE_STORE;
     else process.env.SMARTSTORE_MARKETPLACE_STORE = previous;
-  }
-});
-
-test('advisory reviews reuse the system audit log and have shared idempotent acknowledgement', async () => {
-  const previousMode = process.env.SMARTSTORE_MARKETPLACE_STORE;
-  process.env.SMARTSTORE_MARKETPLACE_STORE = 'database';
-  const writes: Array<{ data: Array<Record<string, unknown>>; skipDuplicates: boolean }> = [];
-  const database = { adminAuditLog: { createMany: async (args: typeof writes[number]) => { writes.push(args); return { count: 1 }; } } };
-  try {
-    const input = { subject: 'listing' as const, subjectId: 'audit-review-listing', listingId: 'audit-review-listing', userId: 'audit-review-user', text: JSON.stringify({ title: 'عنوان للمراجعة', description: 'وصف' }), assessment: { decision: 'block' as const, reasons: ['fixture'] } };
-    await recordModelReview(input, database as unknown as Prisma.TransactionClient);
-    await recordModelReview(input, database as unknown as Prisma.TransactionClient);
-    assert.equal(writes[0].data[0].id, writes[1].data[0].id);
-    assert.equal(writes[0].data[0].adminId, null);
-    assert.equal(writes[0].data[0].targetType, 'ModelReview');
-    assert.ok(!(writes[0].data[0].metadata as { contentText: string }).contentText.includes('{'));
-    const reviewId = String(writes[0].data[0].id);
-    let sql = '';
-    const notificationDatabase = {
-      $queryRaw: async (strings: TemplateStringsArray) => { sql = strings.join('?'); return []; },
-      $transaction: async (run: (tx: unknown) => Promise<unknown>) => run({
-        adminAuditLog: { ...database.adminAuditLog, findUnique: async () => ({ targetType: 'ModelReview', adminId: null }) },
-      }),
-    } as unknown as PrismaClient;
-    await listReportNotifications(1, 20, notificationDatabase);
-    assert.match(sql, /ModelReview/);
-    assert.match(sql, /ModelReviewRead/);
-    assert.equal(await acknowledgeReportNotification(reviewId, 'verified-admin', notificationDatabase), true);
-    assert.equal(writes.at(-1)?.data[0].targetType, 'ModelReviewRead');
-    assert.equal(writes.at(-1)?.data[0].targetId, reviewId);
-    assert.equal(writes.at(-1)?.skipDuplicates, true);
-  } finally {
-    if (previousMode === undefined) delete process.env.SMARTSTORE_MARKETPLACE_STORE;
-    else process.env.SMARTSTORE_MARKETPLACE_STORE = previousMode;
   }
 });

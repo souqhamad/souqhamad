@@ -11,9 +11,7 @@ import {
 export type DeepseekModelProfile =
   | 'chat'
   | 'scope'
-  | 'search'
-  | 'moderation'
-  | 'vision';
+  | 'search';
 
 const defaultDeepseekMaxConcurrentRequests = 100;
 const defaultDeepseekMaxQueuedRequests = 2_000;
@@ -47,8 +45,6 @@ const profileEnvironmentKeys = {
   chat: 'DEEPSEEK_CHAT_MODEL',
   scope: 'DEEPSEEK_SCOPE_MODEL',
   search: 'DEEPSEEK_SEARCH_MODEL',
-  moderation: 'DEEPSEEK_MODERATION_MODEL',
-  vision: 'DEEPSEEK_VISION_MODEL',
 } satisfies Record<DeepseekModelProfile, string>;
 
 function readLocalEnvValue(key: string) {

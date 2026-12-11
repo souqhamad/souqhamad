@@ -26,7 +26,7 @@ import {
 } from '@/lib/push/follow-notifications';
 import { Prisma, type AdminAuditAction, type ListingImage as DatabaseListingImage } from '@prisma/client';
 
-import { createUnassessedMarketplaceCompliance } from './policy';
+import { createDefaultMarketplaceCompliance } from './policy';
 import { getMarketplaceCategorySearchIds, marketplaceCategoryUsesCondition } from '@/lib/marketplace/categories';
 import { marketplaceCategoryOptionAttribute, mergeMarketplaceCategoryAttributes } from '@/lib/marketplace/category-options';
 import { readListingPrice } from '@/lib/marketplace/amounts';
@@ -98,7 +98,6 @@ type DatabaseListingRecord = {
   favoriteCount: number;
   compliance: unknown;
   images?: Array<{
-    contentReviewStatus?: string | null;
     id: string;
     listingId: string;
     originalUrl: string;
@@ -809,7 +808,6 @@ function toListingRecord(listing: DatabaseListingRecord): memoryStore.ListingRec
             qualityScore: image.qualityScore,
             status: image.status,
             enhancements: image.enhancements,
-            contentReviewStatus: image.contentReviewStatus ?? undefined,
           }) as ListingImage,
       ) ?? [],
     attributes,
@@ -2356,7 +2354,7 @@ async function persistNewListing(
     attributes,
     condition: marketplaceCategoryUsesCondition(input.category, attributes[marketplaceCategoryOptionAttribute]) ? input.condition : undefined,
   };
-  const compliance = createUnassessedMarketplaceCompliance();
+  const compliance = createDefaultMarketplaceCompliance();
   if (!shouldUseDatabaseStore()) {
     for (const replayId of replayIds) {
       const saved = memoryStore.getListing(replayId);
@@ -2518,7 +2516,7 @@ export async function updateListingForSeller(
       listingId,
       sellerId,
       normalizedUpdates,
-      { compliance: createUnassessedMarketplaceCompliance() },
+      { compliance: createDefaultMarketplaceCompliance() },
     );
 
     if (listing) {
@@ -2564,10 +2562,10 @@ export async function updateListingForSeller(
       condition: condition ?? undefined,
       attributes,
     };
-    const assessedCompliance = createUnassessedMarketplaceCompliance();
+    const defaultCompliance = createDefaultMarketplaceCompliance();
     const compliance = existing.compliance.humanDecision === 'block'
-      ? { ...assessedCompliance, humanDecision: 'block' as const, decision: existing.compliance.decision }
-      : assessedCompliance;
+      ? { ...defaultCompliance, humanDecision: 'block' as const, decision: existing.compliance.decision }
+      : defaultCompliance;
     const updated = await tx.listing.update({
       where: { id: listingId, sellerId, status: existing.status, compliance: { equals: toPrismaJsonObject(existing.compliance as unknown as Record<string, unknown>) } },
       data: {
@@ -2901,7 +2899,6 @@ export async function addListingImageForSeller(
               qualityScore: image.qualityScore,
               status: image.status,
               enhancements: image.enhancements,
-              contentReviewStatus: image.contentReviewStatus,
             },
           });
 
@@ -5000,45 +4997,15 @@ export async function reportListing(
   };
 }
 
-async function listListingsNeedingReview(pagination?: { skip: number; take: number }) {
-  // Reading a notification is not a moderation decision. Only later human
-  // listing decisions close an assessment; newer assessments reopen review.
-  const rows = await prisma.$queryRaw<{ id: string; reviewReasons: unknown; reviewSubject: string | null }[]>(Prisma.sql`
-    SELECT "Listing"."id", review.metadata->'assessment'->'reasons' AS "reviewReasons",
-      review.metadata->>'subject' AS "reviewSubject"
-    FROM "Listing"
-    LEFT JOIN LATERAL (
-      SELECT alert.metadata FROM "AdminAuditLog" alert
-      WHERE alert."targetType" = 'ModelReview' AND alert."adminId" IS NULL
-        AND alert.metadata->>'listingId' = "Listing"."id"
-        AND alert.metadata->>'subject' IN ('listing', 'image')
-        AND NOT EXISTS (
-          SELECT 1 FROM "AdminAuditLog" decision
-          WHERE decision."targetType" = 'listing' AND decision."targetId" = "Listing"."id"
-            AND (decision.action IN ('approve_listing', 'reject_listing', 'delete_listing')
-              OR (decision.action = 'update_listing' AND decision.metadata->'updates'->>'status' IS NOT NULL))
-            AND decision."createdAt" >= alert."createdAt"
-        )
-      ORDER BY alert."createdAt" DESC, alert.id DESC LIMIT 1
-    ) review ON TRUE
-    WHERE "Listing".status = 'pending'
-      OR ("Listing".status = 'published' AND review.metadata IS NOT NULL)
-    ORDER BY "Listing"."updatedAt" DESC, "Listing".id DESC
-    ${pagination ? Prisma.sql`LIMIT ${pagination.take} OFFSET ${pagination.skip}` : Prisma.empty}
-  `);
-  if (!rows.length) return [];
+async function listListingsNeedingReview(pagination: { skip: number; take: number }) {
   const listings = await prisma.listing.findMany({
-    where: { id: { in: rows.map(row => row.id) } },
+    where: { status: 'pending' },
     include: { images: { orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }], take: 4 } },
+    orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+    skip: pagination.skip,
+    take: pagination.take,
   });
-  const byId = new Map(listings.map(listing => [listing.id, listing]));
-  return rows.flatMap(row => {
-    const listing = byId.get(row.id);
-    return listing ? [{ ...toListingRecord(listing),
-      reviewSubject: row.reviewSubject,
-      reviewReasons: Array.isArray(row.reviewReasons) ? row.reviewReasons.filter((reason): reason is string => typeof reason === 'string') : [],
-    }] : [];
-  });
+  return listings.map(toListingRecord);
 }
 
 export async function listModerationQueuePage(filters: PaginationInput = {}, focus?: { reportId: string; sourceType: 'Report' | 'UserReport' }) {

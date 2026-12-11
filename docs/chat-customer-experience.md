@@ -6,15 +6,14 @@
 
 ## Responsibilities
 
-The existing chat, scope, search/text-analysis, moderation and vision model
+The existing chat, scope and search/text-analysis model
 profiles remain independently configurable. No model names, pricing calculations,
 database tables or public API routes are replaced by this change.
 
 Marketplace text understanding is reused for intent and scope when sufficiently
 confident. Unknown requests are not classified through product dictionaries or
 concatenation of earlier requests. The contextual router can ask for clarification.
-Policy assessments are advisory; explicit human moderation and technical
-permissions remain authoritative.
+Administrators decide how to handle reports. The server enforces permissions.
 
 ## Customer Search
 
@@ -43,9 +42,7 @@ protection. Concurrent model retries can order multiple draft slots differently;
 customers must still review each draft before manual publication.
 
 Chat draft images use content-derived IDs scoped to the listing, avoiding repeat
-attachments. Content inspection uses a bounded, model-specific process-local
-cache (ten minutes for completed assessments, ten seconds for outages). This
-does not promise cross-instance caching. Metadata-only tools never claim measured
+attachments. Metadata-only tools never claim measured
 lighting, sharpness, relevance or a visual-quality score. Zero in the legacy
 storage field means unmeasured; tool responses use null.
 
@@ -87,12 +84,6 @@ uses server intent metadata. Uploaded photos require explicit zero-based indexes
 and their source message ID. Missing selection means a photo-free draft. Earlier
 uploads must be explicitly selected for the same product, and photos claimed for
 one draft cannot be copied into another draft during the same tool execution.
-Per-image product descriptions from the existing visual assessment help the model
-map pictures to products; uncertain mappings require clarification. No new model,
-table, route, publication permission or image-resolution requirement is added.
-The bounded visual-assessment cache is keyed per image, model and media type, so
-selecting already-inspected subsets for separate drafts does not inspect them again
-within that process and cache lifetime.
 
 Verified database search/comparison cards are streamed as soon as their tool
 finishes. Generated prose still waits for Arabic validation and output review;

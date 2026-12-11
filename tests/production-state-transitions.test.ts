@@ -6,7 +6,7 @@ test('seller deletion is terminal for pause, sale, publication and content edits
   const sellerId = `terminal-seller-${crypto.randomUUID()}`;
   const listing = store.createHistoricalListingForTests({ sellerId, category: 'furniture',
     title: 'Local terminal-state fixture', description: 'Synthetic listing, not a real offer.' });
-  listing.compliance = { decision: 'allow', reasons: [], jurisdiction: 'SA', shariaSensitive: false, checkStatus: 'completed' };
+  listing.compliance = { decision: 'allow', reasons: [], jurisdiction: 'SA', shariaSensitive: false };
   assert.equal(store.setListingStatusForSeller(listing.id, sellerId, 'published')?.status, 'published');
   assert.equal(store.setListingStatusForSeller(listing.id, sellerId, 'deleted')?.status, 'deleted');
   assert.equal(store.setListingStatusForSeller(listing.id, sellerId, 'paused'), null);
