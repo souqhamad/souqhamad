@@ -25,8 +25,9 @@ test('listing filters and history stay in place and bulk delete only submits con
   await prepare(page, baseURL!);
   await healthyRealtime(page);
   const first = { ...listing, id: 'first-listing', title: 'إعلان محدد أول', createdAt: now, updatedAt: now };
-  const second = { ...first, id: 'second-listing', title: 'إعلان تغيّر' };
+  const second = { ...first, id: 'second-listing', title: 'إعلان تغيّر', status: 'submitting' };
   const third = { ...first, id: 'third-listing', title: 'إعلان غير محدد' };
+  const deleted = { ...first, id: 'deleted-listing', title: 'إعلان محذوف سابقًا', status: 'deleted' };
   const writes: Array<{ path: string; body: unknown }> = [];
   await page.route('**/api/admin/listings**', route => {
     const request = route.request();
@@ -40,7 +41,7 @@ test('listing filters and history stay in place and bulk delete only submits con
       history: { records: [{ id: 'event', action: 'update_listing', targetType: 'listing_activity',
         metadata: { previous: { price: '100' }, updates: { price: '150' } }, createdAt: now, admin: null }], nextPage: null },
     } });
-    return route.fulfill({ json: { listings: [first, second, third], pagination: { ...pagination, total: 3 } } });
+    return route.fulfill({ json: { listings: [first, second, third, deleted], pagination: { ...pagination, total: 4 } } });
   });
   await page.goto('/admin/listings');
   await page.getByText('فلاتر إضافية', { exact: true }).click();
@@ -59,15 +60,75 @@ test('listing filters and history stay in place and bulk delete only submits con
   await expect(page.getByLabel('أقل سعر', { exact: true })).toHaveValue('100');
   await page.getByRole('checkbox', { name: `تحديد ${first.title}`, exact: true }).check();
   await page.getByRole('checkbox', { name: `تحديد ${second.title}`, exact: true }).check();
+  await page.getByRole('checkbox', { name: `تحديد ${deleted.title}`, exact: true }).check();
   await page.getByRole('button', { name: 'حذف المحدد', exact: true }).click();
   const confirm = page.getByRole('dialog', { name: 'تأكيد حذف الإعلانات المحددة' });
   await expect(confirm.getByText(first.title)).toBeVisible();
   await expect(confirm.getByText(second.title)).toBeVisible();
+  await expect(confirm.getByText(deleted.title)).toHaveCount(0);
   expect(writes).toHaveLength(0);
   await confirm.getByRole('button', { name: 'حذف المحدد', exact: true }).click();
   await expect(page.getByRole('region', { name: 'نتيجة الحذف' }).getByText('تغيّرت بيانات الإعلان.', { exact: false })).toBeVisible();
   expect(writes).toEqual([first, second].map(record => ({ path: `/api/admin/listings/${record.id}`,
     body: { status: 'deleted', expectedUpdatedAt: now } })));
+});
+
+test('admin listing media can remove a selected image and the video without removing the listing', async ({ page, baseURL }) => {
+  await prepare(page, baseURL!);
+  await healthyRealtime(page);
+  const still = (id: string, isPrimary: boolean) => ({ id, isPrimary, thumbnailUrl: '/hamad-market-logo.webp' });
+  const record = { ...listing, createdAt: now, updatedAt: now, images: [still('image-one', true), still('image-two', false)] };
+  const video = { id: 'bd325c02-33ea-4671-bae6-2dd791f5617e', posterUrl: '/hamad-market-logo.webp' };
+  const mediaWrites: Array<{ imageIds: string[]; videoId?: string; reason: string; requestId: string }> = [];
+  let hasVideo = true;
+  await page.route('**/api/admin/listings?**', route => {
+    const view = new URL(route.request().url()).searchParams.get('view');
+    return view === 'details' ? route.fulfill({ json: {
+      counts: { images: record.images.length, reports: 0 }, removableImageIds: record.images.map(image => image.id),
+      videos: [], videoPreview: hasVideo ? video : null, history: { records: [], nextPage: null },
+    } }) : route.fulfill({ json: { listings: [record], pagination } });
+  });
+  await page.route(`**/api/admin/moderation/listings/${record.id}/media**`, route => {
+    const method = route.request().method();
+    if (method !== 'POST') return route.fulfill({ status: 204 });
+    const body = route.request().postDataJSON() as (typeof mediaWrites)[number];
+    mediaWrites.push(body);
+    record.images = record.images.filter(image => !body.imageIds.includes(image.id));
+    if (body.videoId === video.id) hasVideo = false;
+    return route.fulfill({ json: { ok: true } });
+  });
+
+  await page.goto('/admin/listings');
+  await page.getByRole('button', { name: `معاينة ${record.title}`, exact: true }).click();
+  const preview = page.getByRole('dialog', { name: 'معاينة الإعلان' });
+  await preview.getByText('الوسائط وسجل التغييرات', { exact: true }).click();
+  await preview.getByRole('checkbox', { name: 'صورة 2', exact: true }).check();
+  await preview.getByRole('button', { name: 'حذف الصور المحددة' }).click();
+  let confirm = page.getByRole('dialog', { name: /حذف الصور المحددة/ });
+  await expect(confirm.getByRole('button', { name: 'تأكيد الحذف' })).toBeDisabled();
+  await confirm.getByLabel('سبب الحذف').fill('صورة مكررة');
+  await confirm.getByRole('button', { name: 'تأكيد الحذف' }).click();
+  await expect(preview.getByText('تم حذف الصور المحددة.')).toBeVisible();
+  await expect(preview.getByRole('checkbox', { name: 'صورة 1', exact: true })).toBeVisible();
+  await expect(preview.getByRole('checkbox', { name: 'صورة 2', exact: true })).toHaveCount(0);
+
+  await preview.getByRole('button', { name: 'حذف الفيديو', exact: true }).click();
+  confirm = page.getByRole('dialog', { name: 'حذف فيديو الإعلان' });
+  await confirm.getByRole('button', { name: 'رجوع' }).click();
+  expect(mediaWrites).toHaveLength(1);
+  await preview.getByRole('button', { name: 'حذف الفيديو', exact: true }).click();
+  await confirm.getByLabel('سبب الحذف').fill('مقطع غير متعلق بالإعلان');
+  await confirm.getByRole('button', { name: 'تأكيد الحذف' }).click();
+  await expect(preview.getByText('تم حذف فيديو الإعلان.')).toBeVisible();
+  await expect(preview.getByRole('button', { name: 'حذف الفيديو', exact: true })).toHaveCount(0);
+  await expect(preview.locator('[data-admin-status="published"]')).toBeVisible();
+  expect(mediaWrites.map(({ requestId, ...target }) => {
+    expect(requestId).toMatch(/^[\da-f-]{36}$/);
+    return target;
+  })).toEqual([
+    { imageIds: ['image-two'], reason: 'صورة مكررة' },
+    { imageIds: [], videoId: video.id, reason: 'مقطع غير متعلق بالإعلان' },
+  ]);
 });
 
 test('listings load after delayed initial session verification without waiting for a realtime event', async ({ page, baseURL }) => {

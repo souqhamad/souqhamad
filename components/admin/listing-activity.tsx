@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Button } from '@ui/button';
 import { formatMarketplaceCategory } from '@/lib/marketplace/categories';
 import { formatAttributeLabel, formatAttributeValue } from '@/lib/marketplace/listing-presentation';
+import { AdminListingMediaControls, type PublishedVideoPreview } from './listing-media-controls';
 
 type AuditRecord = {
   id: string;
@@ -17,9 +18,10 @@ type AuditRecord = {
 
 type ListingDetails = {
   counts: { reports: number; images: number };
+  removableImageIds?: string[];
   reports?: Array<{ id: string; status: string; createdAt: string }>;
   videos: Array<{ id: string; status: string; sizeBytes: number; durationMs: number | null; createdAt: string }>;
-  videoPreview: { id: string; posterUrl: string } | null;
+  videoPreview: PublishedVideoPreview | null;
   history: { records: AuditRecord[]; nextPage: number | null } | null;
 };
 
@@ -105,17 +107,26 @@ function ActivityRecord({ event, statusLabels }: { event: AuditRecord; statusLab
   </li>;
 }
 
-export function AdminListingActivity({ listingId, updatedAt, statusLabels, canReadHistory }: {
+export function AdminListingActivity({ listingId, updatedAt, statusLabels, canReadHistory, images, readOnly, onMediaRemoved }: {
   listingId: string;
   updatedAt?: string;
   statusLabels: Record<string, string>;
   canReadHistory: boolean;
+  images: { id: string; thumbnailUrl: string }[];
+  readOnly: boolean;
+  onMediaRemoved: (imageIds: string[]) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [request, setRequest] = useState({ page: 1, revision: 0 });
   const [result, setResult] = useState<{ key: string; details: ListingDetails | null }>();
   const requestKey = JSON.stringify([listingId, updatedAt, canReadHistory, request]);
   const details = result?.key === requestKey ? result.details : undefined;
+  const mediaImages = images.flatMap((image, index) => details?.removableImageIds?.includes(image.id)
+    ? [{ ...image, position: index + 1 }] : []);
+
+  function refreshDetails() {
+    setRequest(current => ({ page: 1, revision: current.revision + 1 }));
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -141,14 +152,18 @@ export function AdminListingActivity({ listingId, updatedAt, statusLabels, canRe
         <p>تعذر تحميل تفاصيل الإعلان.</p>
         <Button variant="outline" onClick={() => setRequest(current => ({ ...current, revision: current.revision + 1 }))}>إعادة المحاولة</Button>
       </div>}
-      {details && <>
+      {details && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-muted-foreground">الصور {number.format(details.counts.images)} · البلاغات {number.format(details.counts.reports)}</p>
-          <Button variant="outline" size="sm" onClick={() => setRequest(current => ({ page: 1, revision: current.revision + 1 }))}>تحديث التفاصيل</Button>
+          <Button variant="outline" size="sm" onClick={refreshDetails}>تحديث التفاصيل</Button>
         </div>
-        {details.videoPreview && <video controls preload="none" playsInline poster={details.videoPreview.posterUrl}
-          aria-label="تشغيل فيديو الإعلان" className="max-h-80 w-full rounded-md bg-black"
-          src={`/api/admin/moderation/listings/${encodeURIComponent(listingId)}/media?video=${encodeURIComponent(details.videoPreview.id)}`} />}
+      )}
+      <AdminListingMediaControls listingId={listingId} images={mediaImages} video={details?.videoPreview ?? null}
+        disabled={readOnly || !details} onRemoved={({ imageIds }) => {
+          refreshDetails();
+          onMediaRemoved(imageIds);
+        }} />
+      {details && <>
         {details.videos.length > 0 && <ul className="grid gap-2" aria-label="مقاطع الإعلان">
           {details.videos.map(video => <li key={video.id} className="flex flex-wrap gap-x-3 gap-y-1 rounded-md border p-2">
             <strong>{videoStatus[video.status] ?? video.status}</strong>

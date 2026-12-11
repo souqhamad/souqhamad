@@ -75,11 +75,24 @@ test('administrative previews remain browser-accessible and private drafts stay 
 });
 
 test('administrative image gallery pans a zoomed image with the keyboard and preserves image navigation', async ({ page, baseURL }, info) => {
-  const [name, value] = createSessionCookie({ id: 'preview-admin', email: 'preview-admin@example.test', role: 'admin' }).split(';')[0].split('=');
+  const [name, value] = createSessionCookie({ id: 'preview-admin', email: 'preview-admin@example.test', role: 'admin' }, 'admin').split(';')[0].split('=');
   await page.context().addCookies([{ name, value, url: baseURL! }]);
-  await page.goto(`/listings/e2e-admin-gallery-${info.project.name}`);
-  await page.getByRole('button', { name: /فتح الصورة 1 بالحجم الكامل/ }).press('Enter');
-  const lightbox = page.getByRole('dialog', { name: 'عارض صور الإعلان' });
+  const listingId = `e2e-admin-gallery-${info.project.name}`;
+  await page.route('**/api/admin/listings?**', route => route.fulfill({ json: {
+    listings: [{ id: listingId, title: 'إعلان اختبار المعرض', sellerId: 'fixture', category: 'other', status: 'published', images: [] }],
+    pagination: { total: 1, hasMore: false, nextPage: null },
+  } }));
+  await page.goto('/admin/listings');
+  await page.getByRole('button', { name: 'معاينة إعلان اختبار المعرض' }).click();
+  const popup = page.waitForEvent('popup');
+  await page.getByRole('link', { name: 'فتح صفحة الإعلان' }).click();
+  const preview = await popup;
+  await expect(preview).toHaveURL(url => url.pathname === `/listings/${listingId}`);
+  await expect(preview.locator('[data-admin-record-preview]')).toBeVisible();
+  await expect(preview.getByRole('group', { name: 'تحديد الصور للحذف' })).toHaveCount(0);
+  await expect(preview.getByRole('button', { name: /حذف/ })).toHaveCount(0);
+  await preview.getByRole('button', { name: /فتح الصورة 1 بالحجم الكامل/ }).press('Enter');
+  const lightbox = preview.getByRole('dialog', { name: 'عارض صور الإعلان' });
   const image = lightbox.getByRole('img', { name: 'إعلان اختبار المعرض', exact: true });
   const viewport = lightbox.getByRole('region', { name: 'تحريك الصورة المكبّرة بالأسهم' });
   await expect(image).toHaveAttribute('src', /gallery=1/);
@@ -97,7 +110,7 @@ test('administrative image gallery pans a zoomed image with the keyboard and pre
 
   await lightbox.getByRole('button', { name: 'تصغير الصورة', exact: true }).press('Enter');
   await expect(viewport).toHaveCount(0);
-  await page.keyboard.press('ArrowLeft');
+  await preview.keyboard.press('ArrowLeft');
   await expect(image).toHaveAttribute('src', /gallery=2/);
 });
 

@@ -8,7 +8,7 @@ import { marketplaceCategoryOptionAttribute } from '@/lib/marketplace/category-o
 import { formatAttributeLabel, formatCondition } from '@/lib/marketplace/listing-presentation';
 import { ListingAttributeValue, ListingPrice } from '@/components/saudi-riyal-amount';
 import { AdminRecordAccess } from './admin-record-access';
-import { AdminListingMediaControls, type PublishedVideoPreview } from './listing-media-controls';
+import { AdminListingVideo, type PublishedVideoPreview } from './listing-media-controls';
 
 function PreviewFrame({ children, back, requiredRole = 'admin' }: { children: ReactNode; back: string; requiredRole?: 'admin' | 'moderator' }) {
   return <AdminRecordAccess requiredRole={requiredRole}><main dir="rtl" className="min-h-dvh bg-background p-4 text-foreground" data-admin-record-preview>
@@ -44,7 +44,7 @@ export function AdminListingPreview({ listing, video }: { listing: ListingRecord
     <p className="whitespace-pre-wrap break-words text-sm leading-7">{listing.description}</p>
     <dl className="grid gap-2 text-sm">{Object.entries(listing.attributes || {}).filter(([key]) => key !== 'conditionDetails').map(([key, value]) => <div key={key} className="flex flex-wrap justify-between gap-3 border-b py-2"><dt>{formatAttributeLabel(key)}</dt><dd className="max-w-full break-words"><ListingAttributeValue name={key} value={value} /></dd></div>)}</dl>
     <ListingImageGallery images={images} showNoPhoto={listing.images.length === 0} title={listing.title || 'صور الإعلان'} />
-    <AdminListingMediaControls listingId={listing.id} images={images} video={video} />
+    {video && <AdminListingVideo listingId={listing.id} video={video} />}
     <p className="break-words text-sm">معرف المعلن: {listing.sellerId}</p>
   </PreviewFrame>;
 }

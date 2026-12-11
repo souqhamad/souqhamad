@@ -93,7 +93,7 @@ test('admin listing filters constrain both results and totals before pagination'
 
 test('listing detail audit preserves the existing admin-only permission', async t => {
   const request = environment(t);
-  mockDatabaseMethod(t, prisma.listing, 'findUnique', async () => ({ status: 'paused', _count: { reports: 1, images: 0 }, videos: [] }));
+  mockDatabaseMethod(t, prisma.listing, 'findUnique', async () => ({ status: 'paused', _count: { reports: 1, images: 1 }, images: [{ id: 'photo' }], videos: [] }));
   let auditReads = 0;
   mockDatabaseMethod(t, prisma.adminAuditLog, 'findMany', async ({ where }: { where: unknown }) => {
     auditReads++;
@@ -102,7 +102,9 @@ test('listing detail audit preserves the existing admin-only permission', async 
   });
   const url = '/api/admin/listings?view=details&listingId=exact-listing';
   const admin = await getListings(request(url));
-  assert.equal((await admin.json()).history.records[0].id, 'audit');
+  const details = await admin.json();
+  assert.equal(details.history.records[0].id, 'audit');
+  assert.deepEqual(details.removableImageIds, ['photo']);
   mockDatabaseMethod(t, prisma.user, 'findUnique', async () => ({ ...activeStaffAccount, role: 'moderator' }));
   const moderatorToken = createSignedSession({ id: 'moderator', email: 'moderator@example.test' });
   const moderator = await getListings(new Request(`https://example.test${url}`, { headers: { Authorization: `Bearer ${moderatorToken}` } }));
