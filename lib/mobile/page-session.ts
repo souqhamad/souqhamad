@@ -5,3 +5,8 @@ import { getAuthSession } from '@/lib/auth/session';
 export async function getPageSession() {
   return getAuthSession(new Request('https://souqhamad.com/', { headers: await headers() }));
 }
+
+export async function getListingPreviewSession(listingId: string) {
+  const url = new URL(`/listings/${encodeURIComponent(listingId)}`, 'https://souqhamad.com');
+  return getAuthSession(new Request(url, { headers: await headers() }), { allowListingPreview: true });
+}

@@ -103,6 +103,7 @@ export async function GET(request: Request) {
       select: {
         status: true,
         _count: { select: { reports: true, images: true } },
+        images: { where: { status: 'approved' }, select: { id: true } },
         reports: {
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: 5,
@@ -130,6 +131,7 @@ export async function GET(request: Request) {
     ]);
     return Response.json({
       counts: listing._count,
+      removableImageIds: listing.status === 'deleted' ? [] : listing.images.map(image => image.id),
       reports: listing.reports,
       videos: listing.videos,
       videoPreview: publishedVideo ? { id: publishedVideo.id, posterUrl: publishedVideo.posterUrl } : null,

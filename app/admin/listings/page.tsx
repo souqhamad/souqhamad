@@ -181,6 +181,7 @@ function AdminListingCard({
   onSave,
   onDelete,
   onPermanentDelete,
+  onMediaRemoved,
   pendingAction,
   saveBlocked,
   readOnly = false,
@@ -193,6 +194,7 @@ function AdminListingCard({
   onSave: (listingId: string) => void;
   onDelete: (listingId: string) => void;
   onPermanentDelete: (listingId: string) => void;
+  onMediaRemoved: (listingId: string, imageIds: string[]) => void;
   pendingAction: PendingAdminListingAction | null;
   saveBlocked: boolean;
   readOnly?: boolean;
@@ -256,7 +258,9 @@ function AdminListingCard({
           ))}
         </div>
       )}
-      {canManageListings && <AdminListingActivity listingId={listing.id} updatedAt={listing.updatedAt} statusLabels={statusLabels} canReadHistory={canReadHistory} />}
+      {canManageListings && <AdminListingActivity listingId={listing.id} updatedAt={listing.updatedAt} statusLabels={statusLabels}
+        canReadHistory={canReadHistory} images={listing.images} readOnly={isActionPending}
+        onMediaRemoved={imageIds => onMediaRemoved(listing.id, imageIds)} />}
 
       <div className="grid gap-2 sm:grid-cols-2">
         <label className="admin-field">العنوان<Input disabled={isEditingDisabled} name={`listing-${listing.id}-title`} value={draft.title} onChange={(event) => onUpdateDraft(listing.id, { title: event.target.value })} placeholder="العنوان" /></label>
@@ -652,11 +656,12 @@ function AdminListingsPageContent() {
   const selectedListing = listings[selectedIndex] ?? (selectedSnapshot?.id === selectedId ? selectedSnapshot : undefined);
   const listingIsDirty = (listing: AdminListing) => listingEditIsDirty(edits[listing.id]);
   const bulkLimit = 24;
-  const selectableListings = listings.filter(listing => listing.status !== 'deleted' && listing.status !== 'submitting' && Boolean(listing.updatedAt) && !listingIsDirty(listing));
-  const displaySelection = selectableListings.slice(0, bulkLimit);
+  const displaySelection = listings.slice(0, bulkLimit);
   const isDisplaySelected = displaySelection.length > 0 && displaySelection.every(listing => bulkSelection.some(item => item.id === listing.id));
   const bulkControlsDisabled = isLoading || Boolean(notice) || isBulkDeleting || Boolean(pendingAction);
-  const selectionHasEdits = bulkSelection.some(listingIsDirty);
+  const deletableSelection = bulkSelection.filter(listing => listing.status !== 'deleted');
+  const selectionHasEdits = deletableSelection.some(listingIsDirty);
+  const selectionNeedsRefresh = deletableSelection.some(listing => !listing.updatedAt);
   const clearFilters = () => {
     setQuery(''); setStatus('all'); setCategory(''); setCategoryOption(''); setCarModel('');
     setExtraFilters({ city: '', seller: '', from: '', to: '', minPrice: '', maxPrice: '', sort: 'updated' });
@@ -894,7 +899,7 @@ function AdminListingsPageContent() {
                 <span key="status" data-admin-status={listing.status} className="admin-status">{statusLabels[listing.status]}</span>,
                 <AdminListingDate key="created" value={listing.createdAt} />,
               ],
-              selection: canManageListings && !focusedListingId && (checked || selectableListings.includes(listing)) &&
+              selection: canManageListings && !focusedListingId &&
                 <label className="items-center justify-center p-1">
                   <input type="checkbox" className="size-4 accent-primary"
                     aria-label={`تحديد ${listing.title ?? listing.id}`} checked={checked}
@@ -1100,13 +1105,18 @@ function AdminListingsPageContent() {
             <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border p-2" aria-label="إجراءات الإعلانات المحددة">
               <Button variant="outline" size="sm" disabled={bulkControlsDisabled || displaySelection.length === 0} onClick={() => {
                 setBulkSelection(isDisplaySelected ? [] : displaySelection);
-              }}>{isDisplaySelected ? 'إلغاء التحديد' : selectableListings.length > bulkLimit ? `تحديد أول ${formatNumber(bulkLimit)} إعلانًا` : 'تحديد الإعلانات المعروضة'}</Button>
+              }}>{isDisplaySelected ? 'إلغاء التحديد' : listings.length > bulkLimit ? `تحديد أول ${formatNumber(bulkLimit)} إعلانًا` : 'تحديد الإعلانات المعروضة'}</Button>
               {bulkSelection.length > 0 && <>
                 <span role="status" className="text-sm">المحدد {formatNumber(bulkSelection.length)}</span>
                 {!isDisplaySelected && <Button variant="ghost" size="sm" disabled={isBulkDeleting} onClick={() => setBulkSelection([])}>إلغاء التحديد</Button>}
-                <Button variant="outline" size="sm" className="text-destructive" disabled={bulkControlsDisabled || selectionHasEdits}
-                  onClick={() => setPendingBulkDelete(bulkSelection)}><Trash2 className="size-4" />حذف المحدد</Button>
+                <Button variant="outline" size="sm" className="text-destructive"
+                  disabled={bulkControlsDisabled || selectionHasEdits || selectionNeedsRefresh || !deletableSelection.length}
+                  onClick={() => setPendingBulkDelete(deletableSelection)}><Trash2 className="size-4" />حذف المحدد</Button>
+                {bulkSelection.length > deletableSelection.length && <p className="text-sm text-muted-foreground">
+                  إعلانات محذوفة مسبقًا ضمن التحديد {formatNumber(bulkSelection.length - deletableSelection.length)}
+                </p>}
                 {selectionHasEdits && <p className="text-sm text-muted-foreground">احفظ التعديلات المفتوحة أو ألغِ تحديد الإعلان المعدّل.</p>}
+                {selectionNeedsRefresh && <p className="text-sm text-muted-foreground">حدّث القائمة ثم أعد تحديد الإعلانات.</p>}
               </>}
             </div>}
           {bulkResults.length > 0 && <section className="mb-3 grid gap-2 rounded-md border p-3" aria-label="نتيجة الحذف">
@@ -1165,6 +1175,13 @@ function AdminListingsPageContent() {
             onPermanentDelete={(listingId) =>
               setPendingDeleteAction({ listingId, permanent: true })
             }
+            onMediaRemoved={(listingId, imageIds) => {
+              const withoutRemovedImages = (row: AdminListing) => row.id === listingId && imageIds.length
+                ? { ...row, images: row.images.filter(image => !imageIds.includes(image.id)) } : row;
+              setListings(current => current.map(withoutRemovedImages));
+              setSelectedSnapshot(current => current && withoutRemovedImages(current));
+              void loadListings(1);
+            }}
             pendingAction={pendingAction}
           />
         </AdminRecordPreview>}

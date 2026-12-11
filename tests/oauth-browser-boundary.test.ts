@@ -176,6 +176,13 @@ test('explicit administrative sign-in issues an admin-only session without a cus
       new Request(new URL(path, 'https://souqhamad.com'), { headers: { cookie, ...headers } });
     assert.equal(getAuthSession(request('/api/admin/users'))?.scope, 'admin');
     assert.equal(getAuthSession(request('/admin/site-message'))?.scope, 'admin');
+    const previewAccess = { allowListingPreview: true };
+    const listingRequest = request('/listings/example-listing');
+    assert.equal(getAuthSession(listingRequest), null);
+    assert.equal(getAuthSession(listingRequest, previewAccess)?.scope, 'admin');
+    assert.equal(getAuthSession(new Request(listingRequest, { method: 'POST' }), previewAccess), null);
+    assert.equal(getAuthSession(request('/sellers/example-seller'), previewAccess), null);
+    assert.equal(getAuthSession(request('/api/marketplace/me/listings'), previewAccess), null);
     assert.equal(getAuthSession(request('/api/marketplace/me/listings', { 'x-souq-hamad-session-scope': 'admin' })), null);
     assert.equal(getAuthSession(request('/api/auth/mobile/open')), null);
     assert.equal((await (await readSession(request('/api/auth/session'))).json()).authenticated, false);
