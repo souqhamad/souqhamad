@@ -380,7 +380,7 @@ export function ListingImageGallery({
                   }
                   aria-label={`${title} - فتح الصورة ${index + 1} بالحجم الكامل`}
                   aria-pressed={isSelected}
-                  className={`aspect-[4/3] w-full overflow-hidden bg-transparent transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${
+                  className={`aspect-[4/3] w-full overflow-hidden bg-transparent transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
                     isSelected ? 'opacity-100' : 'hover:opacity-95'
                   }`}
                   onClick={() => openLightbox(index)}
@@ -391,7 +391,7 @@ export function ListingImageGallery({
                     className="h-full w-full object-cover"
                     decoding="async"
                     fallback={(
-                      <div className="grid h-full w-full place-items-center bg-slate-100 text-slate-500 dark:bg-slate-900 dark:text-slate-400">
+                      <div className="grid h-full w-full place-items-center bg-muted text-muted-foreground">
                         <div className="grid justify-items-center gap-2">
                           <ImageIcon className="size-7" />
                           <span className="text-xs">تعذّر تحميل الصورة</span>

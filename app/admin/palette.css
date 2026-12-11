@@ -1,0 +1,173 @@
+/* Use the colors from the native app's src/ui/theme.ts throughout administration.
+ * Scope at the document root so dialogs, menus and notices rendered in portals
+ * inherit the same palette in the workspace and standalone previews. */
+html:has(.admin-viewport) {
+  --background: #f7f9f8;
+  --foreground: #243a33;
+  --admin-surface: #ffffff;
+  --card: #ffffff;
+  --primary: #23765e;
+  --primary-foreground: #ffffff;
+  --secondary: #ebf4ee;
+  --accent: #ebf4ee;
+  --muted: #f0f4f2;
+  --muted-foreground: #586b63;
+  --border: #dce5df;
+
+  --admin-link: #23765e;
+  --admin-navigation-background: #f5faf7;
+  --admin-navigation-foreground: #102d21;
+  --admin-success: #167a55;
+  --admin-success-background: #e7f5ec;
+  --admin-warning: #87611a;
+  --admin-warning-background: #fff3da;
+  --admin-danger: #a83244;
+  --admin-danger-fill: #ad3449;
+  --admin-danger-background: #fcecee;
+  --admin-info: #24635d;
+  --admin-info-background: #eaf5f2;
+  --admin-chart-accent: #225b48;
+
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --secondary-foreground: var(--foreground);
+  --accent-foreground: var(--foreground);
+  --destructive: var(--admin-danger);
+  --input: var(--border);
+  --input-background: var(--admin-surface);
+  --ring: var(--admin-link);
+}
+
+html.dark:has(.admin-viewport) {
+  --background: #18211e;
+  --foreground: #eff5f1;
+  --admin-surface: #222e28;
+  --card: #26322d;
+  --primary: #377e65;
+  --secondary: #2c4035;
+  --accent: #304b3d;
+  --muted: #1e2a24;
+  --muted-foreground: #bccbc2;
+  --border: #42564a;
+
+  --admin-link: #a8d8c3;
+  --admin-navigation-background: #23352d;
+  --admin-navigation-foreground: #f1f9f4;
+  --admin-success: #a4dfba;
+  --admin-success-background: #2a4633;
+  --admin-warning: #e6c471;
+  --admin-warning-background: #403522;
+  --admin-danger: #ffb2b9;
+  --admin-danger-background: #442b32;
+  --admin-info: #a7dad2;
+  --admin-info-background: #28433d;
+  --admin-chart-accent: #c2e8d5;
+}
+
+html:has(.admin-viewport),
+html:has(.admin-viewport) > body {
+  background-color: var(--background);
+}
+
+:where(html:has(.admin-viewport)) .text-primary,
+:where(html:has(.admin-viewport)) .hover\:text-primary:hover {
+  color: var(--admin-link);
+}
+
+:where(html:has(.admin-viewport)) [data-slot='button'].bg-destructive {
+  background-color: var(--admin-danger-fill);
+}
+
+:where(html:has(.admin-viewport)) [data-slot='button'].bg-destructive:hover {
+  background-color: color-mix(in srgb, var(--admin-danger-fill) 90%, var(--background));
+}
+
+:where(html:has(.admin-viewport)) [data-city-selector-trigger]:focus-visible {
+  border-color: var(--ring);
+  --tw-ring-color: color-mix(in srgb, var(--ring) 20%, transparent);
+}
+
+:where(html:has(.admin-viewport)) [data-city-selector-trigger] .lucide-map-pin {
+  color: var(--admin-link);
+}
+
+:where(html:has(.admin-viewport)) :is(
+  [data-admin-status='published'],
+  [data-admin-status='sold'],
+  [data-admin-status='paid'],
+  [data-admin-status='reviewed'],
+  [data-admin-status='complete'],
+  [data-admin-status='active'],
+  [data-notice-tone='success'],
+  [data-confirm-tone='success']
+) {
+  --admin-status-color: var(--admin-success);
+  --admin-status-background: var(--admin-success-background);
+}
+
+:where(html:has(.admin-viewport)) :is(
+  [data-admin-status='open'],
+  [data-admin-status='pending'],
+  [data-admin-status='submitting'],
+  [data-admin-status='pending_amount'],
+  [data-admin-status='due'],
+  [data-admin-status='disputed'],
+  [data-admin-status='paused'],
+  [data-admin-status='incomplete'],
+  [data-notice-tone='warning']
+) {
+  --admin-status-color: var(--admin-warning);
+  --admin-status-background: var(--admin-warning-background);
+}
+
+:where(html:has(.admin-viewport)) :is(
+  [data-admin-status='rejected'],
+  [data-admin-status='dismissed'],
+  [data-admin-status='deleted'],
+  [data-admin-status='disposed'],
+  [data-notice-tone='danger'],
+  [data-confirm-tone='danger']
+) {
+  --admin-status-color: var(--admin-danger);
+  --admin-status-background: var(--admin-danger-background);
+}
+
+:where(html:has(.admin-viewport)) :is([data-admin-status='waived'], [data-notice-tone='info'], [data-confirm-tone='default']) {
+  --admin-status-color: var(--admin-info);
+  --admin-status-background: var(--admin-info-background);
+}
+
+:where(html:has(.admin-viewport)) [data-admin-status] {
+  color: var(--admin-status-color, var(--secondary-foreground));
+  background-color: var(--admin-status-background, var(--secondary));
+}
+
+:where(html:has(.admin-viewport)) .viewport-notice [data-notice-part='accent'] {
+  background: var(--admin-status-color);
+}
+
+:where(html:has(.admin-viewport)) .viewport-notice [data-notice-part='surface'] {
+  --tw-shadow-color: color-mix(in srgb, var(--foreground) 12%, transparent);
+}
+
+:where(html:has(.admin-viewport)) .viewport-notice [data-notice-part='icon'],
+:where(html:has(.admin-viewport)) .viewport-notice [data-notice-part='tone'] {
+  background-color: var(--admin-status-background);
+  color: var(--admin-status-color);
+  --tw-ring-color: color-mix(in srgb, var(--admin-status-color) 24%, transparent);
+  --tw-shadow-color: color-mix(in srgb, var(--admin-status-color) 20%, transparent);
+}
+
+:where(html:has(.admin-viewport)) [data-confirm-icon] {
+  background-color: var(--admin-status-background);
+  color: var(--admin-status-color);
+}
+
+:where(html:has(.admin-viewport)) [data-confirm-tone] [data-slot='dialog-title'] {
+  color: var(--foreground);
+}
+
+:where(html:has(.admin-viewport)) [data-confirm-tone] [data-slot='dialog-description'] {
+  color: var(--muted-foreground);
+}
