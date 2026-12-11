@@ -1,5 +1,6 @@
 'use client';
 
+import { adminListingStatusLabels as statusLabels, adminListingStatusOptions as statusOptions } from '@/lib/admin/listing-status';
 import { adminSignInHref } from '@/lib/auth/admin-sign-in';
 
 import { AdminPageHeading } from '@/components/admin/page-heading';
@@ -101,20 +102,6 @@ const defaultFilters = {
 
 type BulkDeleteResult = { listing: AdminListing; error: string | null };
 type BulkDeleteRequest = { listings: AdminListing[]; permanent: boolean };
-
-const statusOptions: Array<{ value: AdminListing['status'] | 'all'; label: string }> = [
-  { value: 'all', label: 'كل الحالات' },
-  { value: 'draft', label: 'مسودة' },
-  { value: 'submitting', label: 'جارٍ تجهيز النشر' },
-  { value: 'pending', label: 'قيد المراجعة' },
-  { value: 'published', label: 'منشور' },
-  { value: 'paused', label: 'موقوف' },
-  { value: 'sold', label: 'مباع' },
-  { value: 'rejected', label: 'مرفوض' },
-  { value: 'deleted', label: 'محذوف' },
-];
-
-const statusLabels = Object.fromEntries(statusOptions.map(({ value, label }) => [value, label]));
 
 const conditionOptions = [
   { value: '', label: 'غير محدد' },

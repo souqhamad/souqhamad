@@ -5,7 +5,6 @@ import { marketplaceTextAnalyzer } from '@/agent/marketplace/text-understanding'
 import { getComparableListings } from '@/agent/marketplace/market-intelligence';
 import * as store from '@/agent/marketplace/store';
 import * as repository from '@/agent/marketplace/repository';
-import { getLocalModelReviews } from '@/lib/admin/model-review';
 
 const product = (id: string, title: string, attributes: Record<string, unknown> = {}, category = 'furniture') =>
   ({ id, title, attributes, category });
@@ -43,10 +42,8 @@ test('manual save, edit, message and similarity remain operational with models u
   store.resetMarketplaceStoreForTests();
   const analyze = t.mock.method(marketplaceTextAnalyzer, 'analyze', async () => { throw new Error('No model allowed'); });
   const peek = t.mock.method(marketplaceTextAnalyzer, 'peek', () => { throw new Error('No model cache allowed'); });
-  const reviewsBefore = getLocalModelReviews().length;
   const draft = await repository.createHistoricalListingForTests({ id: 'deterministic-owner', email: 'deterministic-owner@example.test' }, { category: 'furniture', title: 'كنب زاوية ٥ قطع', autoCategory: true });
   assert.equal(draft.category, 'furniture');
-  assert.equal(draft.compliance.modelAssessment, undefined);
   const edited = await repository.updateListingForSeller(draft.id, draft.sellerId, { title: 'كنب زاوية 5 قطع نظيف' });
   assert.ok(edited);
   store.publishListing(draft.id);
@@ -58,7 +55,6 @@ test('manual save, edit, message and similarity remain operational with models u
   assert.equal(sent.message?.status, 'sent');
   assert.equal(analyze.mock.callCount(), 0);
   assert.equal(peek.mock.callCount(), 0);
-  assert.equal(getLocalModelReviews().length, reviewsBefore);
 });
 
 

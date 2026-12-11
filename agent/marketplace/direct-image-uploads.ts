@@ -9,7 +9,6 @@ import { publishRealtimeEvent } from '@/lib/realtime/event-bus';
 import { incrementRuntimeCounter, recordRuntimeDurationMs } from '@/lib/observability/runtime-metrics';
 import { analyzeImageQuality } from './image-quality';
 import { verifyListingImageDelivery } from './listing-image-readiness';
-import { reviewListingImageContent } from './listing-image-content';
 import { getMaxListingImagesPerListing } from './listing-image-limits';
 import { scheduleListingEvidenceCopy } from './evidence';
 import {
@@ -44,7 +43,6 @@ export const directImageUploadEffects = {
   verifyDelivery: verifyListingImageDelivery,
   discard: discardDirectImageObjects,
   scheduleCleanup: (task: () => Promise<void>) => after(task),
-  review: reviewListingImageContent,
   now: () => Date.now(),
 };
 
@@ -468,7 +466,7 @@ export async function completeDirectImageUpload(uploadId: string, input: z.infer
         id: job.id, listingId: job.listingId, ...urls, status: 'approved',
         isPrimary: firstBySelection,
         qualityScore: quality.qualityScore, enhancements: quality.enhancements,
-        contentReviewStatus: 'not_checked', createdAt: job.createdAt,
+        createdAt: job.createdAt,
       } });
       await tx.listingImageUpload.update({ where: { id: job.id }, data: { status: 'ready', readyAt: new Date(), leaseToken: null, leaseUntil: null, errorCode: null } });
       return 'finalized' as const;

@@ -4,7 +4,6 @@ import { dirname, join } from 'node:path';
 
 import { normalizePagination, publicMarketplacePaginationOptions } from '@/lib/pagination';
 import { createListingId } from '@/lib/marketplace/listing-id';
-import { hasPendingLocalListingReview, resolveLocalListingReviews } from '@/lib/admin/model-review';
 import { getMarketplaceListingIdLookup, getMarketplaceTitleTerms, matchesMarketplaceTitle, matchesPublicListingFilters, getTitleSearchNumber, normalizeMarketplaceTitle, titleSearchConditionScore, titleSearchRelevance, type PublicMarketplaceListingFilters } from '@/lib/marketplace/title-search';
 import { comparePublicationFeed, recordFirstPublication } from './listing-publication';
 
@@ -20,7 +19,7 @@ import {
   getMaxListingImagesPerListing,
   hasReachedListingImageLimit,
 } from './listing-image-limits';
-import { createUnassessedMarketplaceCompliance } from './policy';
+import { createDefaultMarketplaceCompliance } from './policy';
 import { resolveListingCategory } from './listing-category';
 import { getMarketplaceCategorySearchIds, marketplaceCategoryUsesCondition } from '@/lib/marketplace/categories';
 import { marketplaceCategoryOptionAttribute, mergeMarketplaceCategoryAttributes } from '@/lib/marketplace/category-options';
@@ -434,7 +433,7 @@ export function assertSellerListingPublicationAvailable(sellerId: string) {
 
 export function createHistoricalListingForTests(input: CreateListingRecordInput, options: { compliance?: ComplianceDecision } = {}) {
   if (process.env.NODE_ENV !== 'test') throw new Error('Test fixtures only.');
-  const compliance = options.compliance ?? createUnassessedMarketplaceCompliance();
+  const compliance = options.compliance ?? createDefaultMarketplaceCompliance();
   return persistNewListing(input, { status: chooseInitialStatus(compliance), compliance });
 }
 
@@ -444,13 +443,13 @@ export function createManualListingDraft(input: CreateListingRecordInput) {
   if (draft) {
     throw new ListingCreationPolicyError('listing_draft_limit_reached', undefined, { id: draft.id, title: draft.title ?? '' });
   }
-  return persistNewListing(input, { status: 'draft', compliance: createUnassessedMarketplaceCompliance() });
+  return persistNewListing(input, { status: 'draft', compliance: createDefaultMarketplaceCompliance() });
 }
 
 export function createListingSubmission(input: CreateListingRecordInput, imageCount: number) {
   assertSellerListingPublicationAvailable(input.sellerId);
   return persistNewListing(input, {
-    status: 'submitting', submissionImageCount: imageCount, compliance: createUnassessedMarketplaceCompliance(),
+    status: 'submitting', submissionImageCount: imageCount, compliance: createDefaultMarketplaceCompliance(),
   });
 }
 
@@ -556,10 +555,10 @@ export function updateListingForSeller(
   }
 
   const attributes = mergeMarketplaceCategoryAttributes(updates.category ?? listing.category, updates.attributes, listing);
-  const assessedCompliance = options.compliance ?? createUnassessedMarketplaceCompliance();
+  const defaultCompliance = options.compliance ?? createDefaultMarketplaceCompliance();
   const compliance = listing.compliance.humanDecision === 'block'
-    ? { ...assessedCompliance, humanDecision: 'block' as const, decision: listing.compliance.decision }
-    : assessedCompliance;
+    ? { ...defaultCompliance, humanDecision: 'block' as const, decision: listing.compliance.decision }
+    : defaultCompliance;
 
   const nextListing: ListingRecord = {
     ...listing,
@@ -1701,14 +1700,11 @@ export function listModerationQueue() {
 
   return {
     listings: [...listings.values()]
-      .filter(
-        (listing) =>
-          listing.status === 'pending' || (listing.status === 'published' && hasPendingLocalListingReview(listing.id)),
-      )
+      .filter(listing => listing.status === 'pending')
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)),
     reports: [...reports.values()]
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
-            .map((report) => ({
+      .map((report) => ({
         ...report,
         listing: listings.get(report.listingId) ?? null,
       })),
@@ -1803,7 +1799,6 @@ export function setListingModerationStatus(
   }
 
   listing.compliance = { ...listing.compliance, humanDecision: status === 'published' ? 'allow' : 'block', decision: status === 'published' ? 'allow' : listing.compliance.decision };
-  resolveLocalListingReviews(listingId);
   listing.status = status;
   listing.submissionImageCount = undefined;
   listing.updatedAt = nowIso();
@@ -1848,7 +1843,6 @@ export function setReportModerationStatus(
     if (listing) listings.set(listing.id, listing);
     throw error;
   }
-  if (updatedListing) resolveLocalListingReviews(updatedListing.id);
 
   return {
     status: updatedReport.status,

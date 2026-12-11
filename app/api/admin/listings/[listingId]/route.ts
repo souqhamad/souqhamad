@@ -10,7 +10,7 @@ import { withEvidenceProtection } from '@/agent/marketplace/evidence';
 import { recordDatabaseFirstPublication } from '@/agent/marketplace/listing-publication';
 import { ensureDatabaseSaleCommission } from '@/agent/marketplace/listing-commission';
 import { enqueueImageObjectCleanup, processImageObjectCleanup } from '@/agent/marketplace/image-object-cleanup';
-import { createUnassessedMarketplaceCompliance } from '@/agent/marketplace/policy';
+import { createDefaultMarketplaceCompliance } from '@/agent/marketplace/policy';
 import { normalizeMarketplaceSearchText } from '@/agent/marketplace/search';
 import { enforceApiRateLimit } from '@/lib/api/rate-limit';
 import { rejectOversizedRequest } from '@/lib/api/request-size';
@@ -201,7 +201,7 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
       (key) => key in parsed.data,
     );
     const compliance = contentChanged
-      ? createUnassessedMarketplaceCompliance()
+      ? createDefaultMarketplaceCompliance()
       : null;
     const priceMode =
       'priceMode' in parsed.data ? parsed.data.priceMode : existing.priceMode;

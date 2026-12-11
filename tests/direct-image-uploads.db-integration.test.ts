@@ -57,7 +57,6 @@ async function fixture(t: TestContext) {
   t.mock.method(directImageUploadEffects, 'readImage', async (_job: DirectImageObjectJob, variant: DirectImageVariant) => ({ data: variant === 'original' ? original : variant === 'display' ? display : thumbnail, mediaType: variant === 'original' ? 'image/jpeg' : 'image/webp', etag: '"isolated-etag"' }));
   t.mock.method(directImageUploadEffects, 'promote', async (job: DirectImageObjectJob) => getDirectImagePublicUrls(job));
   t.mock.method(directImageUploadEffects, 'discard', async (job: DirectImageObjectJob, options?: { includePublic?: boolean }) => { cleanups.push({ id: job.id, ...options }); return true; });
-  t.mock.method(directImageUploadEffects, 'review', async () => { throw new Error('manual_upload_must_not_invoke_a_model'); });
   // Any unexpected service effect must fail locally rather than contact a cloud.
   t.mock.method(globalThis, 'fetch', async () => { throw new Error('live_cloud_io_forbidden_in_direct_image_test'); });
   t.after(async () => {
@@ -562,15 +561,13 @@ test('database cleanup prunes old finished metadata while keeping attached image
   assert.ok(await prisma.listingImageUpload.findUnique({ where: { id: attached.id } }));
 });
 
-test('database technical image edits preserve human rejection without invoking model assessment', { skip: !enabled }, async t => {
+test('database technical image edits preserve human rejection', { skip: !enabled }, async t => {
   const f = await fixture(t);
   const item = await claimed(f);
   await prisma.listing.update({ where: { id: f.listing.id }, data: { status: 'rejected', compliance: { decision: 'allow', reasons: [], humanDecision: 'block' } } });
-  t.mock.method(directImageUploadEffects, 'review', async () => { throw new Error('manual_upload_must_not_invoke_a_model'); });
   assert.equal((await completeDirectImageUpload(item.id, { leaseToken: item.claim.leaseToken })).action, 'ready');
   const image = await prisma.listingImage.findUniqueOrThrow({ where: { id: item.id } });
   assert.equal(image.status, 'approved');
-  assert.equal(image.contentReviewStatus, 'not_checked');
   const moderated = await prisma.listing.findUniqueOrThrow({ where: { id: f.listing.id } });
   assert.deepEqual(moderated.compliance, { decision: 'allow', reasons: [], humanDecision: 'block' });
   assert.equal(moderated.status, 'rejected');

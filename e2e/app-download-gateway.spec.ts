@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { createSessionCookie } from '@/lib/auth/session';
-import { customer, pagination } from './helpers/admin-presentation-fixture';
+import { customer, listing as adminListing, pagination } from './helpers/admin-presentation-fixture';
 
 test.beforeEach(async ({ page, baseURL }) => {
   expect(['127.0.0.1', 'localhost', '[::1]']).toContain(new URL(baseURL!).hostname);
@@ -75,7 +75,54 @@ test('administrative previews remain browser-accessible and private drafts stay 
   await expect(page.locator('[data-admin-record-preview]')).toHaveCount(0);
 });
 
+test('seller and listing previews follow the admin palette across tabs and reloads', async ({ page, context, baseURL }, info) => {
+  const [name, value] = createSessionCookie({ id: 'preview-admin', email: 'preview-admin@example.test', role: 'admin' }, 'admin').split(';')[0].split('=');
+  await context.addCookies([{ name, value, url: baseURL! }]);
+  await context.addInitScript(() => sessionStorage.setItem('smartstore_welcome_seen', '1'));
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  // The workspace table uses PostgreSQL. The preview tabs use real file-store records.
+  await page.route('**/api/admin/listings?**', route => route.fulfill({ json: { listings: [adminListing], pagination } }));
+  await page.goto('/admin/listings');
+  const workspace = page.locator('.admin-workspace');
+  await expect(workspace).toBeVisible();
+  const [seller, listing] = await Promise.all([context.newPage(), context.newPage()]);
+  await Promise.all([
+    seller.goto('/sellers/e2e-report-seller?source=admin-users'),
+    listing.goto(`/listings/e2e-report-${info.project.name}`),
+  ]);
+  const sellerPreview = seller.locator('[data-admin-record-preview]');
+  const listingPreview = listing.locator('[data-admin-record-preview]');
+  const status = listingPreview.locator('[data-admin-status="published"]');
+  await expect(status).toHaveText('منشور');
+  for (const [index, mode] of ['light', 'dark', 'light'].entries()) {
+    const dark = mode === 'dark';
+    if (index > 0) {
+      await page.getByRole('button', { name: dark ? 'الوضع الداكن' : 'الوضع الفاتح', exact: true }).click();
+    }
+    const background = dark ? 'rgb(24, 33, 30)' : 'rgb(247, 249, 248)';
+    const card = dark ? 'rgb(38, 50, 45)' : 'rgb(255, 255, 255)';
+    await expect(workspace).toHaveCSS('background-color', background);
+    for (const preview of [sellerPreview, listingPreview]) {
+      await expect(preview).toHaveCSS('background-color', background);
+      await expect(preview).toHaveCSS('color', dark ? 'rgb(239, 245, 241)' : 'rgb(36, 58, 51)');
+      const back = preview.getByRole('link', { name: 'العودة إلى الإدارة' });
+      await expect(back).toHaveCSS('color', dark ? 'rgb(168, 216, 195)' : 'rgb(35, 118, 94)');
+      await expect(back).toHaveCSS('border-top-color', dark ? 'rgb(66, 86, 74)' : 'rgb(220, 229, 223)');
+      expect(await preview.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    }
+    await expect(sellerPreview.locator('a[href^="/listings/"]').first()).toHaveCSS('background-color', card);
+    await expect(listingPreview.locator('dl > div').first()).toHaveCSS('background-color', card);
+    await expect(status).toHaveCSS('color', dark ? 'rgb(164, 223, 186)' : 'rgb(22, 122, 85)');
+    if (dark) {
+      await Promise.all([seller.reload(), listing.reload()]);
+      await expect(sellerPreview).toHaveCSS('background-color', background);
+      await expect(listingPreview).toHaveCSS('background-color', background);
+    }
+  }
+});
+
 test('the admin-users link opens a seller with no published listings using a scoped session', async ({ page, baseURL }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
   const seller = { ...customer, id: 'google:123456789012345678901', counts: { ...customer.counts, listings: 0 } };
   const [name, value] = createSessionCookie({ id: 'preview-admin', email: 'preview-admin@example.test', role: 'admin' }, 'admin').split(';')[0].split('=');
   await page.context().addCookies([{ name, value, url: baseURL! }]);
@@ -90,7 +137,10 @@ test('the admin-users link opens a seller with no published listings using a sco
   const preview = page.locator('[data-admin-record-preview]');
   await expect(preview).toBeVisible();
   await expect(preview.getByText(seller.id, { exact: false })).toBeVisible();
-  await expect(preview.getByText('لا توجد إعلانات منشورة لهذا الحساب.')).toBeVisible();
+  const empty = preview.getByText('لا توجد إعلانات منشورة لهذا الحساب.');
+  await expect(empty).toBeVisible();
+  await expect(empty).toHaveCSS('background-color', 'rgb(38, 50, 45)');
+  await expect(empty).toHaveCSS('color', 'rgb(188, 203, 194)');
   await expect(preview.getByRole('link', { name: 'العودة إلى الإدارة' })).toHaveAttribute('href', '/admin/users');
   await expect(page.locator('[data-customer-gateway-target]')).toHaveCount(0);
 

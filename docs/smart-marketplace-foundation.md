@@ -42,7 +42,7 @@ Registration is gated by a signed commission acknowledgment cookie.
 
 ## Marketplace Agents
 
-The system is split into specialized agents. They have separate instructions, schemas, permissions, and model profiles. By default text and image-capable agents use `deepseek-flash`, and deployment can override them with `DEEPSEEK_MODEL`, `DEEPSEEK_CHAT_MODEL`, `DEEPSEEK_SCOPE_MODEL`, `DEEPSEEK_SEARCH_MODEL`, `DEEPSEEK_MODERATION_MODEL`, and `DEEPSEEK_VISION_MODEL`.
+Model settings use `DEEPSEEK_MODEL`, `DEEPSEEK_CHAT_MODEL`, `DEEPSEEK_SCOPE_MODEL`, `DEEPSEEK_SEARCH_MODEL`.
 
 - Intent Router
 - Auth Gate
@@ -56,7 +56,6 @@ The system is split into specialized agents. They have separate instructions, sc
 - Conversation Agent
 - Negotiation Agent
 - Safety/Fraud Agent
-- Moderation Agent
 - Image Quality Agent
 - Support Agent
 
@@ -82,7 +81,7 @@ There is no `contactMethod` field because communication is internal.
 
 ## Saudi And Islamic Compliance
 
-The marketplace must block or review products that are illegal in Saudi Arabia or conflict with Islamic values.
+Administrators review reported products and enforce the marketplace rules.
 
 Blocked examples:
 
@@ -95,7 +94,7 @@ Blocked examples:
 - Unlicensed dangerous medicines.
 - Weapons or ammunition unless a future licensed policy is implemented.
 
-Sensitive or regulated examples should be routed to review:
+Administrators should review sensitive or regulated products. Examples include
 
 - Tobacco or vape products.
 - Prescription medicine.
@@ -103,7 +102,7 @@ Sensitive or regulated examples should be routed to review:
 
 ## Image Quality And Enhancement
 
-Images are uploaded through chat. The system must keep originals and create display derivatives.
+Sellers upload images in the listing editor. The system must keep originals and create display derivatives.
 
 Allowed enhancements:
 
@@ -128,7 +127,7 @@ Forbidden enhancements:
 The current code adds:
 
 - Marketplace policy types.
-- Intent and compliance guards.
+- Intent recognition and administrative controls.
 - Google OAuth session routes.
 - Chat API auth gate for account-bound actions.
 - Documented assistant help, listing image validation, and customer messaging.
@@ -163,7 +162,7 @@ The database target is PostgreSQL through Prisma. The next stage should move run
 - `GET /api/auth/google/start`: starts Google OAuth.
 - `GET /api/auth/google/callback`: completes Google OAuth and sets the signed session cookie.
 - `POST /api/auth/logout`: clears the signed session cookie.
-- `GET /api/admin/moderation`: returns sensitive listings and reports for admin users.
+- `GET /api/admin/moderation`: returns pending listings and reports for admin users.
 - `PATCH /api/admin/moderation/listings/[listingId]`: approves, rejects, or deletes a listing from moderation.
 - `PATCH /api/admin/moderation/reports/[reportId]`: marks a report reviewed or dismissed.
 - `GET /api/admin/commissions`: returns all commission records for admin users.

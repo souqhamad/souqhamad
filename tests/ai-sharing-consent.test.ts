@@ -65,8 +65,8 @@ for (const consent of [undefined, 'an-obsolete-version']) {
   });
 
   test(`listing submission works without a sharing gate (${consentLabel})`, async t => {
-    t.mock.method(listingCategoryClassifier, 'suggest', async () => { assert.fail('Saving a draft must not add classification calls'); });
-    t.mock.method(marketplaceTextAnalyzer, 'analyze', async () => { assert.fail('Saving a draft must not add model review'); });
+    t.mock.method(listingCategoryClassifier, 'suggest', async () => { assert.fail('Submitting a listing must not trigger classification'); });
+    t.mock.method(marketplaceTextAnalyzer, 'analyze', async () => { assert.fail('Submitting a listing must not trigger text analysis'); });
     const saved = await createListing(request('marketplace/listings', {
       action: 'publish', imageCount: 0, category: 'furniture', title: 'Desk', description: 'Wooden desk', city: 'الرياض', price: 100,
     }, consent));

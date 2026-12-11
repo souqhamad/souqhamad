@@ -72,10 +72,7 @@ test('creates an allowed marketplace listing draft', () => {
   assert.equal(listing.sellerId, 'seller:test-1');
 });
 
-test('manual drafts ignore cached model assessments and create no automatic review', (t) => {
-  t.mock.method(marketplaceTextAnalyzer, 'peek', () => textAnalysis({
-    compliance: { decision: 'block', reasons: ['prohibited_content'], shariaSensitive: false },
-  }));
+test('manual drafts stay private until publication', () => {
   const listing = createListingDraft({
     sellerId: 'seller:test-2',
     category: 'prohibited',
@@ -84,7 +81,7 @@ test('manual drafts ignore cached model assessments and create no automatic revi
 
   assert.equal(listing.status, 'draft');
   assert.equal(listing.compliance.decision, 'allow');
-  assert.equal(listing.compliance.modelAssessment, undefined);
+  assert.ok(!listModerationQueue().listings.some(item => item.id === listing.id));
 });
 
 test('publishes only compliant listings', () => {
@@ -767,17 +764,7 @@ test('listing reports stay unique per reporter even after moderation', () => {
   assert.equal(getListingReport(listing.id, 'unrelated-buyer'), null);
 });
 
-test('administrators can publish listings independently of model concerns', (t) => {
-  const decisions = new Map<string, 'needs_review' | 'block'>([
-    ['فيب للبيع', 'needs_review'], ['مشروب كحولي للبيع', 'block'],
-  ] as const);
-  t.mock.method(marketplaceTextAnalyzer, 'peek', (text: string) => {
-    const title = JSON.parse(text).title as string;
-    return textAnalysis({ compliance: {
-      decision: decisions.get(title) ?? 'allow',
-      reasons: ['policy_fixture'], shariaSensitive: false,
-    } });
-  });
+test('administrators can publish draft listings', () => {
   const sensitiveListing = createListingDraft({
     sellerId: 'seller:moderation-1',
     category: 'other',

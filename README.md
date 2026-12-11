@@ -48,10 +48,10 @@ pnpm dev
 - Before sign-in, users must acknowledge a 1% commission on the product value when a sale is completed through the site.
 - Marking a listing as sold creates a 1% commission record; sellers can review commissions and admins can manage payment status.
 - Buyers and sellers communicate through internal سوق حمد conversations.
-- Admin emails configured in `SMARTSTORE_ADMIN_EMAILS` can access `/admin/moderation` to review sensitive listings and reports.
+- Admin emails configured in `SMARTSTORE_ADMIN_EMAILS` can access `/admin/moderation` to review pending listings and customer reports.
 - Apple sign-in requires `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`, and `APPLE_PRIVATE_KEY`.
-- Products prohibited in Saudi Arabia or conflicting with Islamic values are blocked or routed to review.
-- Images are uploaded through chat or listing tools and checked for quality, sensitive information, policy compliance, and category mismatch.
+- Administrators enforce the marketplace rules and decide whether to approve, reject or remove a listing.
+- The listing editor validates image type, size and file contents before attaching photos.
 - Production database is standardized on PostgreSQL through Prisma; see `prisma/schema.prisma`.
 
 ## Documents

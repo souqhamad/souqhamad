@@ -4,14 +4,10 @@
 
 ## Model boundary
 
-Hamad's chat flow, scope checks, image understanding and draft tools retain their
-model behavior. The tools explicitly opt into repository assessment using an
-internal option that is not taken from public request JSON. The manual category
-suggestion endpoint remains model-assisted. Saving an accepted category, editing,
-publishing, manual/direct image uploads, ordinary buyer/seller messages and
-similarity no longer invoke or read model assessments. Historical assessments
-and human moderation decisions are retained; technical validation, authentication,
-ownership and conversation blocks remain authoritative.
+Hamad answers support questions. The category endpoint suggests a category
+from the listing title. Sellers confirm their choice. The server checks
+authentication, ownership, upload requirements, conversation blocks and
+administrative decisions.
 
 Similarity is deterministic, with a conservative 85/100 threshold, shared category
 and catalog branches, normalized title terms, precise brand/model checks and

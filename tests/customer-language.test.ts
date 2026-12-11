@@ -4,7 +4,7 @@ import test from 'node:test';
 import { appCopy } from '@/app/i18n';
 import { customerLanguageInstructions, getArabicCustomerMessage, isArabicCustomerText, resolveCustomerLanguage } from '@/lib/customer-language';
 import { getSafeAssistantText } from '@/lib/chat-response-safety';
-import { getAuthRequiredResponse, getComplianceBlockResponse, getComplianceReviewResponse } from '@/agent/marketplace/policy';
+import { getAuthRequiredResponse } from '@/agent/marketplace/policy';
 
 test('Arabic is used even for old English preferences or another requested locale', () => {
   for (const value of ['ar', 'en', 'fr', 'zh', undefined, null, { language: 'en' }]) {
@@ -50,11 +50,9 @@ test('raw English API errors use Arabic fallback without translating stored list
   assert.equal(getArabicCustomerMessage(undefined, ''), '');
 });
 
-test('static auth and policy replies remain Arabic for all accepted language arguments', () => {
-  for (const response of [getAuthRequiredResponse, getComplianceBlockResponse, getComplianceReviewResponse]) {
-    assert.equal(response('en'), response('ar'));
-    assert.ok(isArabicCustomerText(response('en')));
-  }
+test('static auth replies remain Arabic for all accepted language arguments', () => {
+  assert.equal(getAuthRequiredResponse('en'), getAuthRequiredResponse('ar'));
+  assert.ok(isArabicCustomerText(getAuthRequiredResponse('en')));
 });
 
 test('server and client guard generated replies without page-specific rendering checks', () => {

@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createMarketplaceTextAnalyzer, listingSemanticText, marketplaceTextAnalysisSchema, marketplaceTextAnalyzer, prepareListingUnderstanding } from '@/agent/marketplace/text-understanding';
 import { listingCategoryClassifier } from '@/agent/marketplace/listing-category-model';
-import { evaluateListingComplianceBestEffort, evaluateSaudiMarketplaceCompliance } from '@/agent/marketplace/policy';
 import { getMarketplaceSearchTermVariants, parseMarketplaceSearchQuery } from '@/agent/marketplace/search';
 import { getComparableListings, analyzeListingMarket } from '@/agent/marketplace/market-intelligence';
 import { analyzeImageQuality } from '@/agent/marketplace/image-quality';
@@ -40,15 +39,6 @@ test('invalid categories, errors, timeouts and oversized text do not invent anal
   assert.equal(await stalled.analyze('a different product'), null);
   assert.equal(abort?.aborted, true);
   assert.equal(await stalled.analyze('x'.repeat(12001)), null);
-});
-
-test('unavailable model analysis remains advisory', () => {
-  const result = evaluateListingComplianceBestEffort('Policy inspection unavailable', () => {
-    throw new Error('unavailable');
-  });
-  assert.equal(result.decision, 'allow');
-  assert.equal(result.checkStatus, 'unavailable');
-  assert.equal(result.modelAssessment?.unavailable, true);
 });
 
 test('candidate preparation gives later batches the remaining deadline instead of another full timeout', async t => {
@@ -90,7 +80,7 @@ test('model transport batches independent texts and rejects duplicate response I
   assert.deepEqual(rejected, [null, null]);
 });
 
-test('classification search aliases and contextual policy reuse one result', async t => {
+test('classification and search aliases reuse one result', async t => {
   const input = { title: 'shared-analysis-title', description: 'shared-analysis-description', attributes: {} };
   const source = listingSemanticText(input);
   let calls = 0;
@@ -104,12 +94,9 @@ test('classification search aliases and contextual policy reuse one result', asy
   await analyzer.analyze(source);
   assert.equal((await listingCategoryClassifier.suggest(input)).category, 'furniture');
   assert.equal((await marketplaceTextAnalyzer.analyze(source))?.category, 'furniture');
-  assert.equal(evaluateSaudiMarketplaceCompliance(source).decision, 'allow');
   assert.deepEqual(parseMarketplaceSearchQuery(source).terms, ['desk']);
   assert.ok(getMarketplaceSearchTermVariants('desk', source).includes('writing table'));
   assert.equal(calls, 1);
-  assert.equal(evaluateSaudiMarketplaceCompliance('not analyzed').decision, 'allow');
-  assert.equal(evaluateSaudiMarketplaceCompliance('not analyzed').modelAssessment?.unavailable, true);
 });
 
 function listing(id: string, title: string, price: number): ListingRecord {
@@ -132,19 +119,6 @@ test('comparables use explicit identity and strong words without models while pr
   assert.equal(market.averageMarketPrice, 120);
   assert.equal(market.medianMarketPrice, 120);
   assert.equal(market.similarListingCount, 1);
-});
-
-test('contextual compliance keeps colors distinct from prohibited commerce', t => {
-  const grey = '\u0643\u0646\u0628 \u0631\u0635\u0627\u0635\u064a';
-  const prohibited = 'explicit ammunition sale';
-  const outputs = new Map([
-    [grey, textAnalysis()],
-    [prohibited, textAnalysis({ compliance: { decision: 'block', reasons: ['weapons_ammunition'], shariaSensitive: false } })],
-  ]);
-  t.mock.method(marketplaceTextAnalyzer, 'peek', (text: string) => outputs.get(text) ?? null);
-  assert.equal(evaluateSaudiMarketplaceCompliance(grey).decision, 'allow');
-  assert.equal(evaluateSaudiMarketplaceCompliance(prohibited).decision, 'allow');
-  assert.equal(evaluateSaudiMarketplaceCompliance(prohibited).modelAssessment?.decision, 'block');
 });
 
 test('low and unknown resolution are optional quality advice, not upload rejection', () => {

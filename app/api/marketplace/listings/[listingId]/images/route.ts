@@ -112,7 +112,7 @@ export async function POST(request: Request, context: RouteContext) {
   const committedImage = existingListing.images.find(image => image.id === imageId);
   if (committedImage) {
     const body = { image: committedImage, quality: analyzeImageQuality({}),
-      compliance: null, contentCheck: 'not_checked', listing: existingListing };
+      listing: existingListing };
     return idempotency ? idempotency.complete(body, 201) : Response.json(body, { status: 201 });
   }
 
@@ -265,7 +265,6 @@ export async function POST(request: Request, context: RouteContext) {
       sizeBytes: file.size,
     });
     const image: ListingImage = {
-      contentReviewStatus: 'not_checked',
       id: imageId,
       listingId,
       ...imageUrls,
@@ -294,8 +293,6 @@ export async function POST(request: Request, context: RouteContext) {
     const responseBody = {
       image: savedImage,
       quality,
-      compliance: null,
-      contentCheck: 'not_checked',
       listing,
     };
     const responseStatus = 201;

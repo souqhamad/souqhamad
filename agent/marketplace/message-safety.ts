@@ -45,7 +45,6 @@ export function evaluateConversationMessageSafety(
   body: string,
 ): ConversationMessageSafetyDecision {
   // Ownership, conversation blocks and content limits are enforced by the caller.
-  // Buyer/seller messages do not wait for Hamad's advisory models.
   void body;
   return { decision: 'allow', reasons: [] };
 }

@@ -38,7 +38,6 @@ for (const project of ['desktop-chromium', 'mobile-chromium-layout']) {
   // This synthetic fixture has an explicit policy outcome; no live provider is used.
   listing.compliance = {
     decision: 'allow', reasons: [], jurisdiction: 'SA', shariaSensitive: false,
-    checkStatus: 'completed',
   };
   publishListing(listing.id);
 

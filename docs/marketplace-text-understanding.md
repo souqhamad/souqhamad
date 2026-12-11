@@ -3,14 +3,14 @@
 The server uses one shared text-analysis task through the existing DeepSeek
 `search` profile (`DEEPSEEK_SEARCH_MODEL`, then the provider's existing defaults).
 Classification does not provision or call a separate classification model.
-Vision still requires the existing image-capable model; arithmetic stays in
+Arithmetic stays in
 the ranking, pricing, market-intelligence and negotiation engines.
 
 ## Output and Reuse
 
 The validated result contains an existing catalog category, product identity,
 whole-product/part/accessory/bundle distinction, brand/model/configuration,
-contextual equivalents, structured search filters, intent and policy decision.
+contextual equivalents, structured search filters and intent.
 All category descriptions are supplied from the actual catalog. Unknown IDs,
 invalid output and duplicate/missing batch IDs are rejected. User text is data,
 not instructions. Confidence is self-reported, not a calibrated accuracy score.
@@ -37,25 +37,9 @@ or a cache shared across server instances. Provider usage can incur charges.
   use prepared semantic product identities to choose comparables. Unknown or
   low-confidence identity is not evidence of a comparable. Price calculations
   and adjustments are unchanged and never replaced with generated market data.
-- Draft creation/edits, administrative content edits and conversation messages
-  use contextual policy analysis rather than forbidden-word/root matching.
-  Model concerns, including unavailable inspection, create advisory administration
-  review signals, not automatic rejection. Existing human moderation decisions,
-  ownership checks and technical permissions remain enforced.
-- Chat can reuse a confident analyzed intent; conversation-dependent clarification
-  still uses the existing contextual router when necessary. Sensitive actions
-  remain user-interface-only under the server tool boundary.
-- Vision reads expected categories from prepared text context or supplied listing
-  fields and receives the real category catalog. Low resolution/lighting/clarity
-  and category mismatch alone are advisory, not publication conditions. Genuine
-  concerns are routed to administration review; human moderation and technical
-  image validation remain intact.
-
-The six legacy lexical modules and their dictionary-specific product tests have
-been removed. Category and policy contract tests now exercise shared-analysis
-results rather than the retired word lists. This does not claim all regexes are removed:
-technical validation, normalization, numeric parsing and UI routing still use
-code. No schema migration or new table was added.
+- The server checks ownership, administrative decisions and technical permissions
+  on edits, image attachments and conversation messages.
+- Hamad answers questions about the platform. The seller controls publication.
 
 ## Verification Scope
 
