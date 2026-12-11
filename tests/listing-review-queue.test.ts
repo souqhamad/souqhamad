@@ -3,7 +3,7 @@ import test from 'node:test';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import * as store from '@/agent/marketplace/store';
-import { listModerationQueuePage } from '@/agent/marketplace/repository';
+import { listModerationQueuePage, listSellerListingsPage } from '@/agent/marketplace/repository';
 import { marketplaceTextAnalyzer } from '@/agent/marketplace/text-understanding';
 import { textAnalysis } from './helpers/text-understanding';
 
@@ -30,6 +30,31 @@ test('pending listings and reports stay separate until an administrator acts', a
     if (previous === undefined) delete process.env.SMARTSTORE_MARKETPLACE_STORE;
     else process.env.SMARTSTORE_MARKETPLACE_STORE = previous;
   }
+});
+
+test('seller review filters reflect only their own pending and rejected listings across pages', async t => {
+  const previous = process.env.SMARTSTORE_MARKETPLACE_STORE;
+  process.env.SMARTSTORE_MARKETPLACE_STORE = 'file';
+  t.after(() => {
+    if (previous === undefined) delete process.env.SMARTSTORE_MARKETPLACE_STORE;
+    else process.env.SMARTSTORE_MARKETPLACE_STORE = previous;
+  });
+  const sellerId = 'review-filter-owner';
+  const pending = store.createHistoricalListingForTests({ sellerId, category: 'other' }, {
+    compliance: { decision: 'needs_review', reasons: [], jurisdiction: 'SA', shariaSensitive: false },
+  });
+  const rejected = store.createHistoricalListingForTests({ sellerId, category: 'other' });
+  store.setListingModerationStatus(rejected.id, 'rejected');
+  store.createHistoricalListingForTests({ sellerId: 'other-owner', category: 'other' }, {
+    compliance: { decision: 'needs_review', reasons: [], jurisdiction: 'SA', shariaSensitive: false },
+  });
+  store.createHistoricalListingForTests({ sellerId, category: 'other' });
+  const firstPage = () => listSellerListingsPage(sellerId, { limit: 1 });
+  assert.deepEqual((await firstPage()).reviewStatuses, ['pending', 'rejected']);
+  store.setListingModerationStatus(pending.id, 'published');
+  assert.deepEqual((await firstPage()).reviewStatuses, ['rejected']);
+  store.setListingModerationStatus(rejected.id, 'deleted');
+  assert.deepEqual((await firstPage()).reviewStatuses, []);
 });
 
 test('database review queue pages only pending listings in stable order', async t => {

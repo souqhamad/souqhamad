@@ -10,7 +10,8 @@ test('admin moderation exposes a complete listing report workflow', async () => 
 
   assert.match(source, /فتح الإعلان/);
   assert.match(source, /رفض البلاغ/);
-  assert.match(source, /إيقاف الإعلان/);
+  assert.match(source, /رفض الإعلان/);
+  assert.doesNotMatch(source, /إيقاف الإعلان/);
   assert.match(source, /حذف الإعلان/);
   // Listing/report decisions now use one report request. Behavioral route,
   // PostgreSQL and browser cases verify its commit/rollback and stale conflict.

@@ -2276,13 +2276,15 @@ export async function listSellerListingsPage(
     maxLimit: 48,
   });
 
+  // Only the first page needs a summary, and only when some listings are off-page.
+  const reviewStates: ListingStatus[] = ['pending', 'rejected'];
   if (!shouldUseDatabaseStore()) {
-    return toPaginatedResponse(
-      memoryStore
-        .listSellerListings(sellerId)
-        .slice(pagination.skip, pagination.skip + pagination.take),
-      pagination,
-    );
+    const listings = memoryStore.listSellerListings(sellerId);
+    const page = toPaginatedResponse(listings.slice(pagination.skip, pagination.skip + pagination.take), pagination);
+    const reviewStatuses = pagination.page === 1 && page.pagination.hasMore
+      ? reviewStates.filter(status => listings.some(listing => listing.status === status))
+      : undefined;
+    return { ...page, reviewStatuses };
   }
 
   const listings = await prisma.listing.findMany({
@@ -2295,12 +2297,19 @@ export async function listSellerListingsPage(
         orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
       },
     },
-    orderBy: { updatedAt: 'desc' },
+    orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
     skip: pagination.skip,
     take: pagination.take,
   });
 
-  return toPaginatedResponse(listings.map(toListingRecord), pagination);
+  const page = toPaginatedResponse(listings.map(toListingRecord), pagination);
+  const reviewStatuses = pagination.page === 1 && page.pagination.hasMore
+    ? (await prisma.listing.groupBy({
+        by: ['status'],
+        where: { sellerId, status: { in: reviewStates } },
+      })).map(row => row.status)
+    : undefined;
+  return { ...page, reviewStatuses };
 }
 
 async function assertDatabaseListingPublicationAvailable(db: Prisma.TransactionClient, sellerId: string) {

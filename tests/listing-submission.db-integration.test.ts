@@ -4,8 +4,51 @@ import test, { type TestContext } from 'node:test';
 import { PATCH as adminUpdate } from '@/app/api/admin/listings/[listingId]/route';
 import { POST } from '@/app/api/marketplace/listings/route';
 import { PATCH } from '@/app/api/marketplace/listings/[listingId]/route';
+import { GET as myListings } from '@/app/api/marketplace/me/listings/route';
 import { createSignedSession } from '@/lib/auth/session';
 import { prisma } from '@/lib/db/prisma';
+
+test('PostgreSQL seller filters include later review decisions and exclude other sellers', async t => {
+  const database = process.env.DATABASE_URL ? new URL(process.env.DATABASE_URL) : null;
+  if (process.env.SMARTSTORE_DB_INTEGRATION !== '1' || !database ||
+    !['127.0.0.1', 'localhost', '[::1]'].includes(database.hostname) ||
+    !/^\/smartstore_(?:codex_)?test$/.test(database.pathname)) {
+    return t.skip('Requires a disposable local PostgreSQL test database.');
+  }
+  const sellerId = 'seller-filter-' + randomUUID();
+  const owner = { id: sellerId, email: sellerId + '@example.test' };
+  const stranger = { id: sellerId + '-other', email: sellerId + '-other@example.test' };
+  t.after(async () => {
+    await prisma.user.deleteMany({ where: { id: { in: [owner.id, stranger.id] } } });
+  });
+  await prisma.user.createMany({ data: [owner, stranger] });
+  await prisma.listing.createMany({ data: [
+    { sellerId, category: 'other', status: 'published', updatedAt: new Date(3000) },
+    { sellerId, category: 'other', status: 'pending', updatedAt: new Date(2000) },
+    { sellerId, category: 'other', status: 'rejected', updatedAt: new Date(1000) },
+    { sellerId: stranger.id, category: 'other', status: 'pending' },
+    { sellerId: stranger.id, category: 'other', status: 'rejected' },
+  ] });
+  const read = async (page = 1) => {
+    const response = await myListings(new Request('http://localhost/api/marketplace/me/listings?limit=1&page=' + page, {
+      headers: { authorization: 'Bearer ' + createSignedSession(owner) },
+    }));
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const first = await read();
+  assert.equal(first.listings.length, 1);
+  assert.equal(first.listings[0].status, 'published');
+  assert.deepEqual(first.reviewStatuses.sort(), ['pending', 'rejected']);
+  const second = await read(2);
+  assert.equal(second.listings[0].status, 'pending');
+  assert.equal(second.reviewStatuses, undefined);
+  assert.equal((await read(3)).listings[0].status, 'rejected');
+  await prisma.listing.updateMany({ where: { sellerId, status: 'pending' }, data: { status: 'published' } });
+  assert.deepEqual((await read()).reviewStatuses, ['rejected']);
+  await prisma.listing.updateMany({ where: { sellerId, status: 'rejected' }, data: { status: 'deleted' } });
+  assert.deepEqual((await read()).reviewStatuses, []);
+});
 
 test('PostgreSQL enforces confirmed publication, same-key replay and the submitted photo count', async t => {
   const database = process.env.DATABASE_URL ? new URL(process.env.DATABASE_URL) : null;

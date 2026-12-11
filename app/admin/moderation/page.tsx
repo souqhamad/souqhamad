@@ -169,7 +169,7 @@ function getListingReportConfirmMessage(action: ListingReportAction) {
     delete_listing:
       'سيتم حذف الإعلان وإغلاق البلاغ بعد تسجيل القرار. هل تريد المتابعة؟',
     reject_listing:
-      'سيتم إيقاف الإعلان عن الظهور وإغلاق البلاغ بعد تسجيل القرار. هل تريد المتابعة؟',
+      'سيتم رفض الإعلان وإخفاؤه من السوق وإغلاق البلاغ. هل تريد المتابعة؟',
   };
 
   return messages[action] ?? '';
@@ -358,7 +358,7 @@ function ListingReportsSection({
                       onClick={() => onResolve(report, 'reject_listing')}
                     >
                       <Ban className="size-4" />
-                      إيقاف الإعلان
+                      رفض الإعلان
                     </Button>
                   )}
                   {hasActiveListing && (
