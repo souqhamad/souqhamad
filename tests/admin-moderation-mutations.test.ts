@@ -31,11 +31,14 @@ function environment(t: TestContext) {
   });
 }
 
-for (const [currentStatus, cleanupUnavailable] of [['published', false], ['deleted', false], ['deleted', true]] as const) {
-  test(`permanent listing deletion uses the locked current ${currentStatus} state${cleanupUnavailable ? ' while cleanup storage is unavailable' : ''}`, async t => {
+for (const [currentStatus, cleanupUnavailable, version] of [
+  ['published', false, undefined], ['deleted', false, undefined], ['deleted', true, undefined],
+  ['deleted', false, 'current'], ['deleted', false, 'stale'],
+] as const) {
+  test(`permanent listing deletion uses the locked current ${currentStatus} state${cleanupUnavailable ? ' while cleanup storage is unavailable' : ''}${version ? ` with a ${version} version` : ''}`, async t => {
     const request = environment(t);
     const identity = { id: 'delete-listing', sellerId: 'seller', status: 'deleted', images: [] };
-    const current = { ...identity, status: currentStatus, images: [{ id: 'new-image', originalUrl: 'https://example.test/new.webp', displayUrl: 'https://example.test/new.webp', thumbnailUrl: 'https://example.test/new-thumb.webp' }] };
+    const current = { ...identity, status: currentStatus, updatedAt: new Date('2026-01-02T00:00:00Z'), images: [{ id: 'new-image', originalUrl: 'https://example.test/new.webp', displayUrl: 'https://example.test/new.webp', thumbnailUrl: 'https://example.test/new-thumb.webp' }] };
     const locks: string[] = [];
     let deleted = 0;
     let audits = 0;
@@ -58,16 +61,20 @@ for (const [currentStatus, cleanupUnavailable] of [['published', false], ['delet
       imageObjectCleanup: { upsert: async ({ create }: { create: typeof queued[number] }) => { queued.push(create); return create; } },
       adminAuditLog: { create: async () => { audits++; return {}; } },
     }));
-    const response = await deleteListing(request('/api/admin/listings/delete-listing', 'DELETE'), {
+    const deletionRequest = request('/api/admin/listings/delete-listing', 'DELETE');
+    if (version) deletionRequest.headers.set('If-Match', version === 'current' ? `"${current.updatedAt.toISOString()}"` : '"2026-01-01T00:00:00.000Z"');
+    const response = await deleteListing(deletionRequest, {
       params: Promise.resolve({ listingId: identity.id }),
     });
-    assert.equal(response.status, currentStatus === 'deleted' ? 200 : 409);
-    assert.equal(deleted, currentStatus === 'deleted' ? 1 : 0);
+    const expectedStatus = currentStatus !== 'deleted' ? 409 : version === 'stale' ? 412 : 200;
+    assert.equal(response.status, expectedStatus);
+    assert.equal(deleted, expectedStatus === 200 ? 1 : 0);
     assert.equal(audits, deleted);
     assert.equal(locks.length, 3);
     assert.ok(locks.slice(0, 2).every(sql => sql.includes('pg_advisory_xact_lock')));
     if (currentStatus === 'published') assert.equal((await response.json()).error, 'listing_must_be_deleted_first');
-    else assert.deepEqual(queued, [{ imageId: current.images[0].id, ownerId: undefined,
+    if (version === 'stale') assert.equal((await response.json()).error, 'listing_changed');
+    assert.deepEqual(queued, expectedStatus !== 200 ? [] : [{ imageId: current.images[0].id, ownerId: undefined,
       urls: [...new Set([current.images[0].originalUrl, current.images[0].displayUrl, current.images[0].thumbnailUrl])],
       preserveForRecovery: true }], 'durable cleanup captures the images read inside the locked transaction');
   });

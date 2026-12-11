@@ -73,6 +73,54 @@ test('listing filters and history stay in place and bulk delete only submits con
     body: { status: 'deleted', expectedUpdatedAt: now } })));
 });
 
+test('bulk permanent deletion only targets confirmed deleted listings and keeps the preview action', async ({ page, baseURL }) => {
+  await prepare(page, baseURL!);
+  await healthyRealtime(page);
+  const archived = { ...listing, id: 'archived', title: 'إعلان محذوف للتأكيد', status: 'deleted', createdAt: now, updatedAt: now };
+  const stale = { ...archived, id: 'archived-stale', title: 'إعلان محذوف تغيّر' };
+  const unselected = { ...archived, id: 'archived-untouched', title: 'إعلان محذوف خارج التحديد' };
+  const active = { ...archived, id: 'published', title: 'إعلان منشور ضمن التحديد', status: 'published' };
+  let records = [archived, stale, unselected, active];
+  const deletions: Array<{ id: string; version: string | null }> = [];
+  await page.route('**/api/admin/listings**', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() === 'DELETE') {
+      const id = url.pathname.split('/').at(-1)!;
+      deletions.push({ id, version: request.headers()['if-match'] ?? null });
+      if (id === stale.id) return route.fulfill({ status: 412, json: { error: 'listing_changed' } });
+      records = records.filter(record => record.id !== id);
+      return route.fulfill({ json: { status: 'permanently_deleted' } });
+    }
+    expect(request.method()).toBe('GET');
+    return route.fulfill({ json: { listings: records, pagination: { ...pagination, total: records.length } } });
+  });
+
+  await page.goto('/admin/listings');
+  for (const target of [active, archived, stale]) {
+    await page.getByRole('checkbox', { name: `تحديد ${target.title}`, exact: true }).check();
+  }
+  const action = page.getByRole('button', { name: 'حذف نهائي للمحدد', exact: true });
+  const confirmation = page.getByRole('dialog', { name: 'تأكيد الحذف النهائي للمحدد' });
+  await action.click();
+  await expect(confirmation.getByText(archived.title, { exact: true })).toBeVisible();
+  await expect(confirmation.getByText(stale.title, { exact: true })).toBeVisible();
+  await expect(confirmation.getByText(active.title, { exact: true })).toHaveCount(0);
+  await expect(confirmation.getByText(unselected.title, { exact: true })).toHaveCount(0);
+  await confirmation.getByRole('button', { name: 'إلغاء', exact: true }).click();
+  expect(deletions).toEqual([]);
+  await action.click();
+  await confirmation.getByRole('button', { name: 'حذف المحدد نهائيًا', exact: true }).click();
+
+  const results = page.getByRole('region', { name: 'نتيجة الحذف النهائي' });
+  await expect(results.getByText('تغيّرت بيانات الإعلان.', { exact: false })).toBeVisible();
+  expect(deletions).toEqual([archived, stale].map(target => ({ id: target.id, version: `"${now}"` })));
+  await expect(page.getByRole('button', { name: `معاينة ${archived.title}`, exact: true })).toHaveCount(0);
+  await expect(page.getByRole('checkbox', { name: `تحديد ${active.title}`, exact: true })).toBeChecked();
+  await page.getByRole('button', { name: `معاينة ${unselected.title}`, exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'معاينة الإعلان' }).getByRole('button', { name: 'حذف نهائي', exact: true })).toBeVisible();
+});
+
 test('admin listing media can remove a selected image and the video without removing the listing', async ({ page, baseURL }) => {
   await prepare(page, baseURL!);
   await healthyRealtime(page);

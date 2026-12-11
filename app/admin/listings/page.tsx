@@ -100,6 +100,7 @@ const defaultFilters = {
 };
 
 type BulkDeleteResult = { listing: AdminListing; error: string | null };
+type BulkDeleteRequest = { listings: AdminListing[]; permanent: boolean };
 
 const statusOptions: Array<{ value: AdminListing['status'] | 'all'; label: string }> = [
   { value: 'all', label: 'كل الحالات' },
@@ -439,8 +440,9 @@ function AdminListingsPageContent() {
   const [extraFilters, setExtraFilters] = useState(() => ({ city: '', seller: '', from: '', to: '', minPrice: '', maxPrice: '', sort: 'updated' }));
   const [appliedFilters, setAppliedFilters] = useState(() => ({ ...defaultFilters, query, status }));
   const [bulkSelection, setBulkSelection] = useState<AdminListing[]>([]);
-  const [pendingBulkDelete, setPendingBulkDelete] = useState<AdminListing[] | null>(null);
-  const [bulkResults, setBulkResults] = useState<BulkDeleteResult[]>([]);
+  const [pendingBulkDelete, setPendingBulkDelete] = useState<BulkDeleteRequest | null>(null);
+  const [bulkResults, setBulkResults] = useState<{ items: BulkDeleteResult[]; permanent: boolean } | null>(null);
+  const [bulkProcessed, setBulkProcessed] = useState(0);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const bulkDeleteInFlight = useRef(false);
   const [notice, setNotice] = useState('');
@@ -660,14 +662,17 @@ function AdminListingsPageContent() {
   const isDisplaySelected = displaySelection.length > 0 && displaySelection.every(listing => bulkSelection.some(item => item.id === listing.id));
   const bulkControlsDisabled = isLoading || Boolean(notice) || isBulkDeleting || Boolean(pendingAction);
   const deletableSelection = bulkSelection.filter(listing => listing.status !== 'deleted');
-  const selectionHasEdits = deletableSelection.some(listingIsDirty);
-  const selectionNeedsRefresh = deletableSelection.some(listing => !listing.updatedAt);
+  const permanentlyDeletableSelection = bulkSelection.filter(listing => listing.status === 'deleted');
+  const selectionHasEdits = bulkSelection.some(listingIsDirty);
+  const selectionNeedsRefresh = bulkSelection.some(listing => !listing.updatedAt);
+  const canDeleteSelection = (items: AdminListing[]) => !bulkControlsDisabled &&
+    items.every(listing => Boolean(listing.updatedAt) && !listingIsDirty(listing));
   const clearFilters = () => {
     setQuery(''); setStatus('all'); setCategory(''); setCategoryOption(''); setCarModel('');
     setExtraFilters({ city: '', seller: '', from: '', to: '', minPrice: '', maxPrice: '', sort: 'updated' });
     setAppliedFilters(defaultFilters);
     setBulkSelection([]);
-    setBulkResults([]);
+    setBulkResults(null);
   };
 
   const updateDraft = useCallback(
@@ -802,9 +807,7 @@ function AdminListingsPageContent() {
       setActionNotice(null);
 
       try {
-        const response = await fetch(`/api/admin/listings/${listingId}`, {
-          method: 'DELETE',
-        });
+        const response = await requestPermanentListingDelete(listingId);
 
         if (!response.ok) {
           setActionNotice({
@@ -831,33 +834,39 @@ function AdminListingsPageContent() {
   );
 
   async function deleteSelectedListings() {
-    if (!pendingBulkDelete?.length || bulkDeleteInFlight.current || !canManageListings) return;
+    if (!pendingBulkDelete?.listings.length || bulkDeleteInFlight.current || !canManageListings) return;
+    const { listings: selected, permanent } = pendingBulkDelete;
     bulkDeleteInFlight.current = true;
     setIsBulkDeleting(true);
-    setBulkResults([]);
+    setBulkProcessed(0);
+    setBulkResults(null);
     setActionNotice(null);
     invalidateLoad();
     const results: BulkDeleteResult[] = [];
     let stopReason: string | null = null;
     try {
-      for (const listing of pendingBulkDelete) {
+      for (const listing of selected) {
         let error: string | null = stopReason;
         if (!error) {
           try {
-            const response = await requestListingDelete(listing.id, listing);
-            if (response.status === 409) error = 'تغيّرت بيانات الإعلان. حدّث القائمة وراجعه.';
+            const response = permanent
+              ? await requestPermanentListingDelete(listing.id, listing.updatedAt)
+              : await requestListingDelete(listing.id, listing);
+            if (response.status === 409 || response.status === 412) error = 'تغيّرت بيانات الإعلان. حدّث القائمة وراجعه.';
             else if (response.status === 404) error = 'الإعلان لم يعد متاحًا.';
             else if (response.status === 429) stopReason = error = 'تم بلوغ حد الطلبات. أعد المحاولة لاحقًا.';
             else if (response.status === 401 || response.status === 403) stopReason = error = 'تعذر التحقق من صلاحية الحذف.';
-            else if (!response.ok) error = 'تعذر حذف الإعلان.';
+            else if (!response.ok) error = permanent ? 'تعذر حذف الإعلان نهائيًا.' : 'تعذر حذف الإعلان.';
           } catch {
             error = 'تعذر تأكيد النتيجة. راجع حالة الإعلان قبل إعادة المحاولة.';
           }
         }
         results.push({ listing, error });
+        setBulkProcessed(results.length);
       }
-      setBulkResults(results);
-      setBulkSelection([]);
+      setBulkResults({ items: results, permanent });
+      const processedIds = new Set(selected.map(listing => listing.id));
+      setBulkSelection(current => current.filter(listing => !processedIds.has(listing.id)));
       setPendingBulkDelete(null);
       await loadListings(1);
     } finally {
@@ -960,9 +969,11 @@ function AdminListingsPageContent() {
       />
       <ActionConfirmDialog
         open={Boolean(pendingBulkDelete)}
-        title="تأكيد حذف الإعلانات المحددة"
-        description={`سيتم نقل ${formatNumber(pendingBulkDelete?.length ?? 0)} من الإعلانات المحددة إلى حالة محذوف.`}
-        confirmLabel="حذف المحدد"
+        title={pendingBulkDelete?.permanent ? 'تأكيد الحذف النهائي للمحدد' : 'تأكيد حذف الإعلانات المحددة'}
+        description={pendingBulkDelete?.permanent
+          ? `سيتم حذف الإعلانات المدرجة نهائيًا وعددها ${formatNumber(pendingBulkDelete.listings.length)}. لا يمكن التراجع عن هذا الإجراء.`
+          : `سيتم نقل ${formatNumber(pendingBulkDelete?.listings.length ?? 0)} من الإعلانات المحددة إلى حالة محذوف.`}
+        confirmLabel={pendingBulkDelete?.permanent ? 'حذف المحدد نهائيًا' : 'حذف المحدد'}
         loading={isBulkDeleting}
         loadingText="جارٍ حذف الإعلانات…"
         onCancel={() => setPendingBulkDelete(null)}
@@ -970,10 +981,13 @@ function AdminListingsPageContent() {
         tone="danger"
       >
         <ul className="grid max-h-44 gap-2 overflow-y-auto rounded-md border p-2 text-sm" aria-label="الإعلانات المحددة للحذف">
-          {pendingBulkDelete?.map(listing => <li key={listing.id} className="grid gap-0.5 break-words">
+          {pendingBulkDelete?.listings.map(listing => <li key={listing.id} className="grid gap-0.5 break-words">
             <strong>{listing.title ?? 'إعلان بدون عنوان'}</strong><bdi className="break-all text-xs text-muted-foreground">{listing.id}</bdi>
           </li>)}
         </ul>
+        {isBulkDeleting && pendingBulkDelete && <p role="status" className="text-sm text-muted-foreground">
+          تمت معالجة {formatNumber(bulkProcessed)} من {formatNumber(pendingBulkDelete.listings.length)}
+        </p>}
       </ActionConfirmDialog>
       <FloatingActionNotice
         closeLabel="إغلاق نتيجة إجراء الإدارة"
@@ -1015,7 +1029,7 @@ function AdminListingsPageContent() {
             if (JSON.stringify(next) === JSON.stringify(appliedFilters)) void loadListings(1);
             else {
               setBulkSelection([]);
-              setBulkResults([]);
+              setBulkResults(null);
               setAppliedFilters(next);
             }
           }}>
@@ -1035,7 +1049,7 @@ function AdminListingsPageContent() {
                 const value = event.target.value as AdminListing['status'] | 'all';
                 setStatus(value);
                 setBulkSelection([]);
-                setBulkResults([]);
+                setBulkResults(null);
                 setAppliedFilters(current => ({ ...current, status: value }));
               }}
             >
@@ -1109,25 +1123,25 @@ function AdminListingsPageContent() {
               {bulkSelection.length > 0 && <>
                 <span role="status" className="text-sm">المحدد {formatNumber(bulkSelection.length)}</span>
                 {!isDisplaySelected && <Button variant="ghost" size="sm" disabled={isBulkDeleting} onClick={() => setBulkSelection([])}>إلغاء التحديد</Button>}
-                <Button variant="outline" size="sm" className="text-destructive"
-                  disabled={bulkControlsDisabled || selectionHasEdits || selectionNeedsRefresh || !deletableSelection.length}
-                  onClick={() => setPendingBulkDelete(deletableSelection)}><Trash2 className="size-4" />حذف المحدد</Button>
-                {bulkSelection.length > deletableSelection.length && <p className="text-sm text-muted-foreground">
-                  إعلانات محذوفة مسبقًا ضمن التحديد {formatNumber(bulkSelection.length - deletableSelection.length)}
-                </p>}
+                {deletableSelection.length > 0 && <Button variant="outline" size="sm" className="text-destructive"
+                  disabled={!canDeleteSelection(deletableSelection)}
+                  onClick={() => setPendingBulkDelete({ listings: deletableSelection, permanent: false })}><Trash2 className="size-4" />حذف المحدد</Button>}
+                {permanentlyDeletableSelection.length > 0 && <Button variant="outline" size="sm" className="text-destructive"
+                  disabled={!canDeleteSelection(permanentlyDeletableSelection)}
+                  onClick={() => setPendingBulkDelete({ listings: permanentlyDeletableSelection, permanent: true })}><Trash2 className="size-4" />حذف نهائي للمحدد</Button>}
                 {selectionHasEdits && <p className="text-sm text-muted-foreground">احفظ التعديلات المفتوحة أو ألغِ تحديد الإعلان المعدّل.</p>}
                 {selectionNeedsRefresh && <p className="text-sm text-muted-foreground">حدّث القائمة ثم أعد تحديد الإعلانات.</p>}
               </>}
             </div>}
-          {bulkResults.length > 0 && <section className="mb-3 grid gap-2 rounded-md border p-3" aria-label="نتيجة الحذف">
+          {bulkResults && <section className="mb-3 grid gap-2 rounded-md border p-3" aria-label={bulkResults.permanent ? 'نتيجة الحذف النهائي' : 'نتيجة الحذف'}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p role="status" className="text-sm font-bold">تم حذف {formatNumber(bulkResults.filter(result => !result.error).length)} من {formatNumber(bulkResults.length)}</p>
-              <Button variant="ghost" size="sm" onClick={() => setBulkResults([])}>إغلاق النتيجة</Button>
+              <p role="status" className="text-sm font-bold">{bulkResults.permanent ? 'تم حذف الإعلانات نهائيًا' : 'تم حذف الإعلانات'} · {formatNumber(bulkResults.items.filter(result => !result.error).length)} من {formatNumber(bulkResults.items.length)}</p>
+              <Button variant="ghost" size="sm" onClick={() => setBulkResults(null)}>إغلاق النتيجة</Button>
             </div>
-            <details className="text-sm" open={bulkResults.some(result => result.error) || undefined}>
+            <details className="text-sm" open={bulkResults.items.some(result => result.error) || undefined}>
               <summary className="cursor-pointer">نتيجة كل إعلان</summary>
               <ul className="mt-2 grid max-h-48 gap-2 overflow-y-auto">
-                {bulkResults.map(({ listing, error }) => <li key={listing.id} className="break-words">
+                {bulkResults.items.map(({ listing, error }) => <li key={listing.id} className="break-words">
                   <strong>{listing.title ?? listing.id}</strong> · {error ?? 'تم الحذف'}
                 </li>)}
               </ul>
@@ -1196,6 +1210,13 @@ function requestListingDelete(listingId: string, listing?: Pick<AdminListing, 'u
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ status: 'deleted', ...(listing?.updatedAt ? { expectedUpdatedAt: listing.updatedAt } : {}) }),
+  });
+}
+
+function requestPermanentListingDelete(listingId: string, updatedAt?: string) {
+  return fetch(`/api/admin/listings/${encodeURIComponent(listingId)}`, {
+    method: 'DELETE',
+    headers: updatedAt ? { 'If-Match': `"${updatedAt}"` } : undefined,
   });
 }
 
