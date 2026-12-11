@@ -52,7 +52,7 @@ export async function GET(request: Request) {
   const pagination = parsePaginationFromRequest(request, { defaultLimit: 25, maxLimit: 50 });
   const where: Prisma.AdminAuditLogWhereInput = {
     ...(actionValue && auditActions.has(actionValue) ? { action: actionValue } : {}),
-    ...(targetType ? { targetType } : {}),
+    targetType: targetType || { not: 'listing_activity' },
     ...(from || to ? { createdAt: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
     ...(admin
       ? {

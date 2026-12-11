@@ -21,6 +21,55 @@ async function healthyRealtime(page: Page) {
   });
 }
 
+test('listing filters and history stay in place and bulk delete only submits confirmed rows', async ({ page, baseURL }) => {
+  await prepare(page, baseURL!);
+  await healthyRealtime(page);
+  const first = { ...listing, id: 'first-listing', title: 'إعلان محدد أول', createdAt: now, updatedAt: now };
+  const second = { ...first, id: 'second-listing', title: 'إعلان تغيّر' };
+  const third = { ...first, id: 'third-listing', title: 'إعلان غير محدد' };
+  const writes: Array<{ path: string; body: unknown }> = [];
+  await page.route('**/api/admin/listings**', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() === 'PATCH') {
+      writes.push({ path: url.pathname, body: request.postDataJSON() });
+      return route.fulfill({ status: url.pathname.endsWith(second.id) ? 409 : 200, json: {} });
+    }
+    if (url.searchParams.get('view') === 'details') return route.fulfill({ json: {
+      counts: { reports: 1, images: 0 }, reports: [{ id: 'linked-report', status: 'open', createdAt: now }], videos: [], videoPreview: null,
+      history: { records: [{ id: 'event', action: 'update_listing', targetType: 'listing_activity',
+        metadata: { previous: { price: '100' }, updates: { price: '150' } }, createdAt: now, admin: null }], nextPage: null },
+    } });
+    return route.fulfill({ json: { listings: [first, second, third], pagination: { ...pagination, total: 3 } } });
+  });
+  await page.goto('/admin/listings');
+  await page.getByText('فلاتر إضافية', { exact: true }).click();
+  await page.getByLabel('أقل سعر', { exact: true }).fill('100');
+  const filtered = page.waitForRequest(request => new URL(request.url()).searchParams.get('minPrice') === '100');
+  await page.getByRole('button', { name: 'بحث', exact: true }).click();
+  await filtered;
+  await page.getByRole('button', { name: `معاينة ${first.title}`, exact: true }).click();
+  const preview = page.getByRole('dialog', { name: 'معاينة الإعلان' });
+  await expect(preview.getByText('تاريخ الإنشاء', { exact: true })).toBeVisible();
+  await preview.getByText('الوسائط وسجل التغييرات', { exact: true }).click();
+  await expect(preview.getByText('الجديد · 150', { exact: true })).toBeVisible();
+  await expect(preview.getByRole('link', { name: 'فتح البلاغ' })).toHaveAttribute('href', '/admin/moderation?sourceType=Report&reportId=linked-report');
+  await page.keyboard.press('Escape');
+  await expect(preview).toBeHidden();
+  await expect(page.getByLabel('أقل سعر', { exact: true })).toHaveValue('100');
+  await page.getByRole('checkbox', { name: `تحديد ${first.title}`, exact: true }).check();
+  await page.getByRole('checkbox', { name: `تحديد ${second.title}`, exact: true }).check();
+  await page.getByRole('button', { name: 'حذف المحدد', exact: true }).click();
+  const confirm = page.getByRole('dialog', { name: 'تأكيد حذف الإعلانات المحددة' });
+  await expect(confirm.getByText(first.title)).toBeVisible();
+  await expect(confirm.getByText(second.title)).toBeVisible();
+  expect(writes).toHaveLength(0);
+  await confirm.getByRole('button', { name: 'حذف المحدد', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'نتيجة الحذف' }).getByText('تغيّرت بيانات الإعلان.', { exact: false })).toBeVisible();
+  expect(writes).toEqual([first, second].map(record => ({ path: `/api/admin/listings/${record.id}`,
+    body: { status: 'deleted', expectedUpdatedAt: now } })));
+});
+
 test('listings load after delayed initial session verification without waiting for a realtime event', async ({ page, baseURL }) => {
   await prepare(page, baseURL!);
   await healthyRealtime(page);

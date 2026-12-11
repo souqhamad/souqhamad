@@ -1,6 +1,7 @@
 'use client';
 
 import { AlertTriangle, CheckCircle2, Trash2 } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 import { Button } from '@ui/button';
 import {
@@ -15,6 +16,7 @@ import {
 type ActionConfirmDialogTone = 'default' | 'danger' | 'success';
 
 type ActionConfirmDialogProps = {
+  children?: ReactNode;
   cancelLabel?: string;
   confirmLabel: string;
   description: string;
@@ -47,6 +49,7 @@ const toneConfig = {
 };
 
 export function ActionConfirmDialog({
+  children,
   cancelLabel = 'إلغاء',
   confirmLabel,
   description,
@@ -83,6 +86,7 @@ export function ActionConfirmDialog({
               {description}
             </DialogDescription>
           </DialogHeader>
+          {children}
           <DialogFooter className="grid gap-2 sm:grid-cols-2 sm:gap-2">
             <Button
               className="rounded-md"

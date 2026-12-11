@@ -36,6 +36,7 @@ function mockListingDatabase(t: TestContext, beforeFirstLock?: (row: Record<stri
   let first = true;
   let writes = 0;
   let locks = 0;
+  const audits: unknown[] = [];
   prisma.$transaction = (async (work: (tx: unknown) => Promise<unknown>) => {
     let release: (() => void) | undefined;
     let acquired = false;
@@ -76,10 +77,11 @@ function mockListingDatabase(t: TestContext, beforeFirstLock?: (row: Record<stri
           return structuredClone(row);
         },
       },
+      adminAuditLog: { create: async ({ data }: { data: unknown }) => { audits.push(data); } },
     };
     try { return await work(tx); } finally { release?.(); }
   }) as never;
-  return { row: () => row, writes: () => writes, locks: () => locks };
+  return { row: () => row, writes: () => writes, locks: () => locks, audits };
 }
 
 test('concurrent partial listing edits preserve independently changed attributes', async t => {
@@ -88,6 +90,10 @@ test('concurrent partial listing edits preserve independently changed attributes
     updateListingForSeller('partial-edit-listing', 'partial-edit-seller', { attributes: { color: 'white' } }),
     updateListingForSeller('partial-edit-listing', 'partial-edit-seller', { attributes: { material: 'steel' } }),
   ]);
+  assert.deepEqual(state.audits, [1, 2].map(() => ({
+    action: 'update_listing', targetType: 'listing_activity', targetId: 'partial-edit-listing',
+    metadata: { previous: {}, updates: {}, editedFields: ['attributes'] },
+  })));
   assert.ok(results.every(Boolean));
   assert.equal(state.writes(), 2);
   assert.equal(state.locks(), 2);

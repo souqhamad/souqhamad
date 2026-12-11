@@ -1,5 +1,14 @@
 import type { AdminAuditAction, Prisma } from '@prisma/client';
 
+export function recordSellerListingActivity(
+  tx: Prisma.TransactionClient,
+  listingId: string,
+  metadata: Prisma.InputJsonObject,
+  action: 'update_listing' | 'delete_listing' = 'update_listing',
+) {
+  return tx.adminAuditLog.create({ data: { action, targetType: 'listing_activity', targetId: listingId, metadata } });
+}
+
 export async function createAdminAuditLog(
   tx: Prisma.TransactionClient,
   input: {

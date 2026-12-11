@@ -392,6 +392,8 @@ html[data-native-app='true'] .admin-workspace {
 .admin-results td { padding: 1rem 0.75rem; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; vertical-align: middle; }
 .admin-results th:first-child { width: 30%; }
 .admin-results th:last-child { width: 5rem; }
+.admin-results[data-has-selection] th:last-child { width: 6.75rem; }
+.admin-results td.admin-result-open label { display: inline-flex; vertical-align: middle; }
 .admin-result-row { background: var(--card); }
 .admin-result-row[data-selected='true'] { background: color-mix(in srgb, var(--primary) 8%, var(--card)); }
 .admin-result-row:focus-within { outline: 2px solid var(--ring); outline-offset: -2px; }

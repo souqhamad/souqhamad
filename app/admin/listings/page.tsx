@@ -5,11 +5,14 @@ import { adminSignInHref } from '@/lib/auth/admin-sign-in';
 import { AdminPageHeading } from '@/components/admin/page-heading';
 import { AdminRecordPreview } from '@/components/admin/record-preview';
 import { AdminResultsTable } from '@/components/admin/results-table';
+import { AdminListingActivity, AdminListingDate } from '@/components/admin/listing-activity';
 import { listingEditIsDirty, listingEditPatch, reconcileListingEdit, type ListingDraft, type ListingEdit } from '@/components/admin/listing-edits';
 import { useAdminRequest } from '@/components/admin/use-admin-request';
 
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { formatMarketplaceCategory, marketplaceCategoryDefinitions, marketplaceCategoryUsesCondition } from '@/lib/marketplace/categories';
+import { maxMarketplaceAmount } from '@/lib/marketplace/amounts';
+import { formatAttributeLabel, formatAttributeValue } from '@/lib/marketplace/listing-presentation';
 import { ListingPrice, SaudiRiyalAmount } from '@/components/saudi-riyal-amount';
 import { CategoryOptionSelect } from '@/components/category-option-select';
 import { CarModelSelect } from '@/components/car-model-select';
@@ -65,6 +68,8 @@ type AdminListing = {
   views: number;
   messageCount: number;
   favoriteCount: number;
+  createdAt?: string;
+  firstPublishedAt?: string | null;
   updatedAt?: string;
   images: Array<{ id: string; originalUrl?: string; displayUrl?: string; thumbnailUrl: string; isPrimary: boolean }>;
 };
@@ -89,6 +94,13 @@ type PendingAdminListingAction =
   | { listingId: string; action: 'delete' }
   | { listingId: string; action: 'permanent_delete' };
 
+const defaultFilters = {
+  query: '', status: 'all' as const, category: '', categoryOption: '', carModel: '', city: '', seller: '',
+  from: '', to: '', minPrice: '', maxPrice: '', sort: 'updated',
+};
+
+type BulkDeleteResult = { listing: AdminListing; error: string | null };
+
 const statusOptions: Array<{ value: AdminListing['status'] | 'all'; label: string }> = [
   { value: 'all', label: 'كل الحالات' },
   { value: 'draft', label: 'مسودة' },
@@ -100,6 +112,8 @@ const statusOptions: Array<{ value: AdminListing['status'] | 'all'; label: strin
   { value: 'rejected', label: 'مرفوض' },
   { value: 'deleted', label: 'محذوف' },
 ];
+
+const statusLabels = Object.fromEntries(statusOptions.map(({ value, label }) => [value, label]));
 
 const conditionOptions = [
   { value: '', label: 'غير محدد' },
@@ -162,6 +176,7 @@ function AdminListingCard({
   listing,
   draft,
   canManageListings,
+  canReadHistory,
   onUpdateDraft,
   onSave,
   onDelete,
@@ -173,6 +188,7 @@ function AdminListingCard({
   listing: AdminListing;
   draft: ListingDraft;
   canManageListings: boolean;
+  canReadHistory: boolean;
   onUpdateDraft: (listingId: string, updates: Partial<ListingDraft>) => void;
   onSave: (listingId: string) => void;
   onDelete: (listingId: string) => void;
@@ -210,6 +226,18 @@ function AdminListingCard({
         </span>
       </div>
 
+      <dl className="grid gap-3 rounded-md border p-3 text-sm sm:grid-cols-2">
+        <div><dt className="text-muted-foreground">رقم الإعلان</dt><dd className="break-all"><bdi>{listing.id}</bdi></dd></div>
+        <div><dt className="text-muted-foreground">المعلن</dt><dd className="break-all">
+          {canReadHistory ? <Link href={`/admin/users?query=${encodeURIComponent(listing.sellerId)}`} className="text-primary underline">
+            {listing.seller?.name || listing.seller?.email || listing.sellerId}
+          </Link> : listing.seller?.name || listing.seller?.email || listing.sellerId}
+        </dd></div>
+        <div><dt className="text-muted-foreground">تاريخ الإنشاء</dt><dd><AdminListingDate value={listing.createdAt} /></dd></div>
+        <div><dt className="text-muted-foreground">أول نشر</dt><dd><AdminListingDate value={listing.firstPublishedAt} /></dd></div>
+        <div><dt className="text-muted-foreground">آخر تحديث للسجل</dt><dd><AdminListingDate value={listing.updatedAt} /></dd></div>
+      </dl>
+
       {activeImage && <div className="grid aspect-[4/3] max-h-80 place-items-center overflow-hidden rounded-md border bg-background"><ResilientImage src={getListingDisplayUrl(activeImage)!} fallbackSrcs={[activeImage.originalUrl, activeImage.thumbnailUrl].filter((url): url is string => Boolean(url))} alt={listing.title ?? 'صورة الإعلان'} className="h-full w-full object-contain" fallback={<ImageIcon className="size-8 text-muted-foreground" />} /></div>}
       {listing.images.length === 0 && <ListingNoPhoto className="aspect-[4/3] max-h-80 overflow-hidden rounded-md border" />}
       {listing.images.length > 0 && (
@@ -228,6 +256,7 @@ function AdminListingCard({
           ))}
         </div>
       )}
+      {canManageListings && <AdminListingActivity listingId={listing.id} updatedAt={listing.updatedAt} statusLabels={statusLabels} canReadHistory={canReadHistory} />}
 
       <div className="grid gap-2 sm:grid-cols-2">
         <label className="admin-field">العنوان<Input disabled={isEditingDisabled} name={`listing-${listing.id}-title`} value={draft.title} onChange={(event) => onUpdateDraft(listing.id, { title: event.target.value })} placeholder="العنوان" /></label>
@@ -254,6 +283,15 @@ function AdminListingCard({
         }
         placeholder="الوصف"
       /></div>
+
+      {listing.attributes && Object.keys(listing.attributes).length > 0 && <details className="rounded-md border p-3 text-sm">
+        <summary className="cursor-pointer font-bold">مواصفات الإعلان</summary>
+        <dl className="mt-3 grid gap-2 sm:grid-cols-2">
+          {Object.entries(listing.attributes).map(([key, value]) => <div key={key} className="min-w-0 break-words">
+            <dt className="text-muted-foreground">{formatAttributeLabel(key)}</dt><dd>{formatAttributeValue(key, value)}</dd>
+          </div>)}
+        </dl>
+      </details>}
 
       <div className="grid gap-2 md:grid-cols-3">
         {marketplaceCategoryUsesCondition(draft.category, draft.categoryOption) && <label className="admin-field">حالة المنتج<select
@@ -394,7 +432,13 @@ function AdminListingsPageContent() {
   const [category, setCategory] = useState('');
   const [categoryOption, setCategoryOption] = useState('');
   const [carModel, setCarModel] = useState('');
-  const [appliedFilters, setAppliedFilters] = useState(() => ({ query, status, category: '', categoryOption: '', carModel: '' }));
+  const [extraFilters, setExtraFilters] = useState(() => ({ city: '', seller: '', from: '', to: '', minPrice: '', maxPrice: '', sort: 'updated' }));
+  const [appliedFilters, setAppliedFilters] = useState(() => ({ ...defaultFilters, query, status }));
+  const [bulkSelection, setBulkSelection] = useState<AdminListing[]>([]);
+  const [pendingBulkDelete, setPendingBulkDelete] = useState<AdminListing[] | null>(null);
+  const [bulkResults, setBulkResults] = useState<BulkDeleteResult[]>([]);
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  const bulkDeleteInFlight = useRef(false);
   const [notice, setNotice] = useState('');
   const [actionNotice, setActionNotice] =
     useState<AdminListingActionNotice | null>(null);
@@ -459,7 +503,7 @@ function AdminListingsPageContent() {
         } else {
           params.set('status', appliedFilters.status);
           if (sellerId) params.set('sellerId', sellerId);
-          for (const key of ['query', 'category', 'categoryOption', 'carModel'] as const) {
+          for (const key of ['query', 'category', 'categoryOption', 'carModel', 'city', 'seller', 'from', 'to', 'minPrice', 'maxPrice', 'sort'] as const) {
             if (appliedFilters[key].trim()) params.set(key, appliedFilters[key].trim());
           }
         }
@@ -481,7 +525,7 @@ function AdminListingsPageContent() {
         }
 
         if (!response.ok) {
-          setNotice('تعذر تحميل الإعلانات.');
+          setNotice(response.status === 400 ? 'راجع نطاق التاريخ والسعر وخيارات التصفية.' : 'تعذر تحميل الإعلانات.');
           return;
         }
 
@@ -607,9 +651,18 @@ function AdminListingsPageContent() {
   const selectedIndex = listings.findIndex(listing => listing.id === selectedId);
   const selectedListing = listings[selectedIndex] ?? (selectedSnapshot?.id === selectedId ? selectedSnapshot : undefined);
   const listingIsDirty = (listing: AdminListing) => listingEditIsDirty(edits[listing.id]);
+  const bulkLimit = 24;
+  const selectableListings = listings.filter(listing => listing.status !== 'deleted' && listing.status !== 'submitting' && Boolean(listing.updatedAt) && !listingIsDirty(listing));
+  const displaySelection = selectableListings.slice(0, bulkLimit);
+  const isDisplaySelected = displaySelection.length > 0 && displaySelection.every(listing => bulkSelection.some(item => item.id === listing.id));
+  const bulkControlsDisabled = isLoading || Boolean(notice) || isBulkDeleting || Boolean(pendingAction);
+  const selectionHasEdits = bulkSelection.some(listingIsDirty);
   const clearFilters = () => {
     setQuery(''); setStatus('all'); setCategory(''); setCategoryOption(''); setCarModel('');
-    setAppliedFilters({ query: '', status: 'all', category: '', categoryOption: '', carModel: '' });
+    setExtraFilters({ city: '', seller: '', from: '', to: '', minPrice: '', maxPrice: '', sort: 'updated' });
+    setAppliedFilters(defaultFilters);
+    setBulkSelection([]);
+    setBulkResults([]);
   };
 
   const updateDraft = useCallback(
@@ -698,11 +751,7 @@ function AdminListingsPageContent() {
       setActionNotice(null);
 
       try {
-        const response = await fetch(`/api/admin/listings/${listingId}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: 'deleted', ...(listing?.updatedAt ? { expectedUpdatedAt: listing.updatedAt } : {}) }),
-        });
+        const response = await requestListingDelete(listingId, listing);
 
         if (response.status === 409) {
           await loadListings(1);
@@ -776,6 +825,42 @@ function AdminListingsPageContent() {
     [loadListings, previewReadError, closeListing, invalidateLoad, setPendingDeleteAction, setPendingAction, setActionNotice],
   );
 
+  async function deleteSelectedListings() {
+    if (!pendingBulkDelete?.length || bulkDeleteInFlight.current || !canManageListings) return;
+    bulkDeleteInFlight.current = true;
+    setIsBulkDeleting(true);
+    setBulkResults([]);
+    setActionNotice(null);
+    invalidateLoad();
+    const results: BulkDeleteResult[] = [];
+    let stopReason: string | null = null;
+    try {
+      for (const listing of pendingBulkDelete) {
+        let error: string | null = stopReason;
+        if (!error) {
+          try {
+            const response = await requestListingDelete(listing.id, listing);
+            if (response.status === 409) error = 'تغيّرت بيانات الإعلان. حدّث القائمة وراجعه.';
+            else if (response.status === 404) error = 'الإعلان لم يعد متاحًا.';
+            else if (response.status === 429) stopReason = error = 'تم بلوغ حد الطلبات. أعد المحاولة لاحقًا.';
+            else if (response.status === 401 || response.status === 403) stopReason = error = 'تعذر التحقق من صلاحية الحذف.';
+            else if (!response.ok) error = 'تعذر حذف الإعلان.';
+          } catch {
+            error = 'تعذر تأكيد النتيجة. راجع حالة الإعلان قبل إعادة المحاولة.';
+          }
+        }
+        results.push({ listing, error });
+      }
+      setBulkResults(results);
+      setBulkSelection([]);
+      setPendingBulkDelete(null);
+      await loadListings(1);
+    } finally {
+      bulkDeleteInFlight.current = false;
+      setIsBulkDeleting(false);
+    }
+  }
+
   let listingsContent;
 
   if (isLoading && listings.length === 0) {
@@ -794,13 +879,33 @@ function AdminListingsPageContent() {
     listingsContent = (
       <div className="grid gap-3">
         <AdminResultsTable
-          columns={['الإعلان', 'المعلن', 'المدينة', 'السعر', 'الحالة']}
+          columns={['الإعلان', 'المعلن', 'المدينة', 'السعر', 'الحالة', 'تاريخ الإنشاء']}
           selectedId={selectedId}
           onOpen={openListing}
-          rows={listings.map(listing => ({
-            id: listing.id, label: listing.title ?? 'إعلان بدون عنوان', dirty: listingIsDirty(listing),
-            cells: [<span key="title" className="admin-listing-identity">{listing.images[0] ? <ResilientImage alt="" src={listing.images[0].thumbnailUrl} className="admin-result-image" /> : <ListingNoPhoto className="size-8 shrink-0 rounded-md" />}<strong>{listing.title ?? 'إعلان بدون عنوان'}</strong></span>, listing.seller?.name ?? listing.seller?.email ?? 'غير متوفر', listing.city ?? 'غير محددة', <ListingPrice key="price" price={listing.price} priceMode={listing.priceMode} emptyLabel="غير محدد" />, <span key="status" data-admin-status={listing.status} className="admin-status">{statusOptions.find(option => option.value === listing.status)?.label ?? listing.status}</span>],
-          }))}
+          rows={listings.map(listing => {
+            const checked = bulkSelection.some(item => item.id === listing.id);
+            return {
+              id: listing.id, label: listing.title ?? 'إعلان بدون عنوان', dirty: listingIsDirty(listing),
+              cells: [
+                <span key="title" className="admin-listing-identity">{listing.images[0] ? <ResilientImage alt="" src={listing.images[0].thumbnailUrl} className="admin-result-image" /> : <ListingNoPhoto className="size-8 shrink-0 rounded-md" />}<strong>{listing.title ?? 'إعلان بدون عنوان'}</strong></span>,
+                listing.seller?.name ?? listing.seller?.email ?? 'غير متوفر',
+                listing.city ?? 'غير محددة',
+                <ListingPrice key="price" price={listing.price} priceMode={listing.priceMode} emptyLabel="غير محدد" />,
+                <span key="status" data-admin-status={listing.status} className="admin-status">{statusLabels[listing.status]}</span>,
+                <AdminListingDate key="created" value={listing.createdAt} />,
+              ],
+              selection: canManageListings && !focusedListingId && (checked || selectableListings.includes(listing)) &&
+                <label className="items-center justify-center p-1">
+                  <input type="checkbox" className="size-4 accent-primary"
+                    aria-label={`تحديد ${listing.title ?? listing.id}`} checked={checked}
+                    disabled={bulkControlsDisabled || (!checked && bulkSelection.length >= bulkLimit)}
+                    onChange={event => {
+                      const enabled = event.target.checked;
+                      setBulkSelection(current => enabled ? [...current, listing] : current.filter(item => item.id !== listing.id));
+                    }} />
+                </label>,
+            };
+          })}
         />
 
 
@@ -848,6 +953,23 @@ function AdminListingsPageContent() {
         }
         tone="danger"
       />
+      <ActionConfirmDialog
+        open={Boolean(pendingBulkDelete)}
+        title="تأكيد حذف الإعلانات المحددة"
+        description={`سيتم نقل ${formatNumber(pendingBulkDelete?.length ?? 0)} من الإعلانات المحددة إلى حالة محذوف.`}
+        confirmLabel="حذف المحدد"
+        loading={isBulkDeleting}
+        loadingText="جارٍ حذف الإعلانات…"
+        onCancel={() => setPendingBulkDelete(null)}
+        onConfirm={() => void deleteSelectedListings()}
+        tone="danger"
+      >
+        <ul className="grid max-h-44 gap-2 overflow-y-auto rounded-md border p-2 text-sm" aria-label="الإعلانات المحددة للحذف">
+          {pendingBulkDelete?.map(listing => <li key={listing.id} className="grid gap-0.5 break-words">
+            <strong>{listing.title ?? 'إعلان بدون عنوان'}</strong><bdi className="break-all text-xs text-muted-foreground">{listing.id}</bdi>
+          </li>)}
+        </ul>
+      </ActionConfirmDialog>
       <FloatingActionNotice
         closeLabel="إغلاق نتيجة إجراء الإدارة"
         message={actionNotice?.message}
@@ -877,9 +999,20 @@ function AdminListingsPageContent() {
         ) : (
           <form className="admin-filterbar grid items-end gap-3 md:grid-cols-2 xl:grid-cols-3" onSubmit={event => {
             event.preventDefault();
-            const next = { query: query.trim(), status, category, categoryOption, carModel };
+            const next = { ...defaultFilters, ...extraFilters, query: query.trim(), status, category, categoryOption, carModel };
+            if ((next.from && next.to && next.from > next.to) || (next.minPrice && next.maxPrice && Number(next.minPrice) > Number(next.maxPrice))) {
+              setNotice('راجع بداية الفترة ونهايتها والحد الأدنى والأعلى للسعر.');
+              setBulkSelection([]);
+              return;
+            }
+            if (next.minPrice) next.minPrice = String(Number(next.minPrice));
+            if (next.maxPrice) next.maxPrice = String(Number(next.maxPrice));
             if (JSON.stringify(next) === JSON.stringify(appliedFilters)) void loadListings(1);
-            else setAppliedFilters(next);
+            else {
+              setBulkSelection([]);
+              setBulkResults([]);
+              setAppliedFilters(next);
+            }
           }}>
             <Input
               name="listingSearch"
@@ -896,6 +1029,8 @@ function AdminListingsPageContent() {
               onChange={(event) => {
                 const value = event.target.value as AdminListing['status'] | 'all';
                 setStatus(value);
+                setBulkSelection([]);
+                setBulkResults([]);
                 setAppliedFilters(current => ({ ...current, status: value }));
               }}
             >
@@ -916,10 +1051,31 @@ function AdminListingsPageContent() {
               className="h-10 w-full min-w-0 rounded-md border bg-background px-3 text-sm" />
             <CarModelSelect id="admin-listing-car-model-filter" category={category} brand={categoryOption} value={carModel} onChange={setCarModel} all
               className="h-10 w-full min-w-0 rounded-md border bg-background px-3 text-sm" />
-            <Button type="submit" className="rounded-md bg-primary hover:bg-primary/90">
-              <Search className="size-4" />
-              بحث
-            </Button>
+            <details className="rounded-md border p-3 md:col-span-2 xl:col-span-3">
+              <summary className="cursor-pointer text-sm font-medium">فلاتر إضافية</summary>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                <div className="admin-field"><span>المدينة</span><CitySelector name="listingCityFilter" value={extraFilters.city} allValue="" allLabel="كل المدن" placeholder="كل المدن"
+                  onValueChange={city => setExtraFilters(current => ({ ...current, city }))} /></div>
+                <label className="admin-field">المعلن<Input value={extraFilters.seller} maxLength={254} placeholder="الاسم أو البريد أو رقم الحساب"
+                  onChange={event => setExtraFilters(current => ({ ...current, seller: event.target.value }))} /></label>
+                <label className="admin-field">تاريخ الإنشاء من<Input type="date" value={extraFilters.from}
+                  onChange={event => setExtraFilters(current => ({ ...current, from: event.target.value }))} /></label>
+                <label className="admin-field">تاريخ الإنشاء إلى<Input type="date" value={extraFilters.to}
+                  onChange={event => setExtraFilters(current => ({ ...current, to: event.target.value }))} /></label>
+                <label className="admin-field">أقل سعر<Input type="number" min="0" max={maxMarketplaceAmount} step="0.01" value={extraFilters.minPrice}
+                  onChange={event => setExtraFilters(current => ({ ...current, minPrice: event.target.value }))} /></label>
+                <label className="admin-field">أعلى سعر<Input type="number" min="0" max={maxMarketplaceAmount} step="0.01" value={extraFilters.maxPrice}
+                  onChange={event => setExtraFilters(current => ({ ...current, maxPrice: event.target.value }))} /></label>
+              </div>
+            </details>
+            <label className="admin-field">الترتيب<select className="h-10 min-w-0 rounded-md border bg-background px-3 text-sm" value={extraFilters.sort}
+              onChange={event => setExtraFilters(current => ({ ...current, sort: event.target.value }))}>
+              <option value="updated">آخر تحديث</option><option value="newest">الأحدث إنشاءً</option><option value="oldest">الأقدم إنشاءً</option>
+            </select></label>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" className="rounded-md bg-primary hover:bg-primary/90"><Search className="size-4" />بحث</Button>
+              <Button type="button" variant="outline" onClick={clearFilters}>مسح الفلاتر</Button>
+            </div>
           </form>
         )}
 
@@ -940,6 +1096,33 @@ function AdminListingsPageContent() {
             </Button>
           </div>
 
+          {canManageListings && !focusedListingId && (displaySelection.length > 0 || bulkSelection.length > 0) &&
+            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border p-2" aria-label="إجراءات الإعلانات المحددة">
+              <Button variant="outline" size="sm" disabled={bulkControlsDisabled || displaySelection.length === 0} onClick={() => {
+                setBulkSelection(isDisplaySelected ? [] : displaySelection);
+              }}>{isDisplaySelected ? 'إلغاء التحديد' : selectableListings.length > bulkLimit ? `تحديد أول ${formatNumber(bulkLimit)} إعلانًا` : 'تحديد الإعلانات المعروضة'}</Button>
+              {bulkSelection.length > 0 && <>
+                <span role="status" className="text-sm">المحدد {formatNumber(bulkSelection.length)}</span>
+                {!isDisplaySelected && <Button variant="ghost" size="sm" disabled={isBulkDeleting} onClick={() => setBulkSelection([])}>إلغاء التحديد</Button>}
+                <Button variant="outline" size="sm" className="text-destructive" disabled={bulkControlsDisabled || selectionHasEdits}
+                  onClick={() => setPendingBulkDelete(bulkSelection)}><Trash2 className="size-4" />حذف المحدد</Button>
+                {selectionHasEdits && <p className="text-sm text-muted-foreground">احفظ التعديلات المفتوحة أو ألغِ تحديد الإعلان المعدّل.</p>}
+              </>}
+            </div>}
+          {bulkResults.length > 0 && <section className="mb-3 grid gap-2 rounded-md border p-3" aria-label="نتيجة الحذف">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p role="status" className="text-sm font-bold">تم حذف {formatNumber(bulkResults.filter(result => !result.error).length)} من {formatNumber(bulkResults.length)}</p>
+              <Button variant="ghost" size="sm" onClick={() => setBulkResults([])}>إغلاق النتيجة</Button>
+            </div>
+            <details className="text-sm" open={bulkResults.some(result => result.error) || undefined}>
+              <summary className="cursor-pointer">نتيجة كل إعلان</summary>
+              <ul className="mt-2 grid max-h-48 gap-2 overflow-y-auto">
+                {bulkResults.map(({ listing, error }) => <li key={listing.id} className="break-words">
+                  <strong>{listing.title ?? listing.id}</strong> · {error ?? 'تم الحذف'}
+                </li>)}
+              </ul>
+            </details>
+          </section>}
           {listingsContent}
         {selectedListing && <AdminRecordPreview
           open title="معاينة الإعلان" dirty={listingIsDirty(selectedListing)} busy={Boolean(pendingAction) || Boolean(pendingDeleteAction)}
@@ -972,6 +1155,7 @@ function AdminListingsPageContent() {
             draft={edits[selectedListing.id]?.draft ?? createDraft(selectedListing)}
             saveBlocked={!listingIsDirty(selectedListing) || Boolean(edits[selectedListing.id]?.conflicts.length)}
             canManageListings={canManageListings}
+            canReadHistory={adminAccessRole === 'owner' || adminAccessRole === 'admin'}
             readOnly={Boolean(previewReadError)}
             onUpdateDraft={updateDraft}
             onSave={(listingId) => void saveListing(listingId)}
@@ -988,6 +1172,14 @@ function AdminListingsPageContent() {
       </div>
     </main>
   );
+}
+
+function requestListingDelete(listingId: string, listing?: Pick<AdminListing, 'updatedAt'>) {
+  return fetch(`/api/admin/listings/${encodeURIComponent(listingId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status: 'deleted', ...(listing?.updatedAt ? { expectedUpdatedAt: listing.updatedAt } : {}) }),
+  });
 }
 
 export default function AdminListingsPage() {

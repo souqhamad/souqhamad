@@ -13,13 +13,14 @@ export function AdminResultsTable({
     id: string;
     label: string;
     cells: ReactNode[];
+    selection?: ReactNode;
     dirty?: boolean;
   }>;
   selectedId: string | null;
   onOpen: (id: string) => void;
 }) {
   return (
-    <div className="admin-results">
+    <div className="admin-results" data-has-selection={rows.some(row => Boolean(row.selection)) || undefined}>
       <table>
         <caption className="sr-only">نتائج الإدارة</caption>
         <thead>
@@ -72,6 +73,7 @@ export function AdminResultsTable({
                 >
                   <ChevronLeft className="size-4" />
                 </Button>
+                {row.selection}
               </td>
             </tr>
           ))}
