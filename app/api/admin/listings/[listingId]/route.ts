@@ -360,6 +360,7 @@ async function deleteListing(request: Request, context: RouteContext) {
   }
 
   const { listingId } = await context.params;
+  const ifMatch = request.headers.get('If-Match');
   const identity = await prisma.listing.findUnique({
     where: { id: listingId },
     select: { sellerId: true },
@@ -383,6 +384,9 @@ async function deleteListing(request: Request, context: RouteContext) {
     }
 
     await assertStaffMutationAccess(tx, session, 'moderator');
+    if (ifMatch !== null && ifMatch !== `"${existing.updatedAt.toISOString()}"`) {
+      return { response: Response.json({ error: 'listing_changed' }, { status: 412 }) };
+    }
     for (const image of existing.images) await enqueueImageObjectCleanup(tx, {
       imageId: image.id, urls: [image.originalUrl, image.displayUrl, image.thumbnailUrl], preserveForRecovery: true,
     });

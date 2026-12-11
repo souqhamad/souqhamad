@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 import { getListing } from '@/agent/marketplace/repository';
 import { getPublishedListingVideo } from '@/agent/marketplace/listing-video';
 import { hasVerifiedModeratorAccess } from '@/lib/auth/authorization';
-import { getListingPreviewSession } from '@/lib/mobile/page-session';
+import { getAdminRecordPreviewSession } from '@/lib/mobile/page-session';
 import { AuthSessionProvider } from '@/hooks/use-auth-session';
 import { CustomerAppGateway } from '@/components/customer-app-gateway';
 import { AdminListingPreview } from '@/components/admin/customer-record-preview';
@@ -26,7 +26,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function ListingDetailsPage({ params }: PageProps) {
   const { listingId } = await params;
-  const [listing, session] = await Promise.all([getListing(listingId), getListingPreviewSession(listingId)]);
+  const [listing, session] = await Promise.all([getListing(listingId), getAdminRecordPreviewSession('listings', listingId)]);
   if (!listing) notFound();
   if (await hasVerifiedModeratorAccess(session)) {
     const video = listing.status === 'published' ? await getPublishedListingVideo(listingId) : null;

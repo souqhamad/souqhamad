@@ -54,6 +54,7 @@ export function AdminSellerPreview({ seller }: { seller: PublicSellerProfile }) 
     <h1 className="text-xl font-bold">{seller.name}</h1>
     <p className="break-words text-sm">معرف المعلن: {seller.id}</p>
     <h2 className="font-bold">الإعلانات المنشورة ({seller.publishedListingCount})</h2>
+    {seller.publishedListingCount === 0 && <p className="rounded-lg border p-3 text-sm text-muted-foreground">لا توجد إعلانات منشورة لهذا الحساب.</p>}
     <div className="grid gap-2">{seller.listings.map(listing => <Link key={listing.id} href={`/listings/${encodeURIComponent(listing.id)}`} prefetch={false} className="grid gap-2 rounded-lg border p-4 text-sm"><strong>{listing.title || 'إعلان بدون عنوان'}</strong><span><ListingPrice price={listing.price} priceMode={listing.priceMode} /> · {listing.city}</span></Link>)}</div>
   </PreviewFrame>;
 }

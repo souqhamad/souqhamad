@@ -7,6 +7,7 @@ import {
   createConversationForListing,
   getListing,
   getPublicSellerProfile,
+  getSellerProfileForAdministration,
   listPublicMarketplaceListings,
 } from '@/agent/marketplace/repository';
 import { prisma } from '@/lib/db/prisma';
@@ -54,6 +55,22 @@ async function fixture() {
   const cleanup = () => prisma.user.deleteMany({ where: { id: { in: [seller.id, buyer.id] } } });
   return { seller, buyer, listing, feed, detail, create, conversationCount, messageCount, cleanup };
 }
+
+test('PostgreSQL seller administration can preview an existing account with no listings', { timeout: 20_000 }, async t => {
+  if (!localDatabaseEnabled()) return t.skip('Only the disposable loopback PostgreSQL test database is permitted.');
+  const suffix = randomUUID();
+  const id = `google:${suffix}`;
+  try {
+    await prisma.user.create({ data: { id, email: `seller-preview-${suffix}@example.test`, name: 'Empty seller profile' } });
+    const preview = await getSellerProfileForAdministration(id);
+    assert.equal(preview?.name, 'Empty seller profile');
+    assert.equal(preview?.publishedListingCount, 0);
+    assert.deepEqual(preview?.listings, []);
+    assert.equal(await getSellerProfileForAdministration(`${id}-missing`), null);
+  } finally {
+    await prisma.user.deleteMany({ where: { id } });
+  }
+});
 
 test('PostgreSQL active sellers retain public browsing and idempotent conversation creation', { timeout: 20_000 }, async t => {
   if (!localDatabaseEnabled()) return t.skip('Only the disposable loopback PostgreSQL test database is permitted.');
