@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { createSessionCookie } from '@/lib/auth/session';
+import { customer, pagination } from './helpers/admin-presentation-fixture';
 
 test.beforeEach(async ({ page, baseURL }) => {
   expect(['127.0.0.1', 'localhost', '[::1]']).toContain(new URL(baseURL!).hostname);
@@ -72,6 +73,31 @@ test('administrative previews remain browser-accessible and private drafts stay 
   await page.reload();
   await expect(page.locator('[data-customer-gateway-target]')).toHaveAttribute('data-customer-gateway-target', '/sellers/e2e-report-seller');
   await expect(page.locator('[data-admin-record-preview]')).toHaveCount(0);
+});
+
+test('the admin-users link opens a seller with no published listings using a scoped session', async ({ page, baseURL }) => {
+  const seller = { ...customer, id: 'google:123456789012345678901', counts: { ...customer.counts, listings: 0 } };
+  const [name, value] = createSessionCookie({ id: 'preview-admin', email: 'preview-admin@example.test', role: 'admin' }, 'admin').split(';')[0].split('=');
+  await page.context().addCookies([{ name, value, url: baseURL! }]);
+  await page.route('**/api/admin/users?**', route => route.fulfill({ json: { users: [seller], pagination } }));
+
+  await page.goto('/admin/users');
+  await page.getByRole('button', { name: `فتح ${seller.name}`, exact: true }).click();
+  const link = page.getByRole('link', { name: 'عرض صفحة المعلن', exact: true });
+  await expect(link).toHaveAttribute('href', `/sellers/${encodeURIComponent(seller.id)}?source=admin-users`);
+  await link.click();
+  await expect(page).toHaveURL(url => decodeURIComponent(url.pathname) === `/sellers/${seller.id}`);
+  const preview = page.locator('[data-admin-record-preview]');
+  await expect(preview).toBeVisible();
+  await expect(preview.getByText(seller.id, { exact: false })).toBeVisible();
+  await expect(preview.getByText('لا توجد إعلانات منشورة لهذا الحساب.')).toBeVisible();
+  await expect(preview.getByRole('link', { name: 'العودة إلى الإدارة' })).toHaveAttribute('href', '/admin/users');
+  await expect(page.locator('[data-customer-gateway-target]')).toHaveCount(0);
+
+  await page.context().clearCookies();
+  await page.reload();
+  await expect(preview).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText('إعلان اختبار المعرض');
 });
 
 test('administrative image gallery pans a zoomed image with the keyboard and preserves image navigation', async ({ page, baseURL }, info) => {

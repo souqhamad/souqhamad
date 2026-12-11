@@ -177,7 +177,7 @@ export function getCookieValue(request: Request, name: string) {
   }
 }
 
-export function getAuthSession(request: Request, { allowListingPreview = false } = {}) {
+export function getAuthSession(request: Request, { adminPreview }: { adminPreview?: 'listings' | 'sellers' } = {}) {
   const authorization = request.headers.get('authorization') ?? '';
   const bearerPrefix = 'Bearer ';
   const bearerToken = authorization.startsWith(bearerPrefix)
@@ -190,8 +190,9 @@ export function getAuthSession(request: Request, { allowListingPreview = false }
   if (session?.scope !== 'admin') return session;
 
   const { pathname } = new URL(request.url);
+  const previewPath = /^\/(listings|sellers)\/[^/]+$/.exec(pathname);
   const isAdminRequest = adminAuthDestinations.has(pathname) || pathname.startsWith('/api/admin/') ||
-    (allowListingPreview && request.method === 'GET' && /^\/listings\/[^/]+$/.test(pathname)) ||
+    (adminPreview !== undefined && request.method === 'GET' && previewPath?.[1] === adminPreview) ||
     (pathname === '/api/auth/session' && request.headers.get('x-souq-hamad-session-scope') === 'admin');
   return isAdminRequest ? session : null;
 }

@@ -1318,12 +1318,19 @@ export async function getPublicSellerProfile(
   sellerId: string,
   options: { includeListings?: boolean } = {},
 ): Promise<PublicSellerProfile | null> {
-  if (!shouldUseDatabaseStore()) {
-    const publishedListings = memoryStore
-      .listSellerListings(sellerId)
-      .filter((listing) => listing.status === 'published');
+  return readSellerProfile(sellerId, options.includeListings !== false);
+}
 
-    if (publishedListings.length === 0) {
+export async function getSellerProfileForAdministration(sellerId: string): Promise<PublicSellerProfile | null> {
+  return readSellerProfile(sellerId, true, true);
+}
+
+async function readSellerProfile(sellerId: string, includeListings: boolean, adminPreview = false): Promise<PublicSellerProfile | null> {
+  if (!shouldUseDatabaseStore()) {
+    const sellerListings = memoryStore.listSellerListings(sellerId);
+    const publishedListings = sellerListings.filter((listing) => listing.status === 'published');
+
+    if (publishedListings.length === 0 && (!adminPreview || sellerListings.length === 0)) {
       return null;
     }
 
@@ -1338,7 +1345,7 @@ export async function getPublicSellerProfile(
       ratingAverage: ratingStats.ratingAverage,
       ratingCount: ratingStats.ratingCount,
       followerCount: getMemorySellerFollowerCount(sellerId),
-      listings: options.includeListings === false ? [] : publishedListings,
+      listings: includeListings ? publishedListings : [],
     };
   }
 
@@ -1361,7 +1368,7 @@ export async function getPublicSellerProfile(
         deletedAt: true,
       },
     }),
-    options.includeListings === false ? Promise.resolve([]) : prisma.listing.findMany({
+    includeListings ? prisma.listing.findMany({
       where: {
         sellerId,
         status: 'published',
@@ -1374,7 +1381,7 @@ export async function getPublicSellerProfile(
         },
       },
       orderBy: { updatedAt: 'desc' },
-    }),
+    }) : Promise.resolve([]),
     prisma.listing.count({
       where: {
         sellerId,
