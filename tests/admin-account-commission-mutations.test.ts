@@ -75,9 +75,10 @@ test('admin user audit records the locked current profile instead of its stale i
     params: Promise.resolve({ userId: current.id }),
   });
   assert.equal(response.status, 200);
-  assert.deepEqual(audits[0].metadata.previous, { role: 'moderator', phoneNumber: acceptedPhone });
+  assert.deepEqual(audits[0].metadata.previous, { role: 'moderator', phoneNumber: '+9665****' + acceptedPhone.slice(-4) });
   assert.notEqual(audits[0].metadata.previous.phoneNumber, initialPhone);
-  assert.equal(audits[0].metadata.updates.phoneNumber, nextPhone);
+  assert.equal(audits[0].metadata.updates.phoneNumber, '+9665****4455');
+  assert.doesNotMatch(JSON.stringify(audits[0].metadata), /\+9665\d{8}/);
   const saved = (await response.json()).user;
   assert.equal(saved.phoneNumber, nextPhone);
   assert.equal(saved.role, 'moderator', 'a phone edit preserves the current role');

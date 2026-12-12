@@ -99,7 +99,10 @@ export async function GET(request: Request) {
 
   return Response.json(
     {
-      records: records.slice(0, pagination.limit),
+      records: records.slice(0, pagination.limit).map(record => ({
+        ...record, metadata: record.metadata == null ? record.metadata : JSON.parse(JSON.stringify(record.metadata, (key, value) =>
+          key === 'phoneNumber' && typeof value === 'string' ? '••••' : value)),
+      })),
       pagination: {
         ...createPaginationMeta({ page: pagination.page, limit: pagination.limit, hasMore }),
         total,

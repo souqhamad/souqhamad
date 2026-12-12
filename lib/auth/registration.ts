@@ -1,3 +1,4 @@
+import { phoneGateEnabled } from './phone-verification';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Prisma } from '@prisma/client';
@@ -29,6 +30,7 @@ export const accountSecurityAuditWhere = {
   targetType: 'user',
   OR: [
     { action: 'delete_user' },
+    { action: 'update_user', metadata: { path: ['operation'], equals: 'phone_history_access' } },
     { action: 'update_user', metadata: { path: ['updates', 'accountStatus'], equals: 'active' } },
   ],
 } satisfies Prisma.AdminAuditLogWhereInput;
@@ -97,8 +99,11 @@ export async function persistUserRegistration(
     try {
       return await prisma.$transaction(async database => {
         const byEmail = await database.user.findUnique({ where: { email: user.email } });
-        const byIdentity = byEmail?.id === user.id ? byEmail
-          : await database.user.findUnique({ where: { id: user.id } });
+        const replacement = phoneGateEnabled() ? await database.user.findFirst({
+          where: { id: { startsWith: user.id + ':r:' } }, orderBy: { createdAt: 'desc' },
+        }) : null;
+        const byIdentity = replacement ?? (byEmail?.id === user.id ? byEmail
+          : await database.user.findUnique({ where: { id: user.id } }));
         const ids = [...new Set([user.id, byEmail?.id, byIdentity?.id].filter((id): id is string => Boolean(id)))];
         // Match profile, deactivation and conversation writers: acquire the
         // evidence key before UPDATE takes a User row lock (including email).
@@ -144,9 +149,17 @@ export async function persistUserRegistration(
               metadata.operation === selfAccountDeletionOperation &&
               metadata.deletedAt === existing.deletedAt!.toISOString();
           });
-          if (!selfDeleted) throw new Error('ACCOUNT_SOFT_DELETED');
+          if (existing.closedBy === 'admin' || !selfDeleted) throw new Error('ACCOUNT_SOFT_DELETED');
         }
 
+        // A matching email is not a provider subject. Keep an already bound Apple grant,
+        // but never attach a second provider just because the address happens to match.
+        if (phoneGateEnabled() && byEmail && !byEmail.deletedAt && byEmail.id !== byIdentity?.id) {
+          const linked = appleAuthorization && Array.isArray(byEmail.appleAuthorizationTokens) &&
+            byEmail.appleAuthorizationTokens.some(item => item && typeof item === 'object' && !Array.isArray(item) &&
+              item.subject === appleAuthorization.subject && item.clientId === appleAuthorization.clientId);
+          if (!linked || byIdentity) throw new Error('ACCOUNT_IDENTITY_UNAVAILABLE');
+        }
         const existing = byEmail ?? (byIdentity && !byIdentity.deletedAt ? byIdentity : null);
         if (scope === 'admin' && !owner &&
             (!existing || existing.deletedAt || (existing.role !== 'admin' && existing.role !== 'moderator'))) {

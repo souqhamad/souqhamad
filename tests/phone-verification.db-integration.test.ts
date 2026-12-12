@@ -1,0 +1,316 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import test, { type TestContext } from 'node:test';
+import { GET as status, POST as phone } from '@/app/api/account/phone/route';
+import { POST as logout } from '@/app/api/auth/logout/route';
+import { PATCH as profile, DELETE as remove } from '@/app/api/account/profile/route';
+import { POST as create } from '@/app/api/marketplace/listings/route';
+import { GET as preflight } from '@/app/api/marketplace/me/listings/route';
+import { GET as contact } from '@/app/api/marketplace/listings/[listingId]/contact/route';
+import { PATCH as modify, GET as listing } from '@/app/api/marketplace/listings/[listingId]/route';
+import { POST as start } from '@/app/api/marketplace/conversations/route';
+import { POST as send, GET as read } from '@/app/api/marketplace/conversations/[conversationId]/route';
+import { GET as users } from '@/app/api/admin/users/route';
+import { DELETE as disable, PATCH as manage } from '@/app/api/admin/users/[userId]/route';
+import { createSignedSession } from '@/lib/auth/session';
+import { changeInterval, cleanupPhoneVerification } from '@/lib/auth/phone-verification';
+import { persistUserRegistration } from '@/lib/auth/registration';
+import { prisma } from '@/lib/db/prisma';
+
+const enabled = process.env.SMARTSTORE_DB_INTEGRATION === '1';
+const fixturePhone = (suffix: number) => '+9665000000' + String(suffix).padStart(2, '0');
+const otp = '0852';
+const startPath = '/api/marketplace/conversations';
+const postPath = '/api/marketplace/listings';
+const phonePath = '/api/account/phone';
+const data = { imageCount: 0, title: 'Office desk', price: 100, city: 'الرياض', category: 'furniture', description: 'Used desk in good condition' };
+const account = (provider: string, suffix: string) => ({ id: provider + ':' + suffix, email: suffix + '@example.test' });
+async function setup(t: TestContext) {
+  const database = new URL(process.env.DATABASE_URL!);
+  assert.equal(database.host, '127.0.0.1:55432');
+  assert.equal(database.pathname, '/smartstore_codex_test');
+  assert.equal(process.env.SMARTSTORE_MARKETPLACE_STORE, 'database');
+  const suffix = randomUUID();
+  const seller = account('google', suffix);
+  const buyer = account('apple', 'buyer-' + suffix);
+  const owner = account('google', 'owner-' + suffix);
+  const identities = [seller, buyer, owner];
+  const ids = identities.map(user => user.id);
+  const old = { ...process.env };
+  Object.assign(process.env, {
+    SMARTSTORE_PHONE_VERIFICATION: 'true', SMARTSTORE_SMS_SENDING: 'true',
+    SMARTSTORE_ACCOUNT_RETENTION_DAYS: '14', SMARTSTORE_RATE_LIMIT_BACKEND: 'memory',
+    SMARTSTORE_ADMIN_EMAILS: owner.email, AUTH_SECRET: randomBytes(40).toString('hex'),
+    AUTHENTICA_API_KEY: randomBytes(32).toString('hex'),
+    PHONE_INDEX_KEY: randomBytes(32).toString('hex'), PHONE_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
+  });
+  delete process.env.UPSTASH_REDIS_REST_URL;
+  delete process.env.UPSTASH_REDIS_REST_TOKEN;
+  const calls: { template: number; operation: string; destination: string }[] = [];
+  const transport = { status: 200, accepted: true, offline: false, duringVerify: async () => {} };
+  t.mock.method(globalThis, 'fetch', async (url: unknown, init?: RequestInit) => {
+    assert.match(String(url), /^https:\/\/api\.authentica\.sa\/api\/v2\/(send|verify)-otp$/);
+    assert.equal(new Headers(init?.headers).get('X-Authorization'), process.env.AUTHENTICA_API_KEY);
+    assert.equal(init?.redirect, 'error');
+    const payload = JSON.parse(String(init?.body));
+    const sending = String(url).endsWith('send-otp');
+    calls.push({ template: payload.template_id, operation: sending ? 'send' : 'verify', destination: payload.phone });
+    if (transport.offline) throw new DOMException('timeout', 'TimeoutError');
+    if (!sending) await transport.duringVerify();
+    return Response.json(sending ? { success: transport.accepted } : { status: transport.accepted && payload.otp === otp },
+      { status: transport.status });
+  });
+  t.after(async () => {
+    await prisma.notificationDeliveryJob.deleteMany({ where: { payload: { path: ['userId'], equals: seller.id } } });
+    await prisma.phoneVerification.deleteMany({ where: { userId: { in: ids } } });
+    await prisma.user.deleteMany({ where: { OR: [{ id: { in: ids } }, ...ids.map(id => ({ id: { startsWith: id + ':r:' } }))] } });
+    await prisma.adminAuditLog.deleteMany({ where: { targetId: { in: ids } } });
+    for (const name of Object.keys(process.env)) if (!(name in old)) delete process.env[name];
+    Object.assign(process.env, old);
+  });
+  await prisma.user.createMany({ data: identities.map(user => ({ ...user, phoneNumber: fixturePhone(1) })) });
+  const [a, b, admin] = identities.map(user => createSignedSession(user));
+  const req = (token: string, path: string, body?: unknown, method = body ? 'POST' : 'GET') =>
+    new Request('http://localhost' + path, { method, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined });
+  const post = (token: string, body: object) => phone(req(token, phonePath, body));
+  const requestCode = async (token: string, number: string) => {
+    const response = await post(token, { action: 'send', phone: number });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('cache-control')!, /no-store/);
+    return (await response.json()).attemptId as string;
+  };
+  const verify = (token: string, attemptId: string, code = otp) => post(token, { action: 'verify', attemptId, otp: code });
+  const check = async (token: string) => (await status(req(token, phonePath))).json();
+  const get = () => prisma.user.findUniqueOrThrow({ where: { id: seller.id } });
+  const ctx = { params: Promise.resolve({ userId: seller.id }) };
+  return { admin, a, b, buyer, seller, calls, check, transport, req, post, requestCode, verify, get, ctx };
+}
+const config = { skip: !enabled, timeout: 45000 };
+test.after(async () => { if (enabled) await prisma.$disconnect(); });
+
+test('PostgreSQL phone guard denies unverified direct writes and contact without hiding history', config, async t => {
+  const { a, b, seller, buyer, req, check, post, calls, requestCode, verify } = await setup(t);
+  const saved = await prisma.listing.create({ data: { sellerId: seller.id, title: 'listing', category: 'other', status: 'published' } });
+  const draft = await prisma.listing.create({ data: { sellerId: seller.id, title: 'draft', category: 'other', status: 'draft' } });
+  const conversation = await prisma.conversation.create({ data: { buyerId: buyer.id, sellerId: seller.id, listingId: saved.id } });
+  const path = postPath + '/' + saved.id;
+  const ctx = { params: Promise.resolve({ listingId: saved.id }) };
+  const chat = { params: Promise.resolve({ conversationId: conversation.id }) };
+  const chatPath = startPath + '/' + conversation.id;
+  await prisma.conversationMessage.create({ data: { conversationId: conversation.id, senderId: seller.id,
+    body: 'official_contact_share', type: 'contact_share', metadata: { phoneNumber: fixturePhone(1) } } });
+  for (const token of [a, b]) {
+    assert.equal((await check(token)).verified, false);
+    for (const action of ['save_draft', 'publish']) {
+      assert.equal((await create(req(token, postPath, { ...data, action }))).status, 403);
+    }
+    for (const check of ['checkCreation', 'checkPublication']) {
+      assert.equal((await preflight(req(token, '/api/marketplace/me/listings?' + check + '=1'))).status, 403);
+    }
+  }
+  assert.equal((await modify(req(a, postPath + '/' + draft.id, { action: 'publish' }, 'PATCH'),
+    { params: Promise.resolve({ listingId: draft.id }) })).status, 403);
+  const denied = await contact(req(b, path + '/contact'), ctx);
+  assert.equal(denied.status, 403);
+  assert.equal((await denied.text()).includes(fixturePhone(1)), false);
+  assert.equal((await start(req(b, startPath, { listingId: saved.id }))).status, 403);
+  for (const body of [{ body: 'hello' }, { action: 'share_contact' }]) assert.equal((await send(req(a, chatPath, body), chat)).status, 403);
+  const response = await read(req(b, chatPath), chat);
+  assert.equal(response.status, 200);
+  assert.equal((await response.text()).includes(fixturePhone(1)), false);
+  assert.equal(await prisma.listing.count({ where: { sellerId: seller.id } }), 2);
+  assert.equal(await prisma.conversationMessage.count({ where: { conversationId: conversation.id } }), 1);
+  assert.equal((await profile(req(a, '/api/account/profile', { phoneNumber: fixturePhone(8) }, 'PATCH'))).status, 403);
+  for (const value of ['+971500000001', '+201000000001', '+15550000001', '0111111111', '+9660500000001', '50000000', '+966966500000001']) {
+    assert.equal((await post(a, { action: 'send', phone: value })).status, 400);
+  }
+  assert.equal((await post(a, { action: 'send', phone: fixturePhone(1), template_id: 15 })).status, 400);
+  assert.equal((await post(a, { action: 'send', phone: fixturePhone(1), countryCode: '+971' })).status, 400);
+  assert.equal(calls.length, 0);
+  assert.equal((await verify(b, await requestCode(b, fixturePhone(2)))).status, 200);
+  assert.equal((await (await contact(req(b, path + '/contact'), ctx)).json()).phoneNumber, null);
+  assert.equal((await verify(a, await requestCode(a, '٥٠٠٠٠٠٠٠١'))).status, 200);
+  assert.equal((await (await contact(req(b, path + '/contact'), ctx)).json()).phoneNumber, fixturePhone(1));
+  assert.equal((await start(req(b, startPath, { listingId: saved.id }))).status, 200);
+  assert.equal((await send(req(a, chatPath, { action: 'share_contact' }), chat)).status, 201);
+  assert.equal((await send(req(b, chatPath, { body: 'السلام عليكم' }), chat)).status, 201);
+  assert.equal((await preflight(req(a, '/api/marketplace/me/listings?checkCreation=1'))).status, 204);
+  assert.equal((await create(req(b, postPath, { ...data, action: 'save_draft' }))).status, 201);
+  assert.equal((await create(req(b, postPath, { ...data, action: 'save_draft' }))).status, 409);
+  assert.equal((await create(req(b, postPath, { ...data, action: 'publish' }))).status, 201);
+  assert.equal(calls.length, 4);
+});
+
+test('PostgreSQL C01 C02 C04 C05 one session owns each OTP and one atomic verification wins', config, async t => {
+  const { a, b, req, seller, buyer, post, verify, check, calls, requestCode } = await setup(t);
+  const sends = await Promise.all([a, a, b].map(token => post(token, { action: 'send', phone: fixturePhone(3) })));
+  assert.equal(sends.filter(response => response.ok).length, 1);
+  assert.equal(calls.length, 1);
+  const winner = sends.findIndex(response => response.ok) === 2 ? b : a;
+  const { attemptId } = await sends.find(response => response.ok)!.json();
+  assert.equal((await check(winner)).verified, false);
+  assert.equal((await verify(winner === b ? a : b, attemptId)).status, 422);
+  assert.equal((await post(winner, { action: 'verify', attemptId, phone: fixturePhone(5), otp })).status, 400);
+  const results = await Promise.all([verify(winner, attemptId), verify(winner, attemptId)]);
+  assert.equal(results.filter(result => result.ok).length, 1);
+  assert.equal((await verify(winner, attemptId)).status, 422);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].template, 11);
+  assert.equal(calls[0].destination, calls[1].destination);
+  assert.equal((await check(winner)).verified, true);
+  assert.equal(await prisma.user.count({ where: { verifiedPhoneHash: { not: null }, id: { in: [seller.id, buyer.id] } } }), 1);
+  const other = winner === a ? b : a;
+  const pending = await requestCode(other, fixturePhone(4));
+  assert.equal((await logout(req(other, '/api/auth/logout', undefined, 'POST'))).status, 204);
+  assert.ok(!(await verify(other, pending)).ok);
+});
+
+test('PostgreSQL C03 C11 C15 phone change waits 720 hours and retains the prior contact until commit', config, async t => {
+  const { a, b, admin, req, ctx, seller, get, post, verify, requestCode, calls, transport } = await setup(t);
+  const saved = await prisma.listing.create({ data: { sellerId: seller.id, category: 'other', status: 'published' } });
+  const readNumber = async () => (await (await contact(req(b, postPath + '/' + saved.id + '/contact'), {
+    params: Promise.resolve({ listingId: saved.id }),
+  })).json()).phoneNumber;
+  assert.equal((await verify(b, await requestCode(b, fixturePhone(13)))).status, 200);
+  assert.equal((await verify(a, await requestCode(a, fixturePhone(5)))).status, 200);
+  const age = async (ms: number) => {
+    await prisma.phoneChallenge.deleteMany({ where: { userId: seller.id } });
+    await prisma.user.update({ where: { id: seller.id }, data: { phoneVerifiedAt: new Date(Date.now() - ms) } });
+  };
+  await age(changeInterval - 60000);
+  assert.equal((await post(a, { action: 'send', phone: fixturePhone(6) })).status, 409);
+  await age(changeInterval);
+  const first = await requestCode(a, fixturePhone(6));
+  assert.equal(calls.at(-1)?.template, 15);
+  assert.equal((await verify(a, first, '1111')).status, 422);
+  assert.equal((await get()).phoneNumber, fixturePhone(5));
+  const readDuring: string[] = [];
+  transport.duringVerify = async () => { readDuring.push(await readNumber()); };
+  const results = await Promise.all([verify(a, first), verify(a, first),
+    manage(req(admin, '/api/admin/users/' + seller.id, { phoneNumber: fixturePhone(9) }, 'PATCH'), ctx)]);
+  assert.equal(results.filter(row => row.ok).length, 1);
+  assert.equal(results[2].status, 409);
+  assert.equal((await get()).phoneNumber, fixturePhone(6));
+  assert.deepEqual(readDuring, [fixturePhone(5)]);
+  assert.equal(await readNumber(), fixturePhone(6));
+  const jobs = await prisma.notificationDeliveryJob.findMany({ where: { kind: 'phone-changed',
+    payload: { path: ['userId'], equals: seller.id } } });
+  assert.equal(jobs.length, 1);
+  assert.deepEqual(jobs[0].payload, { userId: seller.id });
+  assert.equal(await prisma.phoneVerification.count({ where: { userId: seller.id } }), 2);
+  await prisma.phoneVerification.updateMany({ where: { userId: seller.id, retireAt: { not: null } }, data: { retireAt: new Date(0) } });
+  await cleanupPhoneVerification();
+  assert.equal(await prisma.phoneVerification.count({ where: { userId: seller.id } }), 1);
+  assert.equal(await readNumber(), fixturePhone(6));
+});
+
+test('PostgreSQL C06 deletion during vendor verification never restores access', config, async t => {
+  const { a, req, verify, requestCode, transport, seller } = await setup(t);
+  const attempt = await requestCode(a, fixturePhone(7));
+  transport.duringVerify = async () => { assert.equal((await remove(req(a, '/api/account/profile', undefined, 'DELETE'))).status, 200); };
+  assert.ok(!(await verify(a, attempt)).ok);
+  assert.equal(await prisma.phoneVerification.count({ where: { userId: seller.id } }), 0);
+});
+
+test('PostgreSQL retains unreported listing and audited SMS proof on self deletion without inheriting it', config, async t => {
+  const { a, admin, seller, req, requestCode, verify, ctx, get } = await setup(t);
+  assert.equal((await verify(a, await requestCode(a, fixturePhone(8)))).status, 200);
+  const saved = await prisma.listing.create({ data: { sellerId: seller.id, category: 'other', title: 'archived fixture', status: 'published' } });
+  const target = { params: Promise.resolve({ listingId: saved.id }) };
+  const [x, y] = await Promise.all([1, 2].map(() => remove(req(a, '/api/account/profile', undefined, 'DELETE'))));
+  assert.equal(x.status, 200);
+  assert.equal(y.status, 200);
+  const user = await get();
+  assert.equal(user.closedBy, 'self');
+  assert.ok(user.archiveUntil);
+  assert.equal(user.phoneNumber, null);
+  assert.equal((await listing(req('', postPath + '/' + saved.id), target)).status, 404);
+  assert.equal((await prisma.listing.findUniqueOrThrow({ where: { id: saved.id } })).status, 'deleted');
+  const adminPath = '/api/admin/users/' + seller.id;
+  const masked = await users(req(admin, '/api/admin/users?includeDeleted=1&query=' + encodeURIComponent(seller.id)));
+  assert.equal(masked.status, 200);
+  const content = await masked.text();
+  assert.equal(content.includes(fixturePhone(8)), false);
+  const proof = JSON.parse(content).users[0].phoneHistory[0];
+  assert.ok(proof.maskedPhone.includes('****'));
+  const review = { revealVerification: proof.id, reason: 'مراجعة الإثبات المحفوظ' };
+  assert.equal((await manage(req(a, adminPath, review, 'PATCH'), ctx)).status, 403);
+  const access = await manage(req(admin, adminPath, review, 'PATCH'), ctx);
+  assert.equal(access.status, 200);
+  assert.equal((await access.json()).phone, fixturePhone(8));
+  assert.equal(await prisma.adminAuditLog.count({ where: { targetId: seller.id, metadata: { path: ['operation'], equals: 'phone_history_access' } } }), 1);
+  assert.equal((await disable(req(admin, adminPath + '?mode=permanent', { reason: review.reason }, 'DELETE'), ctx)).status, 409);
+  const [returned, second] = await Promise.all([persistUserRegistration(req(a, '/'), seller), persistUserRegistration(req(a, '/'), seller)]);
+  assert.equal(returned.id, second.id);
+  assert.notEqual(returned.id, seller.id);
+  assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: returned.id } })).phoneVerifiedAt, null);
+});
+
+test('PostgreSQL administrative disable invalidates sessions and blocks OAuth re-entry', config, async t => {
+  const { a, seller, admin, ctx, req, get } = await setup(t);
+  const adminPath = '/api/admin/users/' + seller.id;
+  const reason = 'مراجعة تعطيل الحساب';
+  assert.equal((await disable(req(admin, adminPath + '?mode=soft', { reason }, 'DELETE'), ctx)).status, 200);
+  assert.equal((await get()).closedBy, 'admin');
+  assert.equal((await status(req(a, phonePath))).status, 401);
+  for (const identity of [seller, { ...seller, id: 'apple:' + seller.id }, { ...seller, email: 'other-' + seller.email }]) {
+    await assert.rejects(persistUserRegistration(req(a, '/'), identity), /ACCOUNT_SOFT_DELETED/);
+  }
+  assert.equal((await manage(req(admin, adminPath, { accountStatus: 'active', reason }, 'PATCH'), ctx)).status, 200);
+  assert.equal((await status(req(a, phonePath))).status, 401);
+});
+
+test('PostgreSQL provider errors, expiry, guessing and unavailable networks fail closed', config, async t => {
+  const { a, b, buyer, post, transport, requestCode, verify, check, calls } = await setup(t);
+  transport.status = 429;
+  assert.equal((await post(a, { action: 'send', phone: fixturePhone(9) })).status, 429);
+  assert.equal((await check(a)).verified, false);
+  transport.status = 200;
+  const attempt = await requestCode(b, fixturePhone(10));
+  for (let i = 0; i < 3; i++) assert.equal((await verify(b, attempt, '1111')).status, 422);
+  assert.equal((await verify(b, attempt)).status, 422);
+  assert.equal(calls.length, 5);
+  await prisma.phoneChallenge.deleteMany({ where: { userId: buyer.id } });
+  const next = await requestCode(b, fixturePhone(11));
+  await prisma.phoneChallenge.updateMany({ where: { userId: buyer.id }, data: { expiresAt: new Date(0) } });
+  assert.equal((await verify(b, next)).status, 422);
+  transport.offline = true;
+  assert.equal((await post(b, { action: 'send', phone: fixturePhone(12) })).status, 503);
+  assert.equal((await check(b)).verified, false);
+});
+
+for (const operation of ['C07 administrative disable', 'C08 self deletion']) {
+  test('PostgreSQL ' + operation + ' races publication and denies stale attempts', config, async t => {
+    const { a, verify, requestCode, admin, ctx, req, seller, get } = await setup(t);
+    assert.equal((await verify(a, await requestCode(a, fixturePhone(15)))).status, 200);
+    const publish = () => create(req(a, postPath, { ...data, action: 'publish' }));
+    const administrative = operation.startsWith('C07');
+    const [submission, closure] = await Promise.all([publish(), administrative
+      ? disable(req(admin, '/api/admin/users/' + seller.id + '?mode=soft', { reason: 'مراجعة إدارية للحساب' }, 'DELETE'), ctx)
+      : remove(req(a, '/api/account/profile', undefined, 'DELETE'))]);
+    assert.equal(closure.status, 200);
+    assert.ok([201, 401, 403, 409].includes(submission.status), String(submission.status));
+    assert.ok((await get()).deletedAt);
+    assert.equal(await prisma.listing.count({ where: { sellerId: seller.id, status: 'published', seller: { deletedAt: null } } }), 0);
+    assert.equal(await prisma.listing.count({ where: { sellerId: seller.id } }), submission.ok ? 1 : 0);
+    assert.ok([401, 403].includes((await publish()).status));
+  });
+}
+
+test('PostgreSQL OTP limits concurrent retries, rejects a second session and fails closed on configuration loss', config, async t => {
+  const { a, b, seller, post, requestCode, verify, calls, check } = await setup(t);
+  const pending = await requestCode(a, fixturePhone(16));
+  assert.equal((await verify(createSignedSession(seller), pending)).status, 422);
+  const failures = await Promise.all(Array.from({ length: 16 }, () =>
+    post(a, { action: 'send', phone: fixturePhone(16) })));
+  assert.ok(failures.every(result => result.status === 409 || result.status === 429));
+  assert.ok(failures.some(result => result.status === 429));
+  assert.equal(calls.length, 1);
+  process.env.SMARTSTORE_SMS_SENDING = 'false';
+  assert.equal((await post(b, { action: 'send', phone: fixturePhone(17) })).status, 503);
+  delete process.env.AUTHENTICA_API_KEY;
+  assert.equal((await verify(a, pending)).status, 503);
+  assert.equal((await check(a)).verified, false);
+  assert.equal(calls.length, 1);
+});

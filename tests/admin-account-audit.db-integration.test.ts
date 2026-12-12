@@ -52,8 +52,9 @@ test('PostgreSQL administrative user audit captures a profile committed after th
   assert.equal(saved.role, 'moderator');
   const audit = await prisma.adminAuditLog.findFirstOrThrow({ where: { adminId: owner.id, targetId: customer.id, action: 'update_user' } });
   const metadata = audit.metadata as { previous: { role: string; phoneNumber: string }; updates: { phoneNumber: string } };
-  assert.deepEqual(metadata.previous, { role: 'moderator', phoneNumber: '+966502223344' });
-  assert.equal(metadata.updates.phoneNumber, '+966503334455');
+  assert.deepEqual(metadata.previous, { role: 'moderator', phoneNumber: '+9665****3344' });
+  assert.equal(metadata.updates.phoneNumber, '+9665****4455');
+  assert.doesNotMatch(JSON.stringify(metadata), /\+9665\d{8}/);
 });
 
 test.after(async () => { await prisma.$disconnect(); });

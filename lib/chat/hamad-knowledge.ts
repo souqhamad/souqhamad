@@ -6,7 +6,9 @@ export function readHamadKnowledge(topic: (typeof platformHelpTopics)[number], s
   return {
     source_id: 'platform:' + topic,
     content: {
-      source, relatedPolicies, catalog: catalogRules ? catalog?.map(({ id, label }) => ({ id, label })) : undefined,
+      source,
+      ...(topic === 'phone_verification' ? { inlineOnly: true, actionAvailable: false } : {}),
+      relatedPolicies, catalog: catalogRules ? catalog?.map(({ id, label }) => ({ id, label })) : undefined,
       catalogRules, configuredLimits,
     },
   };

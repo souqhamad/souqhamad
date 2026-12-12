@@ -113,6 +113,7 @@ async function checkRedisRateLimit(input: Required<RateLimitInput>) {
 
   const results = (await response.json()) as Array<{ result?: unknown }>;
   const count = Number(results[0]?.result);
+  if (!Number.isSafeInteger(count) || count < 1 || results[1]?.result !== 1) throw new Error('Invalid limiter response');
 
   if (Number.isFinite(count) && count > input.maxRequests) {
     const nextWindowAt = (windowId + 1) * input.windowMs;
@@ -123,7 +124,8 @@ async function checkRedisRateLimit(input: Required<RateLimitInput>) {
   return null;
 }
 
-export async function checkRateLimit(input: RateLimitInput) {
+export async function checkRateLimit(input: RateLimitInput, requireDistributed = false) {
+  if (requireDistributed && !getRedisConfig()) throw new Error('Shared limiter unavailable');
   const normalizedInput: Required<RateLimitInput> = {
     namespace: input.namespace,
     clientId: input.clientId,
@@ -139,6 +141,7 @@ export async function checkRateLimit(input: RateLimitInput) {
         return retryAfterSeconds;
       }
     } catch (error) {
+      if (requireDistributed) throw new Error('Shared limiter unavailable');
       const errorName = error instanceof Error ? error.name : 'UnknownError';
       console.warn(
         `[rate_limit] namespace=${normalizedInput.namespace} redis_failure=${errorName}`,

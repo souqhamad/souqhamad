@@ -3,7 +3,7 @@ import { after } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 
-type Kind = 'listing-published' | 'listing-follow' | 'conversation-message';
+type Kind = 'phone-changed' | 'listing-published' | 'listing-follow' | 'conversation-message';
 type Payload = { listingId?: string; userId?: string; messageId?: string; source?: string };
 const leaseMs = 120_000;
 const maximumAttempts = 8;

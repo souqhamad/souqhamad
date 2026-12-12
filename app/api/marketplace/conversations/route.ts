@@ -1,3 +1,4 @@
+import { phoneDenial, phoneErrorResponse } from '@/lib/auth/phone-verification';
 import { z } from 'zod';
 
 import { createConversationForListing } from '@/agent/marketplace/repository';
@@ -63,6 +64,8 @@ export async function POST(request: Request) {
     );
   }
 
+  const denial = await phoneDenial(session.user);
+  if (denial) return denial;
   const idempotency = await reserveIdempotencyKey(request, {
     namespace: 'conversation_create',
     actorKey: `${session.user.id}:${parsed.data.listingId}`,
@@ -75,7 +78,13 @@ export async function POST(request: Request) {
   const result = await createConversationForListing(
     parsed.data.listingId,
     session.user,
-  );
+  ).catch(async (error: unknown) => {
+    await idempotency?.abandon();
+    const response = phoneErrorResponse(error);
+    if (response) return response;
+    throw error;
+  });
+  if (result instanceof Response) return result;
 
   if (result.status === 'not_found') {
     const responseBody = { error: 'listing_not_found_or_unavailable' };

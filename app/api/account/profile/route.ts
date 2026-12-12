@@ -1,3 +1,5 @@
+import { phoneGateEnabled, retentionDeadline } from '@/lib/auth/phone-verification';
+import { isSessionVersionCurrent } from '@/lib/auth/session';
 import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { hasProtectedUserEvidence, lockUserEvidenceEntities, withEvidenceProtection } from '@/agent/marketplace/evidence';
@@ -109,7 +111,7 @@ export async function PATCH(request: Request) {
     phoneNumber?: unknown;
     picture?: unknown;
   } | null;
-  const phoneValidation = normalizeContactPhoneNumber(body?.phoneNumber);
+  const phoneValidation = normalizeContactPhoneNumber(body?.phoneNumber === undefined && phoneGateEnabled() ? '' : body?.phoneNumber);
   const displayName = normalizeProfileDisplayName(body?.displayName);
   const picture = normalizeProfilePictureUrl(body?.picture);
 
@@ -155,14 +157,18 @@ export async function PATCH(request: Request) {
 
   const now = new Date();
   const profileData = {
-    phoneNumber: phoneValidation.phoneNumber,
-    phoneUpdatedAt: phoneValidation.phoneNumber ? now : null,
+    ...(!phoneGateEnabled() ? {
+      phoneNumber: phoneValidation.phoneNumber,
+      phoneUpdatedAt: phoneValidation.phoneNumber ? now : null,
+    } : {}),
     ...(displayName !== undefined ? { name: displayName } : {}),
     ...(picture !== undefined ? { picture } : {}),
   };
   const result = await prisma.$transaction(async tx => {
     const current = await lockActiveProfileUser(tx, session.user.id);
-    if (!current) return { error: 'auth_required' } as const;
+    if (!current || !isSessionVersionCurrent(session, current)) return { error: 'auth_required' } as const;
+    if ((phoneGateEnabled() || current.phoneVerifiedAt) && body?.phoneNumber !== undefined &&
+        phoneValidation.phoneNumber !== current.phoneNumber) return { error: 'phone_verification_required' } as const;
     // Existing provider/legacy references may be retained. New first-party
     // references must belong to the authenticated account, never an email match.
     if (typeof picture === 'string' && picture !== current.picture &&
@@ -173,7 +179,7 @@ export async function PATCH(request: Request) {
   });
   if ('error' in result) {
     return NextResponse.json({ error: result.error }, {
-      status: result.error === 'auth_required' ? 401 : 400,
+      status: result.error === 'auth_required' ? 401 : result.error === 'phone_verification_required' ? 403 : 400,
       headers: noStoreHeaders,
     });
   }
@@ -258,7 +264,7 @@ async function deleteProfile(request: Request) {
         // Keep that order here, then re-read both account and ledger under lock.
         await tx.$executeRaw`SELECT id FROM "Listing" WHERE "sellerId" = ${userId} ORDER BY id FOR UPDATE`;
         const current = await lockActiveProfileUser(tx, userId);
-        if (!current) return;
+        if (!current || !isSessionVersionCurrent(session, current)) return;
         if (JSON.stringify(current.appleAuthorizationTokens ?? null) !== authorizationSnapshot) throw new Error('apple_authorization_changed');
         const email = await getRegistrationIdentityEmail(tx, current);
         const deletedAt = new Date();
@@ -268,7 +274,11 @@ async function deleteProfile(request: Request) {
         ]);
         // Paid and waived records are financial history too. No self-service
         // deletion may cascade away an existing commission or its sold listing.
-        const retained = protectedEvidence || Boolean(financialRecord);
+        const archive = (phoneGateEnabled() || !!current.phoneVerifiedAt) && Boolean(
+          current.phoneVerifiedAt || await tx.listing.count({ where: { sellerId: userId } }) ||
+          await tx.conversation.count({ where: { OR: [{ sellerId: userId }, { buyerId: userId }] } }));
+        const archiveUntil = archive ? retentionDeadline(deletedAt) : null;
+        const retained = archive || protectedEvidence || Boolean(financialRecord);
         await tx.adminAuditLog.create({ data: {
           adminId: null, action: 'delete_user', targetType: 'user', targetId: userId,
           metadata: {
@@ -278,7 +288,14 @@ async function deleteProfile(request: Request) {
           },
         } });
         if (retained) {
-          await tx.user.update({ where: { id: userId }, data: { deletedAt, appleAuthorizationTokens: Prisma.DbNull } });
+          if (archiveUntil) {
+            await tx.phoneVerification.updateMany({ where: { userId, retireAt: null }, data: { retireAt: archiveUntil } });
+            await tx.phoneChallenge.updateMany({ where: { userId }, data: { state: 'cancelled', sealedPhone: '' } });
+          }
+          await tx.user.update({ where: { id: userId }, data: {
+            deletedAt, ...(archive ? { closedBy: 'self', archiveUntil } : {}), appleAuthorizationTokens: Prisma.DbNull,
+            ...(archiveUntil ? { phoneNumber: null, verifiedPhoneHash: null, phoneVerifiedAt: null, chatUsage: {} } : {}),
+          } });
           await tx.listing.updateMany({ where: { sellerId: userId, status: { not: 'deleted' } }, data: { status: 'deleted' } });
           await tx.conversation.updateMany({ where: { OR: [{ sellerId: userId }, { buyerId: userId }] }, data: { status: 'closed' } });
           await tx.pushSubscription.deleteMany({ where: { userId } });

@@ -1,3 +1,6 @@
+import { maskPhone, openPhone, phoneGateEnabled, retentionDeadline } from '@/lib/auth/phone-verification';
+import { hasProtectedUserEvidence } from '@/agent/marketplace/evidence';
+import { isPlatformOwner } from '@/lib/auth/authorization';
 import { assertStaffMutationAccess, withStaffMutationProtection } from '@/lib/auth/staff-mutation';
 import { z } from 'zod';
 import { lockUserEvidenceEntities, withEvidenceProtection } from '@/agent/marketplace/evidence';
@@ -17,7 +20,9 @@ import { prisma } from '@/lib/db/prisma';
 export const dynamic = 'force-dynamic';
 
 const maxAdminUserUpdateBytes = 2 * 1024;
+const reviewReason = z.string().trim().min(5).max(200).regex(/^[^\d٠-٩۰-۹]+$/u);
 const adminUserUpdateSchema = z.object({
+  reason: reviewReason.optional(),
   role: z.enum(['user', 'moderator', 'admin']).optional(),
   phoneNumber: z.unknown().optional(),
   accountStatus: z.literal('active').optional(),
@@ -95,7 +100,8 @@ function mapUpdatedUser(user: {
     email: user.email,
     name: user.name ?? undefined,
     picture: user.picture ?? undefined,
-        phoneNumber: user.phoneNumber ?? undefined,
+        phoneNumber: phoneGateEnabled() ? maskPhone(user.phoneNumber) : user.phoneNumber ?? undefined,
+        ...(phoneGateEnabled() ? { phoneManaged: true } : {}),
     phoneUpdatedAt: user.phoneUpdatedAt?.toISOString() ?? undefined,
     role: isConfiguredAdminEmail(user.email) ? 'owner' : user.role,
     deletedAt: user.deletedAt?.toISOString() ?? undefined,
@@ -160,6 +166,24 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
     return Response.json({ error: 'invalid_json' }, { status: 400 });
   }
 
+  if (phoneGateEnabled() && payload && typeof payload === 'object' && 'revealVerification' in payload) {
+    if (!isPlatformOwner(session)) return Response.json({ error: 'owner_required' }, { status: 403, headers: noStoreHeaders });
+    const input = z.object({ revealVerification: z.string().cuid(), reason: reviewReason }).strict().safeParse(payload);
+    if (!input.success) return Response.json({ error: 'review_reason_required' }, { status: 400, headers: noStoreHeaders });
+    const { userId } = await context.params;
+    return prisma.$transaction(async tx => {
+      await assertStaffMutationAccess(tx, session, 'owner');
+      const row = await tx.phoneVerification.findFirst({ where: {
+        id: input.data.revealVerification, userId, OR: [{ retireAt: null }, { retireAt: { gt: new Date() } }],
+      } });
+      if (!row) return Response.json({ error: 'unavailable' }, { status: 404, headers: noStoreHeaders });
+      await tx.adminAuditLog.create({ data: {
+        adminId: session.user.id, action: 'update_user', targetType: 'user', targetId: userId,
+        metadata: { operation: 'phone_history_access', verificationId: row.id, reason: input.data.reason },
+      } });
+      return Response.json({ phone: openPhone(row.sealedPhone, userId + ':' + row.verifiedAt.toISOString()) }, { headers: noStoreHeaders });
+    });
+  }
   const parsed = adminUserUpdateSchema.safeParse(payload);
 
   if (!parsed.success) {
@@ -187,6 +211,9 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
     );
   }
 
+  if (phoneGateEnabled() && parsed.data.accountStatus && !parsed.data.reason) {
+    return Response.json({ error: 'review_reason_required' }, { status: 400, headers: noStoreHeaders });
+  }
   const hasOwnerLevelAdminAccess = await hasVerifiedAdminAccess(session);
 
   if (parsed.data.role !== undefined && !hasOwnerLevelAdminAccess) {
@@ -254,9 +281,14 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
     await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${userId} FOR UPDATE`;
     const previous = await tx.user.findUnique({
       where: { id: userId },
-      select: { role: true, phoneNumber: true },
+      select: { role: true, phoneNumber: true, phoneVerifiedAt: true, closedBy: true },
     });
     if (!previous) return null;
+    if ((phoneValidation && (phoneGateEnabled() || previous.phoneVerifiedAt)) ||
+        (parsed.data.accountStatus && previous.closedBy === 'self')) {
+      return Response.json({ error: 'protected_account', message: 'لا يمكن تغيير بيانات التوثيق أو استعادة حساب محذوف ذاتيًا.' },
+        { status: 409, headers: noStoreHeaders });
+    }
     await assertStaffMutationAccess(tx, session, 'admin');
     await tx.user.update({
       where: { id: userId },
@@ -268,6 +300,7 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
             ? now
             : null
           : undefined,
+        ...(parsed.data.accountStatus ? { closedBy: null, archiveUntil: null } : {}),
         deletedAt:
           parsed.data.accountStatus === 'active' ? null : undefined,
       },
@@ -280,14 +313,14 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
         targetType: 'user',
         targetId: userId,
         metadata: {
-          operation: 'admin_user_update',
+          operation: 'admin_user_update', reason: parsed.data.reason,
           previous: {
             role: previous.role,
-            phoneNumber: previous.phoneNumber,
+            phoneNumber: maskPhone(previous.phoneNumber),
           },
           updates: {
             role: parsed.data.role,
-            phoneNumber: phoneValidation?.phoneNumber,
+            phoneNumber: maskPhone(phoneValidation?.phoneNumber ?? null),
             accountStatus: parsed.data.accountStatus,
           },
         },
@@ -326,6 +359,7 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
     });
   });
 
+  if (updated instanceof Response) return updated;
   if (!updated) {
     return Response.json({ error: 'user_not_found' }, { status: 404, headers: noStoreHeaders });
   }
@@ -446,6 +480,13 @@ async function deleteUser(request: Request, context: RouteContext) {
   }
 
   const deleteMode = requestedMode;
+  let reason: string | undefined;
+  if (phoneGateEnabled()) {
+    if (await rejectOversizedRequest(request, maxAdminUserUpdateBytes)) return Response.json({ error: 'too_large' }, { status: 413 });
+    const input = z.object({ reason: reviewReason }).strict().safeParse(await request.json().catch(() => null));
+    if (!input.success) return Response.json({ error: 'review_reason_required' }, { status: 400 });
+    reason = input.data.reason;
+  }
   let removedPicture = existing.picture;
   let storedListingImages = existing.listings.flatMap(
     (listing) => listing.images,
@@ -456,7 +497,7 @@ async function deleteUser(request: Request, context: RouteContext) {
     await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${existing.id} FOR UPDATE`;
     const current = await tx.user.findUnique({
       where: { id: existing.id },
-      select: { deletedAt: true, picture: true, listings: { select: { images: true } } },
+      select: { deletedAt: true, closedBy: true, archiveUntil: true, phoneVerifiedAt: true, picture: true, listings: { select: { images: true } } },
     });
     if (!current) {
       return Response.json({ error: 'user_not_found' }, { status: 404, headers: noStoreHeaders });
@@ -470,6 +511,16 @@ async function deleteUser(request: Request, context: RouteContext) {
         message: 'The account must be disabled before permanent deletion.',
       }, { status: 409, headers: noStoreHeaders });
     }
+    if (deleteMode === 'soft' && current.closedBy === 'self' && (current.archiveUntil || phoneGateEnabled())) {
+      return Response.json({ error: 'account_archived' }, { status: 409 });
+    }
+    if (deleteMode === 'permanent' && (phoneGateEnabled() || current.archiveUntil || current.phoneVerifiedAt)) {
+      if ((current.archiveUntil && current.archiveUntil > new Date()) || await hasProtectedUserEvidence(existing.id, tx) ||
+          await tx.commission.count({ where: { sellerId: existing.id } })) {
+        return Response.json({ error: 'retention_active', message: 'الحساب محفوظ للمراجعة أو لوجود التزامات مالية.' }, { status: 409 });
+      }
+      await tx.phoneVerification.deleteMany({ where: { userId: existing.id } });
+    }
     await tx.adminAuditLog.create({
       data: {
         adminId: session.user.id,
@@ -477,7 +528,7 @@ async function deleteUser(request: Request, context: RouteContext) {
         targetType: 'user',
         targetId: existing.id,
         metadata: {
-          operation: 'admin_user_delete',
+          operation: 'admin_user_delete', reason,
           mode: deleteMode,
           email: identityEmail,
           role: existing.role,
@@ -500,9 +551,11 @@ async function deleteUser(request: Request, context: RouteContext) {
       return;
     }
 
+    if (phoneGateEnabled()) await tx.phoneChallenge.updateMany({ where: { userId: existing.id }, data: { state: 'cancelled', sealedPhone: '' } });
     await tx.user.update({
       where: { id: existing.id },
-      data: { deletedAt: existing.deletedAt ?? new Date() },
+      data: { deletedAt: existing.deletedAt ?? new Date(), closedBy: 'admin',
+        ...(phoneGateEnabled() ? { archiveUntil: current.archiveUntil ?? retentionDeadline(new Date()) } : {}) },
     });
   }, { isolationLevel: 'ReadCommitted' });
 

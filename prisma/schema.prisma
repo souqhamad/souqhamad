@@ -91,6 +91,12 @@ model User {
   picture                     String?
   phoneNumber                 String?   @db.VarChar(32)
   phoneUpdatedAt              DateTime?
+  phoneVerifiedAt             DateTime?
+  verifiedPhoneHash           String?   @unique
+  closedBy                    String?
+  archiveUntil                DateTime?
+  phoneChallenge              PhoneChallenge?
+  phoneHistory                PhoneVerification[]
   appleAuthorizationTokens    Json?
   role                        String    @default("user")
   commissionAgreementVersion  String?
@@ -132,6 +138,34 @@ model User {
 
   @@index([email])
   @@index([deletedAt, lastActiveAt])
+}
+
+// One short-lived server reservation per account and per destination.
+model PhoneChallenge {
+  id          String   @id
+  userId      String   @unique
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionHash String
+  phoneHash   String   @unique
+  sealedPhone String
+  priorHash   String?
+  state       String
+  failures    Int      @default(0)
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+  @@index([expiresAt])
+}
+
+model PhoneVerification {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  sealedPhone String
+  maskedPhone String
+  verifiedAt  DateTime
+  retireAt    DateTime?
+  @@index([userId, verifiedAt])
+  @@index([retireAt])
 }
 
 model Listing {

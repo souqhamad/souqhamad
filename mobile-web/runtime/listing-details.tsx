@@ -68,7 +68,6 @@ type Seller = {
   picture?: string | null;
   publishedListingCount?: number;
   ratingCount?: number;
-  phoneNumber?: string | null;
 };
 
 type SimilarListing = Listing & { images: NonNullable<Listing['images']> };
@@ -342,7 +341,7 @@ export function MobileListingDetails({ listingId }: { listingId: string }) {
             </section>
             <ListingImageGallery images={images} title={listing.title ?? 'صورة الإعلان'} />
             <section className="grid gap-2 px-1 py-2 sm:px-2">
-              {!isSessionLoading && !isOwnListing && <ListingContactActions listingId={listing.id} sellerPhoneNumber={seller?.phoneNumber ?? undefined} />}
+              {!isSessionLoading && !isOwnListing && <ListingContactActions key={JSON.stringify([listing.id, session.user?.id])} listingId={listing.id} />}
               <ListingShareButton className="h-10 w-full rounded-md" listingId={listing.id} title={listing.title ?? 'إعلان سوق حمد'} />
             </section>
             {!isSessionLoading && !isOwnListing && (

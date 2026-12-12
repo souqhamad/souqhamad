@@ -144,6 +144,20 @@ export const mobileAccountContracts = [
     remainingChecks: ['Verify released native device sign-out removes its stored identity and de-registers its push token under actual lifecycle transitions.'],
   },
   {
+    id: 'account.phone-verification', label: 'Check mobile eligibility, send an SMS and verify a single attempt',
+    endpoints: ['GET /api/account/phone', 'POST /api/account/phone'], mobileFiles: ['src/ui/phone-verification.tsx'],
+    serverEffects: ['Read current committed status, reserve one session-bound attempt, rotate the verified phone atomically.'],
+    scenarios: [
+      scenario('tests/phone-verification.db-integration.test.ts', 'PostgreSQL C01 C02 C04 C05 one session owns each OTP and one atomic verification wins',
+        ['Actual phone API with mocked SMS, concurrency, replay and identity checks.'], 'postgres'),
+      scenario('tests/phone-verification.db-integration.test.ts', 'PostgreSQL C03 C11 C15 phone change waits 720 hours and retains the prior contact until commit',
+        ['Replacement uses the new destination and protects the original binding.'], 'postgres'),
+      scenario('mobile:tests/phone-verification.test.cjs', 'verification resumes only a new editor and never replays a protected write',
+        ['Native hook requires explicit protected actions after verification.'], 'mobile-node'),
+    ],
+    remainingChecks: ['Verify native SMS entry and dismissal on iOS and Android with staging approval.'],
+  },
+  {
     id: 'account.profile-edit', label: 'Save the account display name, phone and profile fields',
     endpoints: ['PATCH /api/account/profile'], mobileFiles: ['src/features/account/screens.tsx'],
     serverEffects: ['Update only the authenticated canonical account and supplied editable fields; preserve role and identity.'],

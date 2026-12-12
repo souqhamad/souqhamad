@@ -1,3 +1,4 @@
+import { phoneDenial } from '@/lib/auth/phone-verification';
 import { listingPriceModeSchema, listingPriceSchema, marketplaceAmountSchema, validListingPriceMode } from '@/lib/marketplace/amounts';
 import { z } from 'zod';
 
@@ -189,6 +190,8 @@ export async function POST(request: Request) {
     return Response.json({ error: 'listing_image_limit_reached', maxImages }, { status: 400 });
   }
 
+  const denial = await phoneDenial(session.user);
+  if (denial) return denial;
   const idempotency = await reserveIdempotencyKey(request, {
     namespace: legacy ? 'listing_create' : action === 'save_draft' ? 'manual_listing_draft' : 'listing_submission',
     actorKey: session.user.id,

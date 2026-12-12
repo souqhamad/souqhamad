@@ -1,3 +1,4 @@
+import { phoneGateEnabled } from '@/lib/auth/phone-verification';
 import { assertStaffMutationAccess, withStaffMutationProtection } from '@/lib/auth/staff-mutation';
 import type { Listing, ListingImage } from '@prisma/client';
 import { z } from 'zod';
@@ -151,6 +152,9 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
       return { response: Response.json({ error: 'listing_not_found' }, { status: 404 }) };
     }
     await assertStaffMutationAccess(tx, session, 'moderator');
+    if (phoneGateEnabled() && await tx.user.count({ where: { id: existing.sellerId, closedBy: 'self' } })) {
+      return { response: Response.json({ error: 'account_archived' }, { status: 409 }) };
+    }
     if (parsed.data.expectedUpdatedAt && existing.updatedAt.getTime() !== new Date(parsed.data.expectedUpdatedAt).getTime()) {
       return { response: Response.json({ error: 'listing_changed' }, { status: 409 }) };
     }
@@ -379,6 +383,9 @@ async function deleteListing(request: Request, context: RouteContext) {
     await tx.$executeRaw`SELECT 1 FROM "Listing" WHERE id = ${listingId} FOR UPDATE`;
     const existing = await tx.listing.findUnique({ where: { id: listingId }, include: { images: true } });
     if (!existing) return { response: Response.json({ error: 'listing_not_found' }, { status: 404 }) };
+    if (phoneGateEnabled() && await tx.user.count({ where: { id: existing.sellerId, archiveUntil: { gt: new Date() } } })) {
+      return { response: Response.json({ error: 'retention_active', message: 'الإعلان محفوظ للمراجعة.' }, { status: 409 }) };
+    }
     if (existing.status !== 'deleted') {
       return { response: Response.json({ error: 'listing_must_be_deleted_first' }, { status: 409 }) };
     }
@@ -391,7 +398,7 @@ async function deleteListing(request: Request, context: RouteContext) {
       imageId: image.id, urls: [image.originalUrl, image.displayUrl, image.thumbnailUrl], preserveForRecovery: true,
     });
     // Permanent deletion cascades to the listing's dependent marketplace rows.
-    await tx.listing.delete({ where: { id: listingId } });
+    await tx.listing.delete({ where: { id: listingId } }); // after retention checks
     await tx.adminAuditLog.create({
       data: {
         adminId: session.user.id,
