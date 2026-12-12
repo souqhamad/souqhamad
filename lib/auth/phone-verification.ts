@@ -115,9 +115,17 @@ export async function cleanupPhoneVerification(now = new Date()) {
   const expired = await prisma.phoneChallenge.findMany({ where: { expiresAt: { lte: now } },
     orderBy: { expiresAt: 'asc' }, take: 100, select: { id: true } });
   await prisma.phoneChallenge.deleteMany({ where: { id: { in: expired.map(item => item.id) }, expiresAt: { lte: now } } });
-  const candidates = await prisma.phoneVerification.findMany({
-    where: { retireAt: { lte: now } }, orderBy: { retireAt: 'asc' }, take: 10, select: { id: true, userId: true },
-  });
+  // Do not let a full page of legal holds starve the rest of the queue. This is
+  // only a prefilter. The evidence lock and authoritative check below still apply.
+  const candidates = await prisma.$queryRaw<{ id: string; userId: string }[]>`
+    SELECT p.id, p."userId" FROM "PhoneVerification" p
+    WHERE p."retireAt" <= ${now}
+      AND NOT EXISTS (
+        SELECT 1 FROM "EvidenceCase" e
+        WHERE e.status <> 'disposed' AND e."participantIds" @> ARRAY[p."userId"]
+      )
+    ORDER BY p."retireAt", p.id LIMIT 10
+  `;
   for (const row of candidates) await prisma.$transaction(async tx => {
     await lockUserEvidenceEntities(tx, row.userId);
     if (await hasProtectedUserEvidence(row.userId, tx)) return;
