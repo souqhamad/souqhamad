@@ -36,6 +36,9 @@ test('owner market reset is atomic, preserves users and retains durable storage 
     database = prisma;
     const { executeMarketReset, getMarketResetPreview, marketResetConfirmation, marketResetModels } = await import('@/lib/admin/market-reset');
     const { processImageObjectCleanup } = await import('@/agent/marketplace/image-object-cleanup');
+    const limit = await prisma.rateLimitBucket.create({ data: {
+      key: randomBytes(32).toString('hex'), expiresAt: new Date(Date.now() + 3_600_000), count: 3,
+    } });
     const owner = await prisma.user.create({ data: { id: 'reset-owner', email: 'reset-owner@example.test', role: 'admin', name: 'Original owner', phoneNumber: '+966500000001',
       picture: 'https://test-images.example.invalid/listings/2026/10/profile.webp', termsVersion: 'retained-consent', platformAgreementVersion: 'retained-agreement' } });
     const buyer = await prisma.user.create({ data: { id: 'reset-buyer', email: 'reset-buyer@example.test', role: 'user', deletedAt: new Date() } });
@@ -153,6 +156,7 @@ test('owner market reset is atomic, preserves users and retains durable storage 
       const result = await executeMarketReset(request(preview.previewToken));
       assert.equal(result.status, 'completed');
       assert.deepEqual(await prisma.user.findMany({ orderBy: { id: 'asc' } }), before);
+      assert.deepEqual(await prisma.rateLimitBucket.findMany(), [limit], 'Reset keeps the original quota and expiry');
       for (const model of marketResetModels) {
         if (model.mode === 'cleanup') continue;
         const rows = await prisma.$queryRawUnsafe<Array<{ count: bigint }>>(`SELECT count(*) FROM "${model.kind}"`);
