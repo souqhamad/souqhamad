@@ -1,3 +1,4 @@
+import { retentionDays } from '@/lib/platform/policies';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -125,7 +126,7 @@ test('reports and traces upload on failures and cancellations without hiding fai
   assert.equal(upload.uses, 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9');
   assert.equal(upload.with!.name, 'playwright-${{ matrix.project }}-${{ github.run_attempt }}');
   assert.equal(upload.with!.path, 'playwright-report/\ntest-results/\n');
-  assert.equal(upload.with!['retention-days'], 14);
+  assert.equal(upload.with!['retention-days'], retentionDays);
   assert.notEqual(upload['continue-on-error'], true);
   assert.equal(playwrightConfig.use?.trace, 'retain-on-failure');
   assert.equal(playwrightConfig.use?.screenshot, 'only-on-failure');
@@ -135,6 +136,6 @@ test('reports and traces upload on failures and cancellations without hiding fai
   assert.equal(apiUpload.if, '${{ always() }}');
   assert.equal(apiUpload.with!.name, 'playwright-api-contracts-${{ github.run_attempt }}');
   assert.equal(apiUpload.with!.path, 'playwright-report/\ntest-results/\n');
-  assert.equal(apiUpload.with!['retention-days'], 14);
+  assert.equal(apiUpload.with!['retention-days'], retentionDays);
   assert.notEqual(apiUpload['continue-on-error'], true);
 });

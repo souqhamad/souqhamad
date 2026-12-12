@@ -1,4 +1,4 @@
-import { platformPolicies } from '@/lib/platform/policies';
+import { platformPolicies, retentionDays } from '@/lib/platform/policies';
 import { marketplaceCategoryDefinitions } from '@/lib/marketplace/categories';
 import { marketplaceCategoryOptionGroups } from '@/lib/marketplace/category-options';
 import { getMaxListingsPerSeller, listingPublicationWindowMessage } from '@/agent/marketplace/listing-limits';
@@ -30,6 +30,7 @@ const phoneHelp = [
   'التصفح والبحث وقراءة الإعلان والإبلاغ والحظر متاحة وفق شروطها دون توثيق الجوال. سؤال حمد يتطلب تسجيل الدخول والموافقة على مشاركة البيانات مع الذكاء الاصطناعي فقط.',
   'تغيير الرقم من حسابي يتطلب دخولًا حديثًا بعد مرور 30 يومًا كاملة (720 ساعة) من آخر توثيق ناجح. يبقى الرقم السابق فعالًا حتى توثيق الرقم الجديد بنجاح.',
   'إذا لم تصل الرسالة راجع الرقم والتغطية والرسائل. إذا رفض الرمز راجع إدخاله. عند انتهاء الرمز اطلب رمزًا جديدًا من النافذة حين يُتاح الإرسال. عند استمرار المشكلة تواصل مع الدعم.',
+  `مدة الاحتفاظ بإثبات الرقم السابق ${retentionDays} يومًا من نجاح التغيير، وبأرشيف الحساب ${retentionDays} يومًا من حذفه. قد تمتد المدة لحماية الأدلة والحقوق المالية.`,
   'الحساب الجديد بعد الحذف الذاتي يحتاج توثيقًا جديدًا ولا يستعيد الإعلانات القديمة. تعطيل الإدارة يتطلب مراجعة الإدارة ولا يلغيه التوثيق.',
   'حمد يرشد فقط ولا يرى رقمك أو حالة حسابك أو موعد أهليتك أو نتيجة الإرسال ولا ينفذ التوثيق أو يفتح النافذة.',
 ];

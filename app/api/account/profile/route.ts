@@ -293,7 +293,7 @@ async function deleteProfile(request: Request) {
             await tx.phoneChallenge.updateMany({ where: { userId }, data: { state: 'cancelled', sealedPhone: '' } });
           }
           await tx.user.update({ where: { id: userId }, data: {
-            deletedAt, ...(archive ? { closedBy: 'self', archiveUntil } : {}), appleAuthorizationTokens: Prisma.DbNull,
+            deletedAt, closedBy: 'self', ...(archive ? { archiveUntil } : {}), appleAuthorizationTokens: Prisma.DbNull,
             ...(archiveUntil ? { phoneNumber: null, verifiedPhoneHash: null, phoneVerifiedAt: null, chatUsage: {} } : {}),
           } });
           await tx.listing.updateMany({ where: { sellerId: userId, status: { not: 'deleted' } }, data: { status: 'deleted' } });

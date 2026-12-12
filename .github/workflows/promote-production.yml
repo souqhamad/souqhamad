@@ -50,4 +50,4 @@ jobs:
           name: production-promotion-${{ github.run_id }}-${{ github.run_attempt }}
           path: coverage/production-promotion.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30

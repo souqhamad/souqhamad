@@ -19,6 +19,7 @@ type ActionConfirmDialogProps = {
   children?: ReactNode;
   cancelLabel?: string;
   confirmLabel: string;
+  confirmDisabled?: boolean;
   description: string;
   loading?: boolean;
   loadingText?: string;
@@ -52,6 +53,7 @@ export function ActionConfirmDialog({
   children,
   cancelLabel = 'إلغاء',
   confirmLabel,
+  confirmDisabled = false,
   description,
   loading = false,
   loadingText = 'جاري التنفيذ...',
@@ -90,6 +92,7 @@ export function ActionConfirmDialog({
           <DialogFooter className="grid gap-2 sm:grid-cols-2 sm:gap-2">
             <Button
               className="rounded-md"
+              disabled={confirmDisabled || loading}
               loading={loading}
               loadingText={loadingText}
               onClick={onConfirm}

@@ -4,7 +4,10 @@ import type { Prisma } from '@prisma/client';
 
 import { noStoreHeaders } from '@/lib/api/no-store';
 import { hasVerifiedAdminAccess, isPlatformOwner } from '@/lib/auth/authorization';
-import { getAuthSession, isConfiguredAdminEmail } from '@/lib/auth/session';
+import { accountRetention } from '@/lib/admin/account-retention';
+import { containsText } from '@/lib/admin/record-queries';
+import { filterValues, period, userFilters } from '@/lib/admin/record-filters';
+import { authenticatedUserActiveWindowMs, getConfiguredAdminEmails, getAuthSession, isConfiguredAdminEmail } from '@/lib/auth/session';
 import { prisma } from '@/lib/db/prisma';
 import {
   createPaginationMeta,
@@ -12,8 +15,6 @@ import {
 } from '@/lib/pagination';
 
 export const dynamic = 'force-dynamic';
-
-const userRoles = new Set(['user', 'moderator', 'admin']);
 
 function mapUser(user: {
   id: string;
@@ -23,6 +24,7 @@ function mapUser(user: {
   phoneNumber: string | null;
   phoneUpdatedAt: Date | null;
   phoneVerifiedAt?: Date | null;
+  lastActiveAt?: Date | null;
   closedBy?: string | null;
   archiveUntil?: Date | null;
   phoneHistory?: { id: string; maskedPhone: string; verifiedAt: Date }[];
@@ -52,8 +54,11 @@ function mapUser(user: {
     phoneNumber: phoneGateEnabled() || user.phoneVerifiedAt ? maskPhone(user.phoneNumber) : user.phoneNumber ?? undefined,
     ...(phoneGateEnabled() || user.phoneVerifiedAt ? {
       phoneManaged: true, phoneVerifiedAt: user.phoneVerifiedAt?.toISOString(),
-      closedBy: user.closedBy, archiveUntil: user.archiveUntil, phoneHistory: user.phoneHistory ?? [],
+      phoneHistory: user.phoneHistory ?? [],
     } : {}),
+    lastActiveAt: user.lastActiveAt?.toISOString(),
+    closedBy: user.closedBy ?? undefined,
+    ...accountRetention(user),
     phoneUpdatedAt: user.phoneUpdatedAt?.toISOString() ?? undefined,
     role: isConfiguredAdminEmail(user.email) ? 'owner' : user.role,
     deletedAt: user.deletedAt?.toISOString() ?? undefined,
@@ -88,26 +93,53 @@ export async function GET(request: Request) {
   }
 
   const url = new URL(request.url);
-  const query = url.searchParams.get('query')?.trim();
+  const parsed = userFilters.safeParse(filterValues(url.searchParams));
+  if (!parsed.success) return Response.json({ error: 'invalid_user_filters' }, { status: 400, headers: noStoreHeaders });
+  const f = parsed.data;
+  const { query, role } = f;
   const input = normalizeContactPhoneNumber(request.headers.get('X-Admin-Contact-Search') ?? '');
   const phone = input.ok && input.phoneNumber;
-  const role = url.searchParams.get('role')?.trim();
+  const owners = getConfiguredAdminEmails();
   const includeSoftDeleted = url.searchParams.get('includeDeleted') === '1';
   const pagination = parsePaginationFromRequest(request, {
     defaultLimit: 20,
     maxLimit: 50,
   });
+  const range = period(f);
+  const dateField = f.dateField === 'activity' ? 'lastActiveAt' : f.dateField === 'closed' ? 'deletedAt' : 'createdAt';
+  const conditions: Prisma.UserWhereInput[] = [];
+  if (f.userId) conditions.push({ id: f.userId });
+  if (range) conditions.push({ [dateField]: range });
+  if (f.recent) conditions.push({ lastActiveAt: { gte: new Date(Date.now() - authenticatedUserActiveWindowMs) } });
+  if (f.status === 'active') conditions.push({ deletedAt: null });
+  if (f.status === 'disabled' || f.status === 'self') conditions.push({
+    deletedAt: { not: null }, closedBy: f.status === 'disabled' ? 'admin' : 'self',
+  });
+  if (f.status === 'unknown') conditions.push({
+    deletedAt: { not: null }, OR: [{ closedBy: null }, { closedBy: { notIn: ['admin', 'self'] } }],
+  });
+  if (role && role !== 'all') conditions.push(role === 'owner'
+    ? { email: { in: owners, mode: 'insensitive' } }
+    : { role, email: { notIn: owners, mode: 'insensitive' } });
+  if (f.verified) conditions.push({ phoneVerifiedAt: f.verified === 'yes' ? { not: null } : null });
+  if (f.agreement) conditions.push({ commissionAgreementAccepted: f.agreement === 'yes' ? { not: null } : null });
+  if (f.listings) conditions.push({ listings: f.listings === 'yes' ? { some: {} } : { none: {} } });
+  if (f.due) conditions.push({ commissions: f.due === 'yes' ? { some: { status: 'due' } } : { none: { status: 'due' } } });
+  const order: Prisma.UserOrderByWithRelationInput = f.sort === 'updated' ? { updatedAt: 'desc' }
+    : f.sort === 'recent' || f.sort === 'earliest'
+      ? { lastActiveAt: { sort: f.sort === 'recent' ? 'desc' : 'asc', nulls: 'last' } }
+      : { createdAt: f.sort === 'newest' ? 'desc' : 'asc' };
   const where: Prisma.UserWhereInput = {
     ...(phone ? (phoneGateEnabled() ? { verifiedPhoneHash: phoneDigest('destination', phone) } : { phoneNumber: phone }) : {}),
     ...(includeSoftDeleted ? {} : { deletedAt: null }),
-    ...(role && role !== 'all' && userRoles.has(role) ? { role } : {}),
+    ...(conditions.length ? { AND: conditions } : {}),
     ...(query
       ? {
           OR: [
-            { id: { contains: query, mode: 'insensitive' } },
-            { email: { contains: query, mode: 'insensitive' } },
-            { name: { contains: query, mode: 'insensitive' } },
-            ...(!phoneGateEnabled() ? [{ phoneNumber: { contains: query, mode: 'insensitive' as const } }] : []),
+            { id: containsText(query) },
+            { email: containsText(query) },
+            { name: containsText(query) },
+            ...(!phoneGateEnabled() ? [{ phoneNumber: containsText(query) }] : []),
           ],
         }
       : {}),
@@ -123,7 +155,7 @@ export async function GET(request: Request) {
         picture: true,
         phoneNumber: true,
         phoneUpdatedAt: true,
-        phoneVerifiedAt: true, closedBy: true, archiveUntil: true,
+        lastActiveAt: true, phoneVerifiedAt: true, closedBy: true, archiveUntil: true,
         phoneHistory: phoneGateEnabled() && isPlatformOwner(session) ? {
           where: { OR: [{ retireAt: null }, { retireAt: { gt: new Date() } }] },
           orderBy: { verifiedAt: 'desc' }, select: { id: true, maskedPhone: true, verifiedAt: true },
@@ -148,7 +180,7 @@ export async function GET(request: Request) {
           },
         },
       },
-      orderBy: { updatedAt: 'desc' },
+      orderBy: [order, { id: 'asc' }],
       skip: pagination.skip,
       take: pagination.take,
     }),

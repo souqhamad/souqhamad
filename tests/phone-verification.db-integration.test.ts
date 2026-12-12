@@ -41,11 +41,12 @@ async function setup(t: TestContext) {
   const old = { ...process.env };
   Object.assign(process.env, {
     SMARTSTORE_PHONE_VERIFICATION: 'true', SMARTSTORE_SMS_SENDING: 'true',
-    SMARTSTORE_ACCOUNT_RETENTION_DAYS: '14', SMARTSTORE_RATE_LIMIT_BACKEND: 'memory',
+    SMARTSTORE_RATE_LIMIT_BACKEND: 'memory',
     SMARTSTORE_ADMIN_EMAILS: owner.email, AUTH_SECRET: randomBytes(40).toString('hex'),
     AUTHENTICA_API_KEY: randomBytes(32).toString('hex'),
     PHONE_INDEX_KEY: randomBytes(32).toString('hex'), PHONE_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
   });
+  delete process.env.SMARTSTORE_ACCOUNT_RETENTION_DAYS;
   delete process.env.UPSTASH_REDIS_REST_URL;
   delete process.env.UPSTASH_REDIS_REST_TOKEN;
   // Each fixture owns only counters derived from its random PHONE_INDEX_KEY.
@@ -237,8 +238,12 @@ test('PostgreSQL C03 C11 C15 phone change waits 720 hours and retains the prior 
   assert.equal(jobs.length, 1);
   assert.deepEqual(jobs[0].payload, { userId: seller.id });
   assert.equal(await prisma.phoneVerification.count({ where: { userId: seller.id } }), 2);
-  await prisma.phoneVerification.updateMany({ where: { userId: seller.id, retireAt: { not: null } }, data: { retireAt: new Date(0) } });
-  await cleanupPhoneVerification();
+  const retired = await prisma.phoneVerification.findFirstOrThrow({ where: { userId: seller.id, retireAt: { not: null } } });
+  const deadline = new Date(changed.phoneVerifiedAt.getTime() + 30 * 86_400_000);
+  assert.deepEqual(retired.retireAt, deadline);
+  await cleanupPhoneVerification(new Date(deadline.getTime() - 1));
+  assert.equal(await prisma.phoneVerification.count({ where: { userId: seller.id } }), 2);
+  await cleanupPhoneVerification(deadline);
   assert.equal(await prisma.phoneVerification.count({ where: { userId: seller.id } }), 1);
   assert.equal(await readNumber(), fixturePhone(6));
 });
@@ -261,7 +266,10 @@ test('PostgreSQL retains unreported listing and audited SMS proof on self deleti
   assert.equal(y.status, 200);
   const user = await get();
   assert.equal(user.closedBy, 'self');
-  assert.ok(user.archiveUntil);
+  assert.ok(user.archiveUntil && user.deletedAt);
+  assert.equal(user.archiveUntil.getTime() - user.deletedAt.getTime(), 30 * 86_400_000);
+  const archivedProof = await prisma.phoneVerification.findFirstOrThrow({ where: { userId: seller.id } });
+  assert.deepEqual(archivedProof.retireAt, user.archiveUntil);
   assert.equal(user.phoneNumber, null);
   assert.equal((await listing(req('', postPath + '/' + saved.id), target)).status, 404);
   assert.equal((await prisma.listing.findUniqueOrThrow({ where: { id: saved.id } })).status, 'deleted');
@@ -329,7 +337,9 @@ for (const operation of ['C07 administrative disable', 'C08 self deletion']) {
       : remove(req(a, '/api/account/profile', undefined, 'DELETE'))]);
     assert.equal(closure.status, 200);
     assert.ok([201, 401, 403, 409].includes(submission.status), String(submission.status));
-    assert.ok((await get()).deletedAt);
+    const closed = await get();
+    assert.ok(closed.deletedAt && closed.archiveUntil);
+    assert.equal(closed.archiveUntil.getTime() - closed.deletedAt.getTime(), 30 * 86_400_000);
     assert.equal(await prisma.listing.count({ where: { sellerId: seller.id, status: 'published', seller: { deletedAt: null } } }), 0);
     assert.equal(await prisma.listing.count({ where: { sellerId: seller.id } }), submission.ok ? 1 : 0);
     assert.ok([401, 403].includes((await publish()).status));

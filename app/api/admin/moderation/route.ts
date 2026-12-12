@@ -1,3 +1,4 @@
+import { filterValues, reportFilters } from '@/lib/admin/record-filters';
 import { assertStaffMutationAccess, withStaffMutationProtection } from '@/lib/auth/staff-mutation';
 import { listModerationQueuePage } from '@/agent/marketplace/repository';
 import { noStoreHeaders } from '@/lib/api/no-store';
@@ -50,6 +51,8 @@ export async function GET(request: Request) {
     );
   }
   const params = new URL(request.url).searchParams;
+  const parsed = reportFilters.safeParse(filterValues(params));
+  if (!parsed.success) return Response.json({ error: 'invalid_report_filter' }, { status: 400, headers: noStoreHeaders });
   const reportId = params.get('reportId');
   const sourceType = params.get('sourceType');
   if (
@@ -67,6 +70,7 @@ export async function GET(request: Request) {
       reportId
         ? { reportId, sourceType: sourceType as 'Report' | 'UserReport' }
         : undefined,
+      parsed.data,
     ),
     {
       headers: noStoreHeaders,

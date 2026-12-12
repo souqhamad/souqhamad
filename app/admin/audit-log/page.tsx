@@ -5,10 +5,11 @@ import { RecordDetails, TechnicalDetails } from '@/components/admin/record-detai
 import { useAdminRequest } from '@/components/admin/use-admin-request';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Search } from 'lucide-react';
+import { accountAction, accountActions } from '@/lib/admin/account-status';
+import { dateFields, RecordFilters, useLinkedFilters } from '@/components/admin/record-filters';
 
 import { Button } from '@ui/button';
-import { Input } from '@ui/input';
+
 import { useAdminAccess } from '../use-admin-access';
 
 type AuditRecord = {
@@ -31,7 +32,7 @@ const actionLabels: Record<string, string> = {
   dismiss_report: 'إغلاق أو حذف بلاغ',
   update_commission: 'تحديث رسوم المنصة',
   update_user: 'تحديث مستخدم أو صلاحية',
-  delete_user: 'حذف مستخدم',
+  delete_user: 'كل عمليات التعطيل والحذف',
   warn_user: 'تحذير مستخدم',
   restrict_conversation: 'تقييد محادثة',
   maintenance_cleanup: 'تنظيف وصيانة',
@@ -44,20 +45,20 @@ const entityLabels: Record<string, string> = {
   user: 'مستخدم', commission: 'رسوم', maintenance: 'صيانة', site_message: 'رسائل التطبيق',
 };
 
+function actionTitle(record: AuditRecord) {
+  const kind = accountAction(record.action, record.metadata);
+  if (kind) return accountActions[kind];
+  return record.action === 'delete_user' ? 'إغلاق حساب دون نوع مسجّل' : actionLabels[record.action] ?? record.action;
+}
+
 function formatDate(value: string) {
-  return new Intl.DateTimeFormat('ar-SA', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Riyadh' }).format(new Date(value));
+  return new Intl.DateTimeFormat('ar-SA-u-ca-gregory', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Riyadh' }).format(new Date(value));
 }
 
 export default function AdminAuditLogPage() {
   const { adminAccessNotice, isAdminAccessAllowed, verifyAdminAccess } = useAdminAccess('admin');
   const [records, setRecords] = useState<AuditRecord[]>([]);
-  const [query, setQuery] = useState('');
-  const [admin, setAdmin] = useState('');
-  const [action, setAction] = useState('');
-  const [targetType, setTargetType] = useState('');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const [filters, setFilters] = useState({ query: '', admin: '', action: '', targetType: '', from: '', to: '' });
+  const [filters, setFilters] = useLinkedFilters('targetType targetId action');
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState({ total: 0, hasMore: false });
   const [notice, setNotice] = useState('');
@@ -65,14 +66,17 @@ export default function AdminAuditLogPage() {
   const { begin: beginLoad } = useAdminRequest(isAdminAccessAllowed, JSON.stringify([filters, page]));
 
   const loadRecords = useCallback(async () => {
+    if (!filters) return;
     const request = beginLoad();
     setLoading(true);
+    setRecords([]);
+    setPagination({ total: 0, hasMore: false });
     setNotice('');
     try {
       if (!(await verifyAdminAccess()) || !request.isCurrent()) return;
       const params = new URLSearchParams({ page: String(page), limit: '25' });
-      for (const key of ['query', 'admin', 'action', 'targetType', 'from', 'to'] as const) {
-        if (filters[key].trim()) params.set(key, filters[key].trim());
+      for (const [key, value] of Object.entries(filters)) {
+        if (value.trim()) params.set(key, value.trim());
       }
       const response = await fetch(`/api/admin/audit-log?${params}`, { cache: 'no-store', signal: request.signal });
       if (!request.isCurrent()) return;
@@ -110,25 +114,18 @@ export default function AdminAuditLogPage() {
 
         {(adminAccessNotice || notice) && <p className="text-sm text-muted-foreground">{adminAccessNotice || notice}</p>}
 
-        <section className="admin-filterbar">
-          <form className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4" onSubmit={event => {
-            event.preventDefault();
-            const next = { query, admin, action, targetType, from, to };
-            if (page === 1 && JSON.stringify(next) === JSON.stringify(filters)) void loadRecords();
-            else { setPage(1); setFilters(next); }
-          }}>
-            <Input aria-label="معرف أو نوع الكيان" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="معرف أو نوع الكيان" />
-            <Input aria-label="المشرف: اسم أو بريد" value={admin} onChange={(e) => setAdmin(e.target.value)} placeholder="المشرف: اسم أو بريد" />
-            <select aria-label="نوع العملية" className="h-10 rounded-md border bg-background px-3 text-sm" value={action} onChange={(e) => setAction(e.target.value)}>
-              <option value="">كل العمليات</option>
-              {Object.entries(actionLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-            <Input aria-label="نوع الكيان" value={targetType} onChange={(e) => setTargetType(e.target.value)} placeholder="نوع الكيان" />
-            <label className="admin-field">من تاريخ (توقيت السعودية)<Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-            <label className="admin-field">إلى تاريخ (توقيت السعودية)<Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
-            <Button type="submit"><Search className="size-4" />بحث</Button>
-          </form>
-        </section>
+        <RecordFilters label="تصفية سجل الإدارة" values={filters ?? {}} onApply={next => { setPage(1); setFilters(next); }}
+          primary={[
+            { name: 'query', label: 'معرف أو نوع الكيان', type: 'search' },
+            { name: 'admin', label: 'المشرف: اسم أو بريد' },
+            { name: 'action', label: 'نوع العملية', options: { '': 'كل العمليات',
+              ...Object.fromEntries(Object.entries(accountActions).map(([key, value]) => ['account:' + key, value])), ...actionLabels } },
+            { name: 'sort', label: 'الترتيب', options: { '': 'الأحدث أولًا', oldest: 'الأقدم أولًا' } },
+          ]}
+          extra={[
+            { name: 'targetType', label: 'نوع الكيان', options: { '': 'جميع الأنواع', ...entityLabels } },
+            { name: 'targetId', label: 'معرّف السجل المطابق' }, ...dateFields,
+          ]} dateHint="تاريخ العملية" />
 
         <div className="min-h-4 text-xs text-muted-foreground">{new Intl.NumberFormat('ar-SA').format(pagination.total)} عملية</div>
         <div className="relative grid min-h-[22rem] content-start divide-y divide-slate-300/70 dark:divide-slate-700/70" aria-busy={loading}>
@@ -157,10 +154,10 @@ export default function AdminAuditLogPage() {
             {records.map((record) => (
               <article key={record.id} className="grid min-h-[7.5rem] gap-2 py-4 sm:grid-cols-[1fr_auto] sm:items-start">
                 <div className="min-w-0">
-                  <h2 className="min-h-5 text-sm font-bold">{actionLabels[record.action] ?? record.action}</h2>
+                  <h2 className="min-h-5 text-sm font-bold">{actionTitle(record)}</h2>
                   <p className="mt-1 min-h-4 text-xs text-muted-foreground">{entityLabels[record.targetType] ?? record.targetType}</p>
                   <TechnicalDetails title="معرّف السجل" value={{ targetId: record.targetId, targetType: record.targetType }} />
-                  <p className="mt-2 min-h-4 text-xs">{record.admin ? record.admin.name || record.admin.email : 'حساب إداري محذوف'}</p>
+                  <p className="mt-2 min-h-4 text-xs">{accountAction(record.action, record.metadata) === 'self' ? 'العميل نفسه' : record.admin?.name || record.admin?.email || 'المنفّذ غير متوفر'}</p>
                   {Object.keys(record.metadata ?? {}).length > 0 && (
                     <details className="mt-3 min-h-4 text-xs">
                       <summary className="cursor-pointer text-primary">عرض التفاصيل</summary>

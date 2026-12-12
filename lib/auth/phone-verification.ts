@@ -2,6 +2,8 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:
 import type { Prisma } from '@prisma/client';
 import { noStoreHeaders } from '@/lib/api/no-store';
 import { prisma } from '@/lib/db/prisma';
+import { retentionDays } from '@/lib/platform/policies';
+import { retentionDeadline as deadline } from '@/lib/platform/retention';
 import type { AuthSessionUser } from './session';
 
 // Deployment is staged. Stopping SMS never disables enforcement.
@@ -14,9 +16,10 @@ export function phoneGateEnabled() {
 export const changeInterval = 720 * 3600_000;
 
 export function retentionDeadline(now: Date) {
-  const days = Number(process.env.SMARTSTORE_ACCOUNT_RETENTION_DAYS);
-  if (!Number.isSafeInteger(days) || days < 1 || days > 3650) throw new Error('Retention policy required');
-  return new Date(now.getTime() + days * 86400_000);
+  // A legacy deployment setting may confirm the policy, never override it.
+  const configured = process.env.SMARTSTORE_ACCOUNT_RETENTION_DAYS?.trim();
+  if (configured && configured !== String(retentionDays)) throw new Error('Conflicting account retention policy');
+  return deadline(now);
 }
 
 function key(name: 'PHONE_ENCRYPTION_KEY' | 'PHONE_INDEX_KEY') {

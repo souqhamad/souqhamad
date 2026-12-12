@@ -1,3 +1,5 @@
+import { containsText } from '@/lib/admin/record-queries';
+import { accountActions } from '@/lib/admin/account-status';
 import type { AdminAuditAction, Prisma } from '@prisma/client';
 
 import { noStoreHeaders } from '@/lib/api/no-store';
@@ -43,6 +45,13 @@ export async function GET(request: Request) {
   const query = url.searchParams.get('query')?.trim();
   const admin = url.searchParams.get('admin')?.trim();
   const actionValue = url.searchParams.get('action')?.trim() as AdminAuditAction | undefined;
+  const targetId = url.searchParams.get('targetId')?.trim();
+  const sort = url.searchParams.get('sort');
+  const subtype = actionValue?.startsWith('account:') ? actionValue.slice(8) : '';
+  if ((actionValue && !auditActions.has(actionValue) && !Object.hasOwn(accountActions, subtype)) ||
+      (sort && !['oldest', 'newest'].includes(sort))) {
+    return Response.json({ error: 'invalid_audit_filters' }, { status: 400, headers: noStoreHeaders });
+  }
   const targetType = url.searchParams.get('targetType')?.trim();
   const from = parseDate(url.searchParams.get('from'));
   const to = parseDate(url.searchParams.get('to'), true);
@@ -52,6 +61,18 @@ export async function GET(request: Request) {
   const pagination = parsePaginationFromRequest(request, { defaultLimit: 25, maxLimit: 50 });
   const where: Prisma.AdminAuditLogWhereInput = {
     ...(actionValue && auditActions.has(actionValue) ? { action: actionValue } : {}),
+    ...(targetId ? { targetId } : {}),
+    ...(subtype === 'restore' ? {
+      action: 'update_user', metadata: { path: ['updates', 'accountStatus'], equals: 'active' },
+    } : subtype === 'self' ? {
+      action: 'delete_user', metadata: { path: ['operation'], equals: 'self_user_delete' },
+    } : subtype ? {
+      action: 'delete_user',
+      AND: [
+        { metadata: { path: ['operation'], equals: 'admin_user_delete' } },
+        { metadata: { path: ['mode'], equals: subtype === 'disable' ? 'soft' : 'permanent' } },
+      ],
+    } : {}),
     targetType: targetType || { not: 'listing_activity' },
     ...(from || to ? { createdAt: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
     ...(admin
@@ -59,9 +80,9 @@ export async function GET(request: Request) {
           admin: {
             is: {
               OR: [
-                { id: { contains: admin, mode: 'insensitive' } },
-                { email: { contains: admin, mode: 'insensitive' } },
-                { name: { contains: admin, mode: 'insensitive' } },
+                { id: containsText(admin) },
+                { email: containsText(admin) },
+                { name: containsText(admin) },
               ],
             },
           },
@@ -70,8 +91,8 @@ export async function GET(request: Request) {
     ...(query
       ? {
           OR: [
-            { targetId: { contains: query, mode: 'insensitive' } },
-            { targetType: { contains: query, mode: 'insensitive' } },
+            { targetId: containsText(query) },
+            { targetType: containsText(query) },
           ],
         }
       : {}),
@@ -89,7 +110,7 @@ export async function GET(request: Request) {
         createdAt: true,
         admin: { select: { id: true, name: true, email: true } },
       },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      orderBy: sort === 'oldest' ? [{ createdAt: 'asc' }, { id: 'asc' }] : [{ createdAt: 'desc' }, { id: 'desc' }],
       skip: pagination.skip,
       take: pagination.take,
     }),

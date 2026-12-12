@@ -20,7 +20,6 @@ import {
   Percent,
   Phone,
   Save,
-  Search,
   ShieldCheck,
   Megaphone,
   Trash2,
@@ -30,6 +29,8 @@ import { ActionConfirmDialog } from '@/components/action-confirm-dialog';
 import { FloatingActionNotice } from '@/components/floating-action-notice';
 import { SellerAvatar } from '@/components/seller-avatar';
 import { useInfiniteScroll } from '@/hooks/use-infinite-scroll';
+import { accountLabels, accountState } from '@/lib/admin/account-status';
+import { RecordFilters, dateFields, linkedFilters, type Filters } from '@/components/admin/record-filters';
 import { Button } from '@ui/button';
 import { useAdminAccess } from '../use-admin-access';
 
@@ -43,6 +44,8 @@ type AdminUserRecord = {
   phoneVerifiedAt?: string;
   closedBy?: string;
   archiveUntil?: string;
+  retentionActive?: boolean;
+  lastActiveAt?: string;
   phoneHistory?: { id: string; maskedPhone: string; verifiedAt: string }[];
   phoneUpdatedAt?: string;
   role: 'user' | 'moderator' | 'admin' | string;
@@ -87,10 +90,19 @@ function formatDate(value?: string) {
     return 'غير متوفر';
   }
 
-  return new Intl.DateTimeFormat('ar-SA', {
+  return new Intl.DateTimeFormat('ar-SA-u-ca-gregory', {
+    timeZone: 'Asia/Riyadh',
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(new Date(value));
+}
+
+function AccountBadge({ user }: { user: AdminUserRecord }) {
+  const state = accountState(user);
+  return <span data-admin-status={state === 'active' ? 'active' : state === 'disabled' ? 'paused' : 'deleted'}
+    className="admin-status" title={state === 'disabled' ? 'حساب معطّل إداريًا' : undefined}>
+    {accountLabels[state]}
+  </span>;
 }
 
 function normalizeRole(role: string): UserDraft['role'] {
@@ -110,22 +122,23 @@ export default function AdminUsersPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [edits, setEdits] = useState<Record<string, UserEdit>>({});
   const [pagination, setPagination] = useState<PaginationMeta | null>(null);
-  const [query, setQuery] = useState('');
+  const [filters, setFilters] = useState<Filters>({});
   const [appliedQuery, setAppliedQuery] = useState('');
   const [isLinkedQueryReady, setIsLinkedQueryReady] = useState(false);
-  const [roleFilter, setRoleFilter] = useState('all');
+  const roleFilter = filters.role ?? 'all';
   const [notice, setNotice] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [savingUserId, setSavingUserId] = useState<string | null>(null);
   const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
   const [userAction, setUserAction] = useState<'disable' | 'restore' | 'permanent' | null>(null);
   const [reviewReason, setReviewReason] = useState('');
+  const validReason = reviewReason.trim().length >= 5 && !/[\d٠-٩۰-۹]/.test(reviewReason);
   const [reveal, setReveal] = useState<{ userId: string; id: string; phone?: string; busy?: boolean; error?: string } | null>(null);
   const [pendingUserConfirm, setPendingUserConfirm] = useState<{
     user: AdminUserRecord;
     action: 'soft' | 'permanent' | 'restore';
   } | null>(null);
-  const { begin: beginLoad, invalidate: invalidateLoad } = useAdminRequest(isAdminAccessAllowed, JSON.stringify([appliedQuery, roleFilter]));
+  const { begin: beginLoad, invalidate: invalidateLoad } = useAdminRequest(isAdminAccessAllowed, JSON.stringify([appliedQuery, filters]));
   const { begin: beginMutation } = useAdminRequest(isAdminAccessAllowed);
 
   const totalUsers = pagination?.total ?? users.length;
@@ -154,6 +167,7 @@ export default function AdminUsersPage() {
         const params = new URLSearchParams({
           page: String(page),
           limit: '20',
+          ...filters,
           role: roleFilter,
         });
 
@@ -186,6 +200,7 @@ export default function AdminUsersPage() {
         }
 
         if (!response.ok) {
+          if (page === 1) { setUsers([]); setPagination(null); }
           setNotice('تعذر تحميل المستخدمين.');
           return;
         }
@@ -206,12 +221,15 @@ export default function AdminUsersPage() {
         }));
         setPagination(payload.pagination ?? null);
       } catch {
-        if (request.isCurrent()) setNotice('تعذر الاتصال لتحميل المستخدمين. حاول مجددًا.');
+        if (request.isCurrent()) {
+          if (page === 1) { setUsers([]); setPagination(null); }
+          setNotice('تعذر الاتصال لتحميل المستخدمين. حاول مجددًا.');
+        }
       } finally {
         if (request.isCurrent()) setIsLoading(false);
       }
     },
-    [appliedQuery, isOwner, roleFilter, router, verifyAdminAccess, beginLoad],
+    [appliedQuery, isOwner, roleFilter, filters, router, verifyAdminAccess, beginLoad],
   );
 
   useEffect(() => {
@@ -223,7 +241,7 @@ export default function AdminUsersPage() {
       if (!cancelled) {
         const linkedQuery =
           new URLSearchParams(window.location.search).get('query')?.trim() ?? '';
-        setQuery(linkedQuery);
+        setFilters(linkedFilters(new URLSearchParams(window.location.search), ['status', 'recent', 'userId']));
         setAppliedQuery(linkedQuery);
         setIsLinkedQueryReady(true);
       }
@@ -314,6 +332,8 @@ export default function AdminUsersPage() {
           user?: AdminUserRecord;
           message?: string;
           error?: string;
+          deletedAt?: string;
+          archiveUntil?: string;
         } | null;
         if (!request.isCurrent()) return;
 
@@ -335,12 +355,13 @@ export default function AdminUsersPage() {
 
         setUsers((currentUsers) =>
           currentUsers.map((user) =>
-            user.id === updatedUser.id ? updatedUser : user,
+            user.id === updatedUser.id ? { ...updatedUser, phoneHistory: user.phoneHistory } : user,
           ),
         );
         setEdits((current) => ({ ...current,
           [updatedUser.id]: commitUserEdit(current[updatedUser.id], body, createUserDraft(updatedUser)),
         }));
+        if (roleFilter !== 'all' || appliedQuery) void refreshUsers(1);
         setNotice('تم تحديث بيانات المستخدم.');
       } catch {
         if (request.isCurrent()) setNotice('تعذر الاتصال لحفظ المستخدم. بقيت تعديلاتك في المسودة.');
@@ -348,7 +369,7 @@ export default function AdminUsersPage() {
         if (request.isCurrent()) setSavingUserId(null);
       }
     },
-    [edits, users, isOwner, router, beginMutation, invalidateLoad],
+    [edits, users, isOwner, router, beginMutation, invalidateLoad, roleFilter, appliedQuery, refreshUsers],
   );
 
   const deleteUser = useCallback(
@@ -369,6 +390,8 @@ export default function AdminUsersPage() {
         const payload = (await response.json().catch(() => null)) as {
           message?: string;
           error?: string;
+          deletedAt?: string;
+          archiveUntil?: string;
         } | null;
         if (!request.isCurrent()) return;
 
@@ -392,7 +415,7 @@ export default function AdminUsersPage() {
           mode === 'soft' && isOwner
             ? currentUsers.map((currentUser) =>
                 currentUser.id === user.id
-                  ? { ...currentUser, deletedAt: new Date().toISOString() }
+                  ? { ...currentUser, deletedAt: payload?.deletedAt, closedBy: 'admin', archiveUntil: payload?.archiveUntil, retentionActive: true }
                   : currentUser,
               )
             : currentUsers.filter((currentUser) => currentUser.id !== user.id),
@@ -402,6 +425,7 @@ export default function AdminUsersPage() {
           delete next[user.id];
           return next;
         });
+        void refreshUsers(1);
         setNotice(
           isPermanent
             ? 'تم حذف المستخدم وبياناته نهائيًا.'
@@ -413,7 +437,7 @@ export default function AdminUsersPage() {
         if (request.isCurrent()) { setDeletingUserId(null); setUserAction(null); }
       }
     },
-    [isOwner, router, beginMutation, invalidateLoad],
+    [isOwner, router, beginMutation, invalidateLoad, refreshUsers],
   );
 
   const restoreUser = useCallback(
@@ -435,6 +459,8 @@ export default function AdminUsersPage() {
           user?: AdminUserRecord;
           message?: string;
           error?: string;
+          deletedAt?: string;
+          archiveUntil?: string;
         } | null;
         if (!request.isCurrent()) return;
 
@@ -445,10 +471,11 @@ export default function AdminUsersPage() {
 
         setUsers((currentUsers) =>
           currentUsers.map((currentUser) =>
-            currentUser.id === user.id ? payload.user! : currentUser,
+            currentUser.id === user.id ? { ...payload.user!, phoneHistory: currentUser.phoneHistory } : currentUser,
           ),
         );
         setEdits(current => ({ ...current, [user.id]: reconcileUserEdit(current[user.id], createUserDraft(payload.user!)) }));
+        void refreshUsers(1);
         setNotice('تمت إعادة تفعيل حساب المستخدم.');
       } catch {
         if (request.isCurrent()) setNotice('تعذر الاتصال لإعادة تفعيل الحساب. حاول مجددًا.');
@@ -456,7 +483,7 @@ export default function AdminUsersPage() {
         if (request.isCurrent()) { setDeletingUserId(null); setUserAction(null); }
       }
     },
-    [beginMutation, invalidateLoad],
+    [beginMutation, invalidateLoad, refreshUsers],
   );
 
   if (!isAdminAccessAllowed) return <main dir="rtl"><div className="admin-page"><AdminPageHeading title="إدارة المستخدمين" /><p role="status">{adminAccessNotice || 'جارٍ التحقق من الصلاحية…'}</p></div></main>;
@@ -471,6 +498,7 @@ export default function AdminUsersPage() {
         tone={notice.startsWith('تم') ? 'success' : 'danger'}
       />
       <ActionConfirmDialog
+        confirmDisabled={!validReason}
         confirmLabel={
           pendingUserConfirm?.action === 'restore'
             ? 'إعادة التفعيل'
@@ -497,8 +525,8 @@ export default function AdminUsersPage() {
             return;
           }
 
-          const reason = pendingUserConfirm.user.phoneManaged ? reviewReason.trim() : undefined;
-          if (pendingUserConfirm.user.phoneManaged && (!reason || reason.length < 5 || /[\d٠-٩۰-۹]/.test(reason))) return;
+          const reason = reviewReason.trim();
+          if (!validReason) return;
           setReviewReason('');
           if (pendingUserConfirm.action === 'restore') {
             void restoreUser(pendingUserConfirm.user, reason);
@@ -516,19 +544,21 @@ export default function AdminUsersPage() {
         }
         tone={pendingUserConfirm?.action === 'restore' ? 'default' : 'danger'}
       >
-        {pendingUserConfirm?.user.phoneManaged && <label>سبب الإجراء (خمسة أحرف على الأقل دون أرقام)
+        {pendingUserConfirm && <label>سبب الإجراء (خمسة أحرف على الأقل دون أرقام)
           <input className="w-full rounded-md border bg-background p-2" maxLength={200} value={reviewReason}
-            onChange={event => setReviewReason(event.target.value)} /></label>}
+            onChange={event => setReviewReason(event.target.value)} />
+          {reviewReason && !validReason && <span className="text-destructive" role="alert">اكتب خمسة أحرف على الأقل دون أرقام.</span>}
+        </label>}
       </ActionConfirmDialog>
       <ActionConfirmDialog open={!!reveal && reveal.userId === selectedId && adminAccessRole === 'owner'}
-        title="مراجعة إثبات الجوال" confirmLabel={reveal?.phone ? 'إغلاق' : 'عرض الرقم'}
+        title="مراجعة إثبات الجوال" confirmDisabled={!reveal?.phone && !validReason} confirmLabel={reveal?.phone ? 'إغلاق' : 'عرض الرقم'}
         description="يُسجّل سبب الاطلاع ووقت الوصول في سجل الإدارة." loading={reveal?.busy}
         onCancel={() => { setReveal(null); setReviewReason(''); }}
         onConfirm={async () => {
           if (!reveal || reveal.busy) return;
           if (reveal.phone) { setReveal(null); setReviewReason(''); return; }
           const reason = reviewReason.trim();
-          if (reason.length < 5 || /[\d٠-٩۰-۹]/.test(reason)) return;
+          if (!validReason) return;
           setReveal({ ...reveal, busy: true });
           const request = beginMutation();
           const response = await fetch('/api/admin/users/' + encodeURIComponent(reveal.userId), {
@@ -571,56 +601,39 @@ export default function AdminUsersPage() {
           </div>
         </section>
 
-        <section className="admin-filterbar">
-          <form
-            className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,1fr)_12rem_auto]"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const nextQuery = query.trim();
-              if (nextQuery === appliedQuery) {
-                void refreshUsers(1);
-                return;
-              }
-              setAppliedQuery(nextQuery);
-            }}
-          >
-            <label className="grid min-w-0 gap-1 text-sm font-semibold">
-              بحث
-              <input
-                className="h-11 min-w-0 rounded-md border bg-background px-3 text-sm outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/20"
-                name="userSearch"
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="الاسم، البريد، رقم الجوال، أو معرف المستخدم"
-                type="search"
-                value={query}
-              />
-            </label>
-            <label className="grid min-w-0 gap-1 text-sm font-semibold">
-              الدور
-              <select
-                className="h-11 min-w-0 rounded-md border bg-background px-3 text-sm outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/20"
-                name="userRoleFilter"
-                onChange={(event) => setRoleFilter(event.target.value)}
-                value={roleFilter}
-              >
-                <option value="all">الكل</option>
-                <option value="user">عميل</option>
-                <option value="moderator">مشرف</option>
-                <option value="admin">مدير</option>
-              </select>
-            </label>
-            <Button className="self-end rounded-md bg-primary hover:bg-primary/90" type="submit">
-              <Search className="size-4" />
-              بحث
-            </Button>
-          </form>
-        </section>
+        <RecordFilters label="تصفية العملاء" values={{ ...filters, query: appliedQuery }} instant={['role', 'status']}
+          onApply={({ query: nextQuery = '', ...next }) => {
+            setSelectedId(null);
+            setUsers([]);
+            setPagination(null);
+            setAppliedQuery(nextQuery);
+            setFilters(next);
+          }}
+          primary={[
+            { name: 'query', inputName: 'userSearch', label: 'بحث', type: 'search', placeholder: 'الاسم، البريد، رقم الجوال، أو معرف المستخدم' },
+            { name: 'status', label: 'حالة الحساب', options: { '': 'كل الحالات', ...accountLabels } },
+            { name: 'role', inputName: 'userRoleFilter', label: 'الدور', options: { all: 'الكل', ...roleLabels } },
+            { name: 'sort', label: 'الترتيب', options: { '': 'آخر تحديث', newest: 'الأحدث تسجيلًا', oldest: 'الأقدم تسجيلًا', recent: 'الأحدث نشاطًا', earliest: 'الأقدم نشاطًا' } },
+          ]}
+          extra={[
+            { name: 'verified', label: 'توثيق الجوال', options: { '': 'الكل', yes: 'موثّق', no: 'غير موثّق' } },
+            { name: 'agreement', label: 'اتفاقية رسوم المنصة', options: { '': 'الكل', yes: 'مقبولة', no: 'غير مقبولة' } },
+            { name: 'listings', label: 'سجلات الإعلانات', options: { '': 'الكل', yes: 'لديه إعلانات', no: 'دون إعلانات' } },
+            { name: 'due', label: 'رسوم مستحقة', options: { '': 'الكل', yes: 'نعم', no: 'لا' } },
+            { name: 'dateField', label: 'نوع التاريخ', options: { '': 'التسجيل', activity: 'آخر نشاط', closed: 'الإغلاق' } },
+            ...dateFields,
+            { name: 'recent', label: 'النشاط الأخير', options: { '': 'الكل', '1': 'نشاط خلال 14 يومًا' } },
+            { name: 'userId', label: 'معرّف الحساب المطابق' },
+          ]} dateHint="التواريخ حسب الحقل المحدد" />
+        <Link className="text-sm text-primary underline" href="/admin/audit-log?action=account:permanent" prefetch={false}>
+          سجل الحذف الإداري النهائي
+        </Link>
 
         <section className="admin-section">
           {users.length > 0 && <AdminResultsTable
             columns={['المستخدم', 'التواصل', 'الصلاحية', 'حالة الحساب']}
             selectedId={selectedId} onOpen={setSelectedId}
-            rows={users.map(user => ({ id: user.id, label: user.name ?? user.email, dirty: userIsDirty(user), cells: [<span key="identity" className="admin-listing-identity"><SellerAvatar alt="" className="size-10 shrink-0 rounded-md object-cover" picture={user.picture} /><strong>{user.name ?? 'مستخدم سوق حمد'}</strong></span>, <span key="contact" className="grid gap-1"><span dir="ltr">{user.email}</span>{user.phoneNumber && <span dir="ltr">{user.phoneNumber}</span>}</span>, roleLabels[user.role] ?? user.role, <span key="status" data-admin-status={user.deletedAt ? 'deleted' : 'active'} className="admin-status">{user.deletedAt ? 'حساب معطّل' : 'غير معطّل'}</span>] }))}
+            rows={users.map(user => ({ id: user.id, label: user.name ?? user.email, dirty: userIsDirty(user), cells: [<span key="identity" className="admin-listing-identity"><SellerAvatar alt="" className="size-10 shrink-0 rounded-md object-cover" picture={user.picture} /><strong>{user.name ?? 'مستخدم سوق حمد'}</strong></span>, <span key="contact" className="grid gap-1"><span dir="ltr">{user.email}</span>{user.phoneNumber && <span dir="ltr">{user.phoneNumber}</span>}</span>, roleLabels[user.role] ?? user.role, <AccountBadge key="status" user={user} />] }))}
           />}
           {isLoading && users.length === 0 ? (
             <div className="grid min-h-72 place-items-center rounded-md border bg-card text-sm text-muted-foreground shadow-sm">
@@ -682,11 +695,7 @@ export default function AdminUsersPage() {
                         <p className="truncate text-xs text-muted-foreground">{user.email}</p>
                       </div>
                     </Link>
-                    <span className="shrink-0 rounded-md bg-secondary px-2.5 py-1 text-xs font-bold text-primary">
-                      {isSoftDeleted
-                        ? 'حساب معطّل'
-                        : roleLabels[user.role] ?? user.role}
-                    </span>
+                    <AccountBadge user={user} />
                   </div>
                   <TechnicalDetails title="معرّف الحساب" value={{ id: user.id }} />
 
@@ -759,13 +768,12 @@ export default function AdminUsersPage() {
                     </div>
                     <div className="flex min-w-0 items-center gap-2 rounded-md bg-background px-2.5 py-1.5">
                       <Percent className="size-4 text-primary" />
-                      رسوم المنصة: {formatNumber(user.counts.commissions)}
+                      <Link className="hover:underline" href={`/admin/commissions?sellerId=${encodeURIComponent(user.id)}`}>رسوم المنصة: {formatNumber(user.counts.commissions)}</Link>
                     </div>
-                    <div className="flex min-w-0 items-center gap-2 rounded-md bg-background px-2.5 py-1.5">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-md bg-background px-2.5 py-1.5">
                       <Phone className="size-4 text-primary" />
                       الرقم: {user.phoneManaged ? user.phoneVerifiedAt ? 'موثق' : 'غير موثق' : user.phoneNumber ? 'محفوظ' : 'غير محفوظ'}
-                      {user.closedBy === 'self' && ' · محذوف ذاتيًا'}
-                      {user.archiveUntil && <span> · محفوظ حتى {formatDate(user.archiveUntil)}</span>}
+                      {user.phoneVerifiedAt && <span>تاريخ التوثيق: {formatDate(user.phoneVerifiedAt)}</span>}
                       {user.phoneHistory?.map(entry => <span key={entry.id} className="block">
                         <bdi dir="ltr">{entry.maskedPhone}</bdi> · SMS · {formatDate(entry.verifiedAt)}
                         {adminAccessRole === 'owner' && <button type="button" className="admin-button" onClick={() => { setReviewReason(''); setReveal({ userId: user.id, id: entry.id }); }}>عرض بسبب موثّق</button>}
@@ -787,7 +795,17 @@ export default function AdminUsersPage() {
                     <div className="rounded-md bg-background px-2.5 py-1.5">
                       التسجيل: {formatDate(user.createdAt)}
                     </div>
+                    <div className="px-2.5 py-1.5">آخر نشاط: {formatDate(user.lastActiveAt)}</div>
+                    {user.deletedAt && <div className="px-2.5 py-1.5">الإغلاق: {formatDate(user.deletedAt)}</div>}
+                    {user.archiveUntil && <div className="px-2.5 py-1.5">نهاية مدة الاحتفاظ: {formatDate(user.archiveUntil)}</div>}
+                    {user.retentionActive && adminAccessRole === 'owner' &&
+                      <p className="col-span-full text-sm">الحذف النهائي غير متاح خلال مدة الاحتفاظ. عند انتهائها، حدّث القائمة للتحقق من إمكانية الحذف.</p>}
                   </div>
+                  <nav className="flex flex-wrap gap-4 text-sm text-primary underline" aria-label="سجلات العميل">
+                    <Link href={`/admin/moderation?reporterId=${encodeURIComponent(user.id)}`}>بلاغات قدّمها</Link>
+                    <Link href={`/admin/moderation?targetUserId=${encodeURIComponent(user.id)}`}>بلاغات عليه وعلى إعلاناته</Link>
+                    <Link href={`/admin/audit-log?targetType=user&targetId=${encodeURIComponent(user.id)}`}>سجل إجراءات الحساب</Link>
+                  </nav>
 
                   <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-t pt-3">
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -830,10 +848,10 @@ export default function AdminUsersPage() {
                         {isDeleting && userAction === 'restore' ? 'جار التفعيل...' : 'إعادة تفعيل الحساب'}
                       </Button>
                     ) : null}
-                    {isOwner && isSoftDeleted && !isOwnerAccount ? (
+                    {adminAccessRole === 'owner' && isSoftDeleted && !isOwnerAccount ? (
                       <Button
                         className="rounded-md border-(--admin-danger-fill) bg-(--admin-danger-fill) text-white hover:bg-(--admin-danger-fill)/90"
-                        disabled={isBusy}
+                        disabled={isBusy || user.retentionActive}
                         onClick={() =>
                           setPendingUserConfirm({ user, action: 'permanent' })
                         }

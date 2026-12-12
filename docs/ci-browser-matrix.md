@@ -33,7 +33,7 @@ The owner-reset test creates and drops its own randomly named temporary database
 No production or staging database secret is passed to this job. The existing
 optional hosted staging job is retained separately.
 
-`coverage/mobile-*.json`, `.md` and `.log` are uploaded with `always()` for 14 days.
+`coverage/mobile-*.json`, `.md` and `.log` are uploaded with `always()` for 30 days.
 They retain the actual named-test results and source fingerprints. Native-helper
 tests use controlled module/provider fixtures; they do not exercise installed
 Android/iPhone binaries, real OAuth sign-in, Cloudflare processing or native push
@@ -139,7 +139,7 @@ production build and dependency-audit gates remain enabled.
 
 Report upload runs with `always()` after success, failure or cancellation. Browser
 artifacts are named by project and run attempt; API reports use
-`playwright-api-contracts-<attempt>`. Reports and traces are retained for 14 days.
+`playwright-api-contracts-<attempt>`. Reports and traces are retained for 30 days.
 Hard runner termination, infrastructure failure or absent output may still
 prevent artifact preservation.
 

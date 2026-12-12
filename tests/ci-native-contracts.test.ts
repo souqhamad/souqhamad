@@ -1,3 +1,4 @@
+import { retentionDays } from '@/lib/platform/policies';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -132,7 +133,7 @@ test('native CI preserves verification artifacts on failures without hiding miss
   for (const extension of ['json', 'md', 'log']) {
     assert.ok(paths.includes(`coverage/mobile-*.${extension}`), `The ${extension} evidence must be retained`);
   }
-  assert.ok(Number(upload.with?.['retention-days']) > 0);
+  assert.equal(upload.with?.['retention-days'], retentionDays);
 });
 
 test('production readiness waits for every required job and evaluates their actual results even after failure', () => {

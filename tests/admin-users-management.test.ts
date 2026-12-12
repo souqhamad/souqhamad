@@ -334,7 +334,8 @@ test('admin listing mutations are server-side protected and rate limited', () =>
   assert.match(listingRoute, /admin_listing_mutation/);
   assert.match(listingRoute, /adminAuditLog\.create/);
   assert.match(listingRoute, /listing_must_be_deleted_first/);
-  assert.match(listingRoute, /include:\s*\{\s*images:\s*true,?\s*\}/);
+  assert.match(listingRoute, /include:\s*\{\s*images:\s*true,\s*seller:\s*\{\s*select:\s*\{\s*archiveUntil:\s*true/);
+  assert.match(listingRoute, /existing\.seller\.archiveUntil > new Date\(\)/);
   assert.match(listingRoute, /enqueueImageObjectCleanup\(tx/);
   assert.match(listingRoute, /preserveForRecovery: true/);
   assert.match(listingRoute, /processImageObjectCleanup\(image\.id, cleanupDeadline\)/);
@@ -482,8 +483,9 @@ test('retained offline bounded cleanup keeps protected customer and financial da
   for (const protection of ['evidence', 'commission', 'retention', 'open_report', 'open_user_report', 'active_conversation', 'upload_in_progress', 'request_in_progress']) {
     assert.ok(cleanup.includes(`'${protection}'`));
   }
-  assert.match(cleanup, /180 \* day/);
-  assert.match(cleanup, /30 \* day/);
+  assert.match(cleanup, /const cutoff = retentionCutoff\(asOf\)/);
+  assert.match(cleanup, /'account_archive'/);
+  assert.equal(cleanup.match(/"updatedAt">\$\{cutoff\}/g)?.length, 6);
   assert.match(cleanup, /status IN \('reviewed','dismissed'\)/);
   assert.match(cleanup, /verifyMaintenancePreview\(input\.previewToken, input\.actorId, input\.scope\)/);
   assert.match(cleanup, /current\.fingerprint !== claim\.fingerprint/);

@@ -188,6 +188,8 @@ test('database permanent administration deletion cannot remove another user imag
   const { processImageObjectCleanup } = await import('@/agent/marketplace/image-object-cleanup');
   const suffix = randomUUID();
   const adminId = `legacy-delete-admin-${suffix}`;
+  const previousOwners = process.env.SMARTSTORE_ADMIN_EMAILS;
+  process.env.SMARTSTORE_ADMIN_EMAILS = '';
   const userId = `legacy-delete-target-${suffix}`;
   const victimUrl = `https://test-images.example.invalid/listings/2026/10/${randomUUID()}.jpg`;
   const originalFetch = globalThis.fetch;
@@ -196,10 +198,14 @@ test('database permanent administration deletion cannot remove another user imag
   try {
     await prisma.user.createMany({ data: [
       { id: adminId, email: `${adminId}@example.test`, role: 'admin' },
-      { id: userId, email: `${userId}@example.test`, picture: victimUrl, deletedAt: new Date() },
+      { id: userId, email: `${userId}@example.test`, picture: victimUrl, deletedAt: new Date(Date.now() - 31 * 86400000) },
     ] });
     const token = createSignedSession({ id: adminId, email: `${adminId}@example.test`, role: 'admin' });
-    const response = await DELETE(new Request(`http://localhost/api/admin/users/${userId}?mode=permanent`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } }), { params: Promise.resolve({ userId }) });
+    const remove = () => DELETE(new Request(`http://localhost/api/admin/users/${userId}?mode=permanent`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } }), { params: Promise.resolve({ userId }) });
+    assert.equal((await remove()).status, 403);
+    assert.ok(await prisma.user.findUnique({ where: { id: userId } }));
+    process.env.SMARTSTORE_ADMIN_EMAILS = `${adminId}@example.test`;
+    const response = await remove();
     assert.equal(response.status, 200);
     assert.equal(await prisma.user.findUnique({ where: { id: userId } }), null);
     assert.equal(networkCalls, 0);
@@ -209,6 +215,8 @@ test('database permanent administration deletion cannot remove another user imag
     assert.equal(networkCalls, 0);
   } finally {
     globalThis.fetch = originalFetch;
+    if (previousOwners === undefined) delete process.env.SMARTSTORE_ADMIN_EMAILS;
+    else process.env.SMARTSTORE_ADMIN_EMAILS = previousOwners;
     await prisma.adminAuditLog.deleteMany({ where: { adminId } });
     await prisma.user.deleteMany({ where: { id: { in: [adminId, userId] } } });
     await prisma.imageObjectCleanup.deleteMany({ where: { ownerId: userId } });

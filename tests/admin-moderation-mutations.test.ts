@@ -33,12 +33,12 @@ function environment(t: TestContext) {
 
 for (const [currentStatus, cleanupUnavailable, version] of [
   ['published', false, undefined], ['deleted', false, undefined], ['deleted', true, undefined],
-  ['deleted', false, 'current'], ['deleted', false, 'stale'],
+  ['deleted', false, 'archived'], ['deleted', false, 'current'], ['deleted', false, 'stale'],
 ] as const) {
   test(`permanent listing deletion uses the locked current ${currentStatus} state${cleanupUnavailable ? ' while cleanup storage is unavailable' : ''}${version ? ` with a ${version} version` : ''}`, async t => {
     const request = environment(t);
     const identity = { id: 'delete-listing', sellerId: 'seller', status: 'deleted', images: [] };
-    const current = { ...identity, status: currentStatus, updatedAt: new Date('2026-01-02T00:00:00Z'), images: [{ id: 'new-image', originalUrl: 'https://example.test/new.webp', displayUrl: 'https://example.test/new.webp', thumbnailUrl: 'https://example.test/new-thumb.webp' }] };
+    const current = { ...identity, seller: { archiveUntil: version === 'archived' ? new Date(Date.now() + 60_000) : null }, status: currentStatus, updatedAt: new Date('2026-01-02T00:00:00Z'), images: [{ id: 'new-image', originalUrl: 'https://example.test/new.webp', displayUrl: 'https://example.test/new.webp', thumbnailUrl: 'https://example.test/new-thumb.webp' }] };
     const locks: string[] = [];
     let deleted = 0;
     let audits = 0;
@@ -66,13 +66,14 @@ for (const [currentStatus, cleanupUnavailable, version] of [
     const response = await deleteListing(deletionRequest, {
       params: Promise.resolve({ listingId: identity.id }),
     });
-    const expectedStatus = currentStatus !== 'deleted' ? 409 : version === 'stale' ? 412 : 200;
+    const expectedStatus = currentStatus !== 'deleted' || version === 'archived' ? 409 : version === 'stale' ? 412 : 200;
     assert.equal(response.status, expectedStatus);
     assert.equal(deleted, expectedStatus === 200 ? 1 : 0);
     assert.equal(audits, deleted);
     assert.equal(locks.length, 3);
     assert.ok(locks.slice(0, 2).every(sql => sql.includes('pg_advisory_xact_lock')));
     if (currentStatus === 'published') assert.equal((await response.json()).error, 'listing_must_be_deleted_first');
+    if (version === 'archived') assert.equal((await response.json()).error, 'retention_active');
     if (version === 'stale') assert.equal((await response.json()).error, 'listing_changed');
     assert.deepEqual(queued, expectedStatus !== 200 ? [] : [{ imageId: current.images[0].id, ownerId: undefined,
       urls: [...new Set([current.images[0].originalUrl, current.images[0].displayUrl, current.images[0].thumbnailUrl])],

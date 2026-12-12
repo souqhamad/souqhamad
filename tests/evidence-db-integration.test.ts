@@ -143,8 +143,47 @@ test('database evidence captures all related messages, excludes other buyers, pr
     const closed = await prisma.evidenceCase.findUniqueOrThrow({ where: { id: evidence.id } });
     assert.equal(closed.status, 'closed');
     assert.ok(closed.closedAt && closed.retainUntil);
-    assert.equal(closed.retainUntil.getTime() - closed.closedAt.getTime(), 180 * 86_400_000);
+    assert.equal(closed.retainUntil.getTime() - closed.closedAt.getTime(), 30 * 86_400_000);
     await assert.rejects(() => prisma.report.delete({ where: { id: report.id } }), /evidence_protected/);
+  } finally { await cleanup(f); }
+});
+
+test('evidence starts a 30-day period on closed report creation and reclosure, respecting holds and extensions', { skip: !enabled }, async t => {
+  const f = await fixture();
+  const previous = process.env.SMARTSTORE_ADMIN_EMAILS;
+  process.env.SMARTSTORE_ADMIN_EMAILS = f.seller.email;
+  t.after(() => {
+    if (previous === undefined) delete process.env.SMARTSTORE_ADMIN_EMAILS;
+    else process.env.SMARTSTORE_ADMIN_EMAILS = previous;
+  });
+  const session = { user: { id: f.seller.id, email: f.seller.email }, issuedAt: Date.now(), expiresAt: Date.now() + 60_000 };
+  try {
+    const report = await prisma.userReport.create({ data: {
+      reporterId: f.buyer.id, targetUserId: f.seller.id, conversationId: f.conversation.id, reason: 'abuse', status: 'dismissed',
+    } });
+    const read = () => prisma.evidenceCase.findUniqueOrThrow({ where: {
+      sourceType_sourceId: { sourceType: 'UserReport', sourceId: report.id },
+    } });
+    const first = await read();
+    assert.ok(first.closedAt && first.retainUntil);
+    assert.equal(first.retainUntil.getTime() - first.closedAt.getTime(), 30 * 86_400_000);
+    await prisma.evidenceCase.update({ where: { id: first.id }, data: { legalHold: true } });
+    await prisma.userReport.update({ where: { id: report.id }, data: { status: 'open' } });
+    assert.equal((await read()).retainUntil, null);
+    await prisma.userReport.update({ where: { id: report.id }, data: { status: 'reviewed' } });
+    const closed = await read();
+    assert.ok(closed.closedAt && closed.retainUntil && closed.legalHold);
+    assert.equal(closed.retainUntil.getTime() - closed.closedAt.getTime(), 30 * 86_400_000);
+    const extension = new Date(closed.retainUntil.getTime() + 30 * 86_400_000);
+    const extend = (days: number) => actOnCaseEvidence('UserReport', report.id, session, {
+      action: 'evidence_extend', reason: 'Synthetic review extension', days,
+    });
+    assert.equal((await extend(180))?.status, 400);
+    assert.deepEqual((await read()).retainUntil, closed.retainUntil);
+    assert.equal((await extend(30))?.status, 200);
+    assert.deepEqual((await read()).retainUntil, extension);
+    await prisma.userReport.update({ where: { id: report.id }, data: { status: 'dismissed' } });
+    assert.deepEqual((await read()).retainUntil, extension);
   } finally { await cleanup(f); }
 });
 
@@ -291,7 +330,13 @@ test('database administrative deletion blocks re-registration until explicit rea
     }), context)).status, 200);
     assert.equal((await persistGoogleUserRegistration(new Request('http://localhost/register'), identity)).id, user.id);
     assert.equal((await adminDeleteAccount(new Request(url, { method: 'DELETE', headers }), context)).status, 200);
-    assert.equal((await adminDeleteAccount(new Request(`${url}?mode=permanent`, { method: 'DELETE', headers }), context)).status, 200);
+    const removal = () => adminDeleteAccount(new Request(`${url}?mode=permanent`, { method: 'DELETE', headers }), context);
+    assert.equal((await removal()).status, 409);
+    const closed = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+    assert.equal(closed.closedBy, 'admin');
+    assert.equal(closed.archiveUntil!.getTime() - closed.deletedAt!.getTime(), 30 * 86400000);
+    await prisma.user.update({ where: { id: user.id }, data: { deletedAt: new Date(Date.now() - 31 * 86400000), archiveUntil: new Date(Date.now() - 86400000) } });
+    assert.equal((await removal()).status, 200);
     assert.equal(await prisma.user.findUnique({ where: { id: user.id } }), null);
     await assert.rejects(persistUserRegistration(new Request('http://localhost/register'), {
       id: `apple:new-${suffix}`, email: user.email,
@@ -354,7 +399,7 @@ test('database evidence verifies private image copies and original image deletio
     process.env.SMARTSTORE_ADMIN_EMAILS = f.seller.email;
     const session = { user: { id: f.seller.id, email: f.seller.email }, issuedAt: Date.now(), expiresAt: Date.now() + 60_000 };
     await prisma.report.update({ where: { id: report.id }, data: { status: 'reviewed' } });
-    await prisma.evidenceCase.update({ where: { id: c.id }, data: { retainUntil: new Date(Date.now() - 1000), closedAt: new Date(Date.now() - 181 * 86_400_000) } });
+    await prisma.evidenceCase.update({ where: { id: c.id }, data: { retainUntil: new Date(Date.now() - 1000), closedAt: new Date(Date.now() - 31 * 86_400_000) } });
     const action = { action: 'evidence_dispose', reason: 'Synthetic retention cleanup', confirmation: 'إتلاف الأدلة' };
     assert.equal((await actOnCaseEvidence('Report', report.id, session, action))?.status, 503);
     assert.equal((await prisma.evidenceCase.findUniqueOrThrow({ where: { id: c.id } })).status, 'disposing');
@@ -478,7 +523,7 @@ test('individual disposal requires the configured owner and confirmation but per
     assert.equal((await actOnCaseEvidence('Report', report.id, { ...session, user: { ...session.user, email: 'not-owner@example.test' } }, action))?.status, 403);
     assert.equal((await actOnCaseEvidence('Report', report.id, session, { ...action, confirmation: '' }))?.status, 400);
     assert.equal((await actOnCaseEvidence('Report', report.id, session, { ...action, reason: '' }))?.status, 400);
-    await prisma.evidenceCase.update({ where: { id: c.id }, data: { legalHold: true, captureStatus: 'incomplete', retainUntil: new Date(Date.now() + 180 * 86_400_000) } });
+    await prisma.evidenceCase.update({ where: { id: c.id }, data: { legalHold: true, captureStatus: 'incomplete', retainUntil: new Date(Date.now() + 30 * 86_400_000) } });
     const commission = await prisma.commission.create({ data: { listingId: f.listing.id, sellerId: f.seller.id } });
     assert.equal((await prisma.report.findUniqueOrThrow({ where: { id: report.id } })).status, 'open');
     assert.equal((await actOnCaseEvidence('Report', report.id, session, action))?.status, 200);

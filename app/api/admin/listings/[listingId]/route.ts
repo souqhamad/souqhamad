@@ -381,9 +381,11 @@ async function deleteListing(request: Request, context: RouteContext) {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(771204, hashtext(${key}))`;
     }
     await tx.$executeRaw`SELECT 1 FROM "Listing" WHERE id = ${listingId} FOR UPDATE`;
-    const existing = await tx.listing.findUnique({ where: { id: listingId }, include: { images: true } });
+    const existing = await tx.listing.findUnique({
+      where: { id: listingId }, include: { images: true, seller: { select: { archiveUntil: true } } },
+    });
     if (!existing) return { response: Response.json({ error: 'listing_not_found' }, { status: 404 }) };
-    if (phoneGateEnabled() && await tx.user.count({ where: { id: existing.sellerId, archiveUntil: { gt: new Date() } } })) {
+    if (existing.seller.archiveUntil && existing.seller.archiveUntil > new Date()) {
       return { response: Response.json({ error: 'retention_active', message: 'الإعلان محفوظ للمراجعة.' }, { status: 409 }) };
     }
     if (existing.status !== 'deleted') {

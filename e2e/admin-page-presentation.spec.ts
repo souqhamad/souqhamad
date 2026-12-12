@@ -117,7 +117,7 @@ test('evidence remains readable and original technical values and write payloads
   expect(writes[0]).toEqual({
     path: '/api/admin/moderation/reports/presentation-report',
     method: 'PATCH',
-    body: { action: 'evidence_retry', reason: '', days: 180, confirmation: '' },
+    body: { action: 'evidence_retry', reason: '', confirmation: '' },
   });
   await page.getByText('إدارة الاحتفاظ والإتلاف', { exact: true }).click();
   await expect(
@@ -132,6 +132,14 @@ test('evidence remains readable and original technical values and write payloads
   await expect(
     page.getByRole('button', { name: 'إتلاف الأدلة', exact: true }),
   ).toHaveCount(0);
+  await expect(page.getByText('مدة كل تمديد للاحتفاظ بالأدلة 30 يومًا.', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'تمديد الاحتفاظ', exact: true }).click();
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes[1]).toEqual({
+    path: '/api/admin/moderation/reports/presentation-report',
+    method: 'PATCH',
+    body: { action: 'evidence_extend', reason: 'سبب إداري موثق للاختبار', days: 30, confirmation: '' },
+  });
   await page.screenshot({
     path: testInfo.outputPath('evidence-readable.png'),
     fullPage: true,

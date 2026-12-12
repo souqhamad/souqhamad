@@ -1,3 +1,4 @@
+import { retentionCutoff } from '@/lib/platform/retention';
 import { randomUUID } from 'node:crypto';
 import { Prisma, type ListingImageUpload } from '@prisma/client';
 import sharp from 'sharp';
@@ -521,7 +522,7 @@ export async function cleanupExpiredDirectImageUploads(limit = 50) {
   }
   // Finished manifests are retained long enough for late events and short-lived
   // transfer URLs, then removed if no final image still refers to their ID.
-  const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60_000);
+  const cutoff = retentionCutoff(new Date());
   const old = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
     SELECT uploads."id" FROM "ListingImageUpload" uploads
     WHERE uploads."status" NOT IN ('pending', 'processing')

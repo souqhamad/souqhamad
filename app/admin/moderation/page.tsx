@@ -5,6 +5,7 @@ import { adminSignInHref } from '@/lib/auth/admin-sign-in';
 import { AdminPageHeading } from '@/components/admin/page-heading';
 import { TechnicalDetails } from '@/components/admin/record-details';
 
+import { RecordFilters, dateFields, linkedFilters, type Filters } from '@/components/admin/record-filters';
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -87,6 +88,7 @@ type UserReportRecord = {
 };
 
 type ModerationQueue = {
+  totals?: { pending: number; open: number; reports: number };
   listings: ListingRecord[];
   reports: ReportRecord[];
   userReports: UserReportRecord[];
@@ -120,14 +122,14 @@ function formatUserReportResolution(resolution: UserReportResolution) {
   return labels[resolution];
 }
 
-function formatReportStatus(status: ReportRecord['status']) {
-  const labels: Record<ReportRecord['status'], string> = {
-    open: 'مفتوح',
-    reviewed: 'تمت المراجعة',
-    dismissed: 'مرفوض',
-  };
+const reportLabels: Record<ReportRecord['status'], string> = {
+  open: 'مفتوح',
+  reviewed: 'تمت المراجعة',
+  dismissed: 'مرفوض',
+};
 
-  return labels[status];
+function formatReportStatus(status: ReportRecord['status']) {
+  return reportLabels[status];
 }
 
 function formatListingReportReason(reason: string) {
@@ -504,7 +506,7 @@ function UserReportsSection({
                 <TechnicalDetails title="معرّف المبلّغ" value={{ id: report.reporterId }} />
                 {canViewAccounts && (
                   <Button asChild size="sm" variant="outline" className="mt-2 w-full rounded-md">
-                    <Link href={`/admin/users?query=${encodeURIComponent(report.reporterId)}`}>
+                    <Link href={`/admin/users?userId=${encodeURIComponent(report.reporterId)}`}>
                       <Users className="size-3.5" />
                       عرض حساب المبلّغ
                     </Link>
@@ -518,7 +520,7 @@ function UserReportsSection({
                 <TechnicalDetails title="معرّف المبلّغ عنه" value={{ id: report.targetUserId }} />
                 {canViewAccounts && (
                   <Button asChild size="sm" variant="outline" className="mt-2 w-full rounded-md">
-                    <Link href={`/admin/users?query=${encodeURIComponent(report.targetUserId)}`}>
+                    <Link href={`/admin/users?userId=${encodeURIComponent(report.targetUserId)}`}>
                       <Users className="size-3.5" />
                       عرض الحساب المبلّغ عنه
                     </Link>
@@ -612,6 +614,11 @@ function AdminModerationPageContent() {
   const params = useSearchParams();
   const focusedReportId = params.get('reportId') ?? '';
   const focusedSource = params.get('sourceType') ?? '';
+  const [filters, setFilters] = useState<Filters>(() => linkedFilters(params, ['status', 'listingId', 'reporterId', 'targetUserId']));
+  const search = new URLSearchParams(filters).toString();
+  const reportsOnly = Boolean(focusedReportId || search);
+  const showConversationReports = (focusedReportId ? focusedSource : filters.type) !== 'Report';
+  const showListingReports = (focusedReportId ? focusedSource : filters.type) !== 'UserReport';
   const router = useRouter();
   const {
     adminAccessRole,
@@ -624,6 +631,7 @@ function AdminModerationPageContent() {
     reports: [],
     userReports: [],
   });
+  const showPending = !reportsOnly || queue.listings.length > 0;
   const [nextPage, setNextPage] = useState(1);
   const [notice, setNotice] = useState('');
   const [isLoading, setIsLoading] = useState(true);
@@ -635,10 +643,10 @@ function AdminModerationPageContent() {
     onConfirm: () => void;
   } | null>(null);
   const { begin: beginQueueLoad, invalidate: invalidateQueueLoad } = useAdminRequest(
-    isAdminAccessAllowed, JSON.stringify([focusedReportId, focusedSource]),
+    isAdminAccessAllowed, JSON.stringify([focusedReportId, focusedSource, search]),
   );
   const { begin: beginModerationMutation } = useAdminRequest(
-    isAdminAccessAllowed, JSON.stringify([focusedReportId, focusedSource]),
+    isAdminAccessAllowed, JSON.stringify([focusedReportId, focusedSource, search]),
   );
 
   const openReportsCount = useMemo(
@@ -669,7 +677,7 @@ function AdminModerationPageContent() {
       }
       if (!request.isCurrent()) return;
 
-      const focusQuery = focusedReportId ? `&reportId=${encodeURIComponent(focusedReportId)}&sourceType=${encodeURIComponent(focusedSource)}` : '';
+      const focusQuery = focusedReportId ? `&reportId=${encodeURIComponent(focusedReportId)}&sourceType=${encodeURIComponent(focusedSource)}` : search ? `&${search}` : '';
       const response = await fetch(`/api/admin/moderation?page=${page}&limit=20${focusQuery}`, {
         cache: 'no-store',
         signal: request.signal,
@@ -714,7 +722,7 @@ function AdminModerationPageContent() {
     } finally {
       if (request.isCurrent()) setIsLoading(false);
     }
-  }, [router, verifyAdminAccess, focusedReportId, focusedSource, beginQueueLoad, setIsLoading, setNotice, setQueue, setNextPage]);
+  }, [router, verifyAdminAccess, focusedReportId, focusedSource, search, beginQueueLoad, setIsLoading, setNotice, setQueue, setNextPage]);
 
   useEffect(() => {
     document.documentElement.lang = 'ar';
@@ -725,11 +733,10 @@ function AdminModerationPageContent() {
       if (cancelled) return;
       setPendingModerationConfirm(null);
       setProcessingTargetId(null);
+      // Only a change of scope clears the list. Background updates keep open evidence intact.
+      setQueue({ listings: [], reports: [], userReports: [] });
+      setNextPage(1);
       if (isAdminAccessAllowed) void refreshQueue();
-      else {
-        setQueue({ listings: [], reports: [], userReports: [] });
-        setNextPage(1);
-      }
     });
 
     return () => {
@@ -1012,7 +1019,7 @@ function AdminModerationPageContent() {
       />
       <div className="admin-page smartstore-stable-content">
         <AdminPageHeading title="البلاغات والأدلة" />
-        {focusedReportId && <div className="admin-notice flex flex-wrap justify-between gap-3"><span>البلاغ المحدد من الإشعارات</span><Link href="/admin/moderation" prefetch={false} className="text-primary underline">عرض كل البلاغات</Link></div>}
+        {focusedReportId && <div className="admin-notice flex flex-wrap justify-between gap-3"><span>{params.get('source') === 'calendar' ? 'البلاغ المحدد من التقويم' : 'البلاغ المحدد من الإشعارات'}</span><Link href="/admin/moderation" prefetch={false} className="text-primary underline">عرض كل البلاغات</Link></div>}
 
         {(adminAccessNotice || notice) && (
           <div className="rounded-md border bg-card px-4 py-3 text-sm text-muted-foreground shadow-sm">
@@ -1020,27 +1027,43 @@ function AdminModerationPageContent() {
           </div>
         )}
 
-        {isAdminAccessAllowed && <ListingVideosPanel />}
+        {!focusedReportId && <RecordFilters label="تصفية البلاغات" values={filters} onApply={setFilters}
+          primary={[
+            { name: 'query', label: 'بحث في البلاغات', type: 'search', placeholder: 'معرّف أو سبب أو تفاصيل البلاغ' },
+            { name: 'status', label: 'حالة البلاغ', options: { '': 'كل الحالات', ...reportLabels } },
+            { name: 'type', label: 'نوع البلاغ', options: { '': 'كل الأنواع', Report: 'بلاغات الإعلانات', UserReport: 'بلاغات المحادثات' } },
+            { name: 'sort', label: 'الترتيب داخل كل قسم', options: { '': 'الترتيب المعتاد', newest: 'الأحدث إنشاءً', oldest: 'الأقدم إنشاءً', updated: 'آخر تحديث' } },
+          ]}
+          extra={[
+            { name: 'reason', label: 'سبب البلاغ' }, ...dateFields,
+            { name: 'listingId', label: 'معرّف الإعلان المطابق' },
+            { name: 'reporterId', label: 'معرّف مقدّم البلاغ' }, { name: 'targetUserId', label: 'معرّف المبلّغ عنه أو صاحب الإعلان' },
+          ]} dateHint="تاريخ تقديم البلاغ" />}
+        {isAdminAccessAllowed && !reportsOnly && <ListingVideosPanel />}
         <section className="admin-statistics sm:grid-cols-3">
-          <div>
+          {showPending && <div>
             <div className="text-xs text-muted-foreground">إعلانات تنتظر المراجعة</div>
-            <div className="mt-1 text-2xl font-bold">{queue.listings.length}</div>
-          </div>
+            <div className="mt-1 text-2xl font-bold">{queue.totals?.pending ?? queue.listings.length}</div>
+          </div>}
           <div>
             <div className="text-xs text-muted-foreground">بلاغات مفتوحة</div>
-            <div className="mt-1 text-2xl font-bold">{openReportsCount}</div>
+            <div className="mt-1 text-2xl font-bold">{queue.totals?.open ?? openReportsCount}</div>
           </div>
           <div>
             <div className="text-xs text-muted-foreground">إجمالي البلاغات</div>
             <div className="mt-1 text-2xl font-bold">
-              {queue.reports.length + queue.userReports.length}
+              {queue.totals?.reports ?? (queue.reports.length + queue.userReports.length)}
             </div>
           </div>
         </section>
 
-        <nav className="admin-section-nav" aria-label="أقسام المراجعة"><a href="#listing-reports">بلاغات الإعلانات</a><a href="#conversation-reports">بلاغات المحادثات</a><a href="#pending-listings">إعلانات تحتاج مراجعة</a></nav>
-        <p className="text-xs text-muted-foreground">الإحصاءات للسجلات المحمّلة في هذه الصفحة.</p>
-        <div className="grid gap-6">
+        <nav className="admin-section-nav" aria-label="أقسام المراجعة">
+          {showListingReports && <a href="#listing-reports">بلاغات الإعلانات</a>}
+          {showConversationReports && <a href="#conversation-reports">بلاغات المحادثات</a>}
+          {showPending && <a href="#pending-listings">إعلانات تحتاج مراجعة</a>}
+        </nav>
+        {!queue.totals && <p className="text-xs text-muted-foreground">الإحصاءات للسجلات المحمّلة في هذه الصفحة.</p>}
+        {showListingReports && <div className="grid gap-6">
           <ListingReportsSection
             reports={queue.reports}
             isLoading={isLoading}
@@ -1052,8 +1075,8 @@ function AdminModerationPageContent() {
               void deleteClosedReport(reportId, 'listing')
             }
           />
-        </div>
-        <UserReportsSection
+        </div>}
+        {showConversationReports && <UserReportsSection
           userReports={queue.userReports}
           processingTargetId={processingTargetId}
           canViewAccounts={
@@ -1064,13 +1087,13 @@ function AdminModerationPageContent() {
           onDelete={(reportId) =>
             void deleteClosedReport(reportId, 'conversation')
           }
-        />
-        <SensitiveListingsSection
+        />}
+        {showPending && <SensitiveListingsSection
           listings={queue.listings}
           isLoading={isLoading}
           isProcessing={Boolean(processingTargetId)}
           onModerate={(listingId, action) => void moderateListing(listingId, action)}
-        />
+        />}
         {hasMoreQueue && (
           <div>
             <div

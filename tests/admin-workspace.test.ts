@@ -83,6 +83,7 @@ test('workspace reads bounded existing records without snapshots or database wri
     { day: '2026-10-15', platform: 'ios', visits: 9, uniqueVisitors: 4 },
   ]);
   assert.equal(data.events.length, 101);
+  assert.equal(data.events[0].href, '/admin/moderation?reportId=report-0&sourceType=Report&source=calendar');
   assert.equal(data.hasMoreEvents, true);
   assert.match(data.events[0].title, /الإتلاف معلّق/);
   assert.equal(data.events.at(-1)?.href, '/admin/site-message');

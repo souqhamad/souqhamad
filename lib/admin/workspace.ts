@@ -67,7 +67,9 @@ export async function getAdminWorkspace(
       ? 'مراجعة احتفاظ بالأدلة · الإتلاف معلّق'
       : 'مراجعة مدة الاحتفاظ بالأدلة',
     date: getSaudiDay(row.retainUntil!),
-    href: '/admin/moderation',
+    href: row.sourceId && (row.sourceType === 'Report' || row.sourceType === 'UserReport')
+      ? `/admin/moderation?reportId=${encodeURIComponent(row.sourceId)}&sourceType=${row.sourceType}&source=calendar`
+      : '/admin/moderation',
   }));
   if (
     siteMessage?.isEnabled &&
