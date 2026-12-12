@@ -124,14 +124,43 @@ async function checkRedisRateLimit(input: Required<RateLimitInput>) {
   return null;
 }
 
+async function checkDatabaseRateLimit(input: Required<RateLimitInput>) {
+  const { prisma } = await import('./db/prisma');
+  // Use one database clock across replicas. A saturated bucket returns no claim,
+  // even when concurrent requests arrive before the first insert commits.
+  const [result] = await prisma.$queryRaw<{ retry: number }[]>`
+    WITH timing AS (
+      SELECT statement_timestamp() AT TIME ZONE 'UTC' AS instant,
+             ${input.windowMs}::double precision * INTERVAL '1 millisecond' AS width
+    ), bounds AS (
+      SELECT instant, date_bin(width, instant, TIMESTAMP 'epoch') + width AS deadline FROM timing
+    ), claim AS (
+      INSERT INTO "RateLimitBucket" AS bucket ("expiresAt", "key", "count")
+      SELECT deadline, ${getBucketKey(input)}, 1 FROM bounds
+      ON CONFLICT ("expiresAt", "key") DO UPDATE SET "count" = bucket."count" + 1
+      WHERE bucket."count" < ${input.maxRequests}
+      RETURNING 1
+    )
+    SELECT CASE WHEN EXISTS (SELECT 1 FROM claim) THEN 0
+                ELSE GREATEST(1, CEIL(EXTRACT(EPOCH FROM deadline - instant))::integer)
+           END AS retry FROM bounds
+  `;
+  if (!result || !Number.isSafeInteger(result.retry) || result.retry < 0) {
+    throw new Error('Shared limiter unavailable');
+  }
+  return result.retry || null;
+}
+
 export async function checkRateLimit(input: RateLimitInput, requireDistributed = false) {
-  if (requireDistributed && !getRedisConfig()) throw new Error('Shared limiter unavailable');
   const normalizedInput: Required<RateLimitInput> = {
     namespace: input.namespace,
     clientId: input.clientId,
     maxRequests: input.maxRequests ?? 20,
     windowMs: input.windowMs ?? 60_000,
   };
+
+  // Required shared counters must never fall back to a per-process allowance.
+  if (requireDistributed) return checkDatabaseRateLimit(normalizedInput);
 
   if (process.env.SMARTSTORE_RATE_LIMIT_BACKEND === 'redis' || getRedisConfig()) {
     try {
@@ -141,7 +170,6 @@ export async function checkRateLimit(input: RateLimitInput, requireDistributed =
         return retryAfterSeconds;
       }
     } catch (error) {
-      if (requireDistributed) throw new Error('Shared limiter unavailable');
       const errorName = error instanceof Error ? error.name : 'UnknownError';
       console.warn(
         `[rate_limit] namespace=${normalizedInput.namespace} redis_failure=${errorName}`,

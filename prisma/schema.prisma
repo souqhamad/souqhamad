@@ -140,6 +140,15 @@ model User {
   @@index([deletedAt, lastActiveAt])
 }
 
+// Fixed windows shared by all server instances. Keys contain a scope and an HMAC.
+model RateLimitBucket {
+  expiresAt DateTime
+  key       String
+  count     Int
+
+  @@id([expiresAt, key])
+}
+
 // One short-lived server reservation per account and per destination.
 model PhoneChallenge {
   id          String   @id

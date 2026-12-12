@@ -107,10 +107,25 @@ export async function phoneDenial(actor: AuthSessionUser) {
   catch (error) { return phoneErrorResponse(error) ?? phoneErrorResponse(new PhoneGateError(503)); }
 }
 
-// Expire only transient attempts and retired proofs. Media and legal holds follow
-// the existing evidence workflow, never a cascade from this maintenance task.
+// Expire counters even if the phone gate was switched off after a rollout.
+// Media and legal holds follow the existing evidence workflow.
 export async function cleanupPhoneVerification(now = new Date()) {
-  if (!phoneGateEnabled() || process.env.SMARTSTORE_MARKETPLACE_STORE !== 'database') return;
+  if (process.env.SMARTSTORE_MARKETPLACE_STORE !== 'database') return;
+  try {
+    await prisma.$executeRaw`
+      WITH expired AS (
+        SELECT "expiresAt", "key" FROM "RateLimitBucket"
+        WHERE "expiresAt" <= (statement_timestamp() AT TIME ZONE 'UTC')
+        ORDER BY "expiresAt", "key" LIMIT 1000 FOR UPDATE SKIP LOCKED
+      )
+      DELETE FROM "RateLimitBucket" AS bucket USING expired
+      WHERE bucket."expiresAt" = expired."expiresAt" AND bucket."key" = expired."key"
+    `;
+  } catch {
+    // Do not block unrelated cleanup jobs. The request path still fails closed.
+    console.warn('[rate_limit] expired_bucket_cleanup_failed');
+  }
+  if (!phoneGateEnabled()) return;
   const { hasProtectedUserEvidence, lockUserEvidenceEntities } = await import('@/agent/marketplace/evidence');
   const expired = await prisma.phoneChallenge.findMany({ where: { expiresAt: { lte: now } },
     orderBy: { expiresAt: 'asc' }, take: 100, select: { id: true } });

@@ -13,7 +13,8 @@ import { POST as send, GET as read } from '@/app/api/marketplace/conversations/[
 import { GET as users } from '@/app/api/admin/users/route';
 import { DELETE as disable, PATCH as manage } from '@/app/api/admin/users/[userId]/route';
 import { createSignedSession } from '@/lib/auth/session';
-import { changeInterval, cleanupPhoneVerification } from '@/lib/auth/phone-verification';
+import { normalizeContactPhoneNumber } from '@/lib/auth/contact-profile';
+import { changeInterval, cleanupPhoneVerification, phoneDigest } from '@/lib/auth/phone-verification';
 import { persistUserRegistration } from '@/lib/auth/registration';
 import { lockUserEvidenceEntities } from '@/agent/marketplace/evidence';
 import { prisma } from '@/lib/db/prisma';
@@ -47,6 +48,16 @@ async function setup(t: TestContext) {
   });
   delete process.env.UPSTASH_REDIS_REST_URL;
   delete process.env.UPSTASH_REDIS_REST_TOKEN;
+  // Each fixture owns only counters derived from its random PHONE_INDEX_KEY.
+  const bucketKeys = new Set<string>();
+  function trackScope(scope: string, value: string) {
+    for (const action of ['send', 'verify']) {
+      bucketKeys.add('phone_' + action + '_' + scope + ':' + phoneDigest(scope, value));
+    }
+  }
+  for (const id of ids) trackScope('user', id);
+  trackScope('ip', 'shared');
+  trackScope('provider', 'all');
   const calls: { template: number; operation: string; destination: string }[] = [];
   const transport = { status: 200, accepted: true, offline: false, duringVerify: async () => {} };
   t.mock.method(globalThis, 'fetch', async (url: unknown, init?: RequestInit) => {
@@ -62,6 +73,7 @@ async function setup(t: TestContext) {
       { status: transport.status });
   });
   t.after(async () => {
+    await prisma.rateLimitBucket.deleteMany({ where: { key: { in: [...bucketKeys] } } });
     await prisma.notificationDeliveryJob.deleteMany({ where: { payload: { path: ['userId'], equals: seller.id } } });
     await prisma.apiIdempotencyKey.deleteMany({ where: { actorKey: { in: ids } } });
     const where = { sourceId: seller.id, sourceType: 'otp-test' };
@@ -81,7 +93,13 @@ async function setup(t: TestContext) {
   const req = (token: string, path: string, body?: unknown, method = body ? 'POST' : 'GET') =>
     new Request('http://localhost' + path, { method, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined });
-  const post = (token: string, body: object) => phone(req(token, phonePath, body));
+  const post = (token: string, body: object) => {
+    if ('phone' in body) {
+      const parsed = normalizeContactPhoneNumber(body.phone);
+      if (parsed.ok && parsed.phoneNumber) trackScope('phone', phoneDigest('destination', parsed.phoneNumber));
+    }
+    return phone(req(token, phonePath, body));
+  };
   const requestCode = async (token: string, number: string) => {
     const response = await post(token, { action: 'send', phone: number });
     assert.equal(response.status, 200);
@@ -175,7 +193,7 @@ test('PostgreSQL C01 C02 C04 C05 one session owns each OTP and one atomic verifi
 });
 
 test('PostgreSQL C03 C11 C15 phone change waits 720 hours and retains the prior contact until commit', config, async t => {
-  const { a, b, admin, req, ctx, seller, get, post, verify, requestCode, calls, transport } = await setup(t);
+  const { a, b, admin, req, ctx, seller, get, post, verify, requestCode, calls, transport, check } = await setup(t);
   const saved = await prisma.listing.create({ data: { sellerId: seller.id, category: 'other', status: 'published' } });
   const readNumber = async () => (await (await contact(req(b, postPath + '/' + saved.id + '/contact'), {
     params: Promise.resolve({ listingId: saved.id }),
@@ -189,10 +207,12 @@ test('PostgreSQL C03 C11 C15 phone change waits 720 hours and retains the prior 
   await age(changeInterval - 60000);
   assert.equal((await post(a, { action: 'send', phone: fixturePhone(6) })).status, 409);
   await age(changeInterval);
+  const priorDate = (await get()).phoneVerifiedAt;
   const first = await requestCode(a, fixturePhone(6));
   assert.equal(calls.at(-1)?.template, 15);
   assert.equal((await verify(a, first, '1111')).status, 422);
   assert.equal((await get()).phoneNumber, fixturePhone(5));
+  assert.deepEqual((await get()).phoneVerifiedAt, priorDate);
   const readDuring: string[] = [];
   transport.duringVerify = async () => { readDuring.push(await readNumber()); };
   const results = await Promise.all([verify(a, first), verify(a, first),
@@ -202,6 +222,16 @@ test('PostgreSQL C03 C11 C15 phone change waits 720 hours and retains the prior 
   assert.equal((await get()).phoneNumber, fixturePhone(6));
   assert.deepEqual(readDuring, [fixturePhone(5)]);
   assert.equal(await readNumber(), fixturePhone(6));
+  const changed = await get();
+  assert.ok(changed.phoneVerifiedAt && priorDate && changed.phoneVerifiedAt > priorDate);
+  assert.equal((await check(a)).changeAvailableAt,
+    new Date(changed.phoneVerifiedAt.getTime() + 720 * 3600_000).toISOString());
+  const count = calls.length;
+  const repeat = await post(a, { action: 'send', phone: fixturePhone(26) });
+  assert.equal(repeat.status, 409);
+  assert.equal((await repeat.json()).error, 'change_wait');
+  assert.equal(calls.length, count);
+  assert.equal(await prisma.phoneVerification.count({ where: { userId: seller.id, retireAt: null } }), 1);
   const jobs = await prisma.notificationDeliveryJob.findMany({ where: { kind: 'phone-changed',
     payload: { path: ['userId'], equals: seller.id } } });
   assert.equal(jobs.length, 1);
@@ -321,6 +351,48 @@ test('PostgreSQL OTP limits concurrent retries, rejects a second session and fai
   assert.equal((await verify(a, pending)).status, 503);
   assert.equal((await check(a)).verified, false);
   assert.equal(calls.length, 1);
+});
+
+test('PostgreSQL shares the OTP destination limit across accounts independently of Redis', config, async t => {
+  const { a, b, calls, post, requestCode, verify } = await setup(t);
+  // Redis settings for unrelated endpoints must never route an OTP counter outside the database.
+  process.env.UPSTASH_REDIS_REST_URL = 'https://redis.example.test';
+  process.env.UPSTASH_REDIS_REST_TOKEN = 'unused-fixture';
+  const destination = fixturePhone(23);
+  const key = 'phone_send_phone:' + phoneDigest('phone', phoneDigest('destination', destination));
+  const attempt = await requestCode(a, destination);
+  const results = await Promise.all([a, a, a, b, b, b].map(token =>
+    post(token, { action: 'send', phone: destination })));
+  assert.equal(results.filter(r => r.status === 409).length, 3);
+  const denied = results.filter(r => r.status === 429);
+  assert.equal(denied.length, 3);
+  for (const response of denied) {
+    const retry = Number(response.headers.get('retry-after'));
+    assert.ok(retry >= 1 && retry <= 3600);
+  }
+  assert.equal(calls.length, 1);
+  const active = await prisma.rateLimitBucket.findFirstOrThrow({ where: { key } });
+  assert.equal(active.count, 4);
+  await prisma.rateLimitBucket.create({ data: { key, count: 4, expiresAt: new Date(0) } });
+  await cleanupPhoneVerification();
+  assert.deepEqual(await prisma.rateLimitBucket.findMany({ where: { key } }), [active]);
+  assert.equal((await verify(a, attempt)).status, 200);
+  assert.deepEqual(calls.map(call => call.operation), ['send', 'verify']);
+});
+
+test('PostgreSQL counter failure prevents OTP delivery and verification without a memory fallback', config, async t => {
+  const { a, b, requestCode, post, verify, check, calls } = await setup(t);
+  const attempt = await requestCode(a, fixturePhone(24));
+  const unavailable = t.mock.method(prisma, '$queryRaw', async () => { throw new Error('counter_unavailable'); });
+  try {
+    assert.equal((await post(b, { action: 'send', phone: fixturePhone(25) })).status, 503);
+    assert.equal((await verify(a, attempt)).status, 503);
+    assert.equal(calls.length, 1);
+  } finally {
+    unavailable.mock.restore();
+  }
+  assert.equal((await check(a)).verified, false);
+  assert.equal((await verify(a, attempt)).status, 200);
 });
 
 test('PostgreSQL C09 C12 legal holds survive concurrent archival and do not starve proof cleanup', config, async t => {

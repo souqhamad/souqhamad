@@ -160,6 +160,30 @@ service configuration to apply a change to payment recipients.
 
 `SMARTSTORE_OBJECT_STORAGE_PUBLIC_URL` must be a public bucket URL or CDN URL that can serve uploaded listing images in the browser. If `SMARTSTORE_IMAGE_STORAGE` is empty, the app keeps the local development fallback.
 
+## Phone verification rate limits
+
+Apply the additive `20261212020000_phone_rate_limits` migration with the existing
+Prisma deployment workflow before enabling verification. All server instances
+use the existing PostgreSQL database for OTP counters, even when Redis is
+configured for other features. No new service or credentials are needed for
+these limits. Keep both OTP switches off until the server and migration are ready.
+
+The server checks fixed one-hour windows before calling Authentica. The limits
+count attempts, including requests that may subsequently be rejected.
+
+| Scope | Send | Verify |
+|---|---:|---:|
+| Account | 4 | 12 |
+| Destination | 4 | 10 |
+| Trusted IP | 30 | 90 |
+| Service total | 200 | 600 |
+
+Without a verified proxy chain, requests share one conservative IP allowance.
+Set `SMARTSTORE_OTP_TRUSTED_PROXY_HOPS` only after verifying the actual ingress
+path. When the counter store is unavailable the server responds with 503.
+Exhausted limits return 429 and `Retry-After`. The existing cleanup worker
+removes expired windows. Their expiry does not depend on worker timing.
+
 ## Shared Chat Rate Limiting
 
 For multi-instance production deployments, add Upstash Redis REST credentials:

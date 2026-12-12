@@ -66,7 +66,7 @@ async function limit(request: Request, session: AuthSession, action: 'send' | 'v
     const retry = await checkRateLimit({
       namespace: 'phone_' + action + '_' + scope, clientId: phoneDigest(scope, value),
       maxRequests, windowMs: 3600_000,
-    }, process.env.NODE_ENV === 'production');
+    }, true);
     if (retry) throw new OtpFailure('rate_limited', 429, retry);
   }
 }
