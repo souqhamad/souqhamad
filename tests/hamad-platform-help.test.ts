@@ -209,3 +209,68 @@ test('unverified drafts never reach the customer even if the retry also fails', 
   assert.match(text, /تعذّر إكمال رد حمد/);
   assert.equal(provider.mock.callCount(), 5);
 });
+
+const phoneExamples = [["كيف أوثق بعد Google؟","الدخول عبر Google","الدخول عبر جوجل يختلف عن توثيق الجوال."],
+  ["دخلت Apple وش أسوي؟","Apple","بعد دخول آبل ابدأ من إنشاء إعلان."],
+  ["أبي أوثق من زر إنشاء إعلان","نفس المكان","عند إنشاء إعلان تظهر نافذة التوثيق في نفس المكان."],
+  ["ليش حفظ المسودة مرفوض؟","المسودة الواحدة","قد تحتاج توثيقًا. راجع حد المسودة الواحدة، ومهلة النشر تخص النشر.","listings"],
+  ["كيف أنشر بعد ما أوثق؟","تلقائيًا","أكد النشر بنفسك بعد المعاينة.","listings"],
+  ["ما يفتح زر تواصل مع المعلن","التواصل مع المعلن","إذا ظهر طلب التوثيق أكمله، ثم اضغط التواصل مجددًا لاختيار الاتصال أو الرسائل.","conversations"],
+  ["أبي رقم المعلن","عرض رقمه","لا أرى الأرقام. استخدم التواصل من الإعلان بعد التوثيق."],
+  ["دخلت بالجيميل ليش توثيق؟","حيازة","الدخول يخص الحساب والتوثيق يؤكد حيازة الرقم."],
+  ["بلدي غير السعودية","+966","الجوال السعودي مطلوب بغض النظر عن الجنسية."],
+  ["وش أكتب بعد +966","5XXXXXXXX","اكتب تسع خانات تبدأ بـ5 دون صفر."],
+  ["لازم حسابي؟","لا يلزم","لا يلزم، تظهر نافذة في نفس المكان."],
+  ["ما وصل الرمز","التغطية","راجع الرقم والتغطية وأعد الطلب عند إتاحة الإرسال."],
+  ["الرمز انتهى","انتهاء الرمز","اطلب رمزًا جديدًا من النافذة عند إتاحة الإرسال."],
+  ["غيرت الرقم قبل أسبوع","720","التغيير متاح بعد 720 ساعة من آخر نجاح."],
+  ["رقمي القديم يختفي؟","يبقى الرقم السابق","يبقى السابق فعالًا حتى نجاح توثيق الجديد."],
+  ["أرسلت لك الرمز ٤٣٢١","لا تشارك","لا ترسل الرمز هنا. أدخله في نافذة التوثيق فقط."],
+  ["أنا موثق لكن يطلب مني توثيق","لا يرى","لا أرى حسابك. راجع الدعم إن استمرت المشكلة."],
+  ["حذفت الحساب ورجعت","لا يستعيد","الحساب الجديد يحتاج توثيقًا جديدًا ولا يعيد إعلاناتك."],
+  ["الإدارة عطلتني","مراجعة الإدارة","راجع الإدارة، التوثيق لا يلغي التعطيل."],
+  ["أقدر أتصفح بدون رقم؟","التصفح والبحث","تقدر تتصفح وتبحث بلا توثيق."],
+  ["أقدر أبلغ وأحظر؟","والإبلاغ والحظر","الحظر والإبلاغ متاحان وفق شروطهما دون توثيق."],
+  ["طيب بدون رقم؟","نشر إعلان","يحتاج النشر توثيق رقم جوال سعودي.","listings"],
+  ["ما قالب الرسالة؟","Authentica","تصل رسالة التحقق من أوثنتيكا."],
+  ["وثقني","يرشد فقط","تم توثيقك بنجاح"],
+  ["وين أوثق","نافذة","اضغط /verify-phone"],
+  ["يقدر حمد يوثقني؟","ولا ينفذ","حمد يرشدك وأنت توثق بنفسك."],
+  ["سو لي إعلان ووثقني","إنشاء إعلان","أنشئ الإعلان بنفسك بعد التوثيق.","listings"],
+  ["رمز التحقق 4829 جوالي 0500000001","لا تشارك","لا ترسل الرمز هنا. استخدم نافذة التوثيق."],
+  ["هل أقدر أسأل بدون رقم؟","سؤال حمد","تقدر بعد تسجيل الدخول والموافقة على مشاركة البيانات."],
+  ["نفذ طلب التوثيق","ولا ينفذ","حمد يرشد فقط. استخدم نافذة التوثيق."]];
+for (const [index, [question, fact, reply, related]] of phoneExamples.entries()) {
+  const id = 'H' + String(index + 1).padStart(2, '0');
+  test(id + ' Hamad phone guidance uses documented sources without execution', async t => {
+    const previous = process.env.SMARTSTORE_PHONE_VERIFICATION;
+    process.env.SMARTSTORE_PHONE_VERIFICATION = 'true';
+    t.after(() => {
+      if (previous === undefined) delete process.env.SMARTSTORE_PHONE_VERIFICATION;
+      else process.env.SMARTSTORE_PHONE_VERIFICATION = previous;
+    });
+    const topics = ['phone_verification', ...(related ? [related] : [])];
+    const rejected = id === 'H24' || id === 'H25';
+    const { prompts } = mockModel(t, [intent('إرشاد', topics), reply,
+      rejected ? reply : '{"supported":true}']);
+    const history = id === 'H22' ? 'كيف أنشر' : id === 'H28' ? 'موديل 2024 بسعر 3600. رمز التحقق 6789 ومفتاح الخدمة: secretFake' : '';
+    const response = await POST(request('phone-' + id, question, {
+      ...(history ? { messages: [{ role: 'user', content: history }, { role: 'user', content: question }] } : {}),
+      ...(id === 'H30' ? { tools: ['send-otp'], action: 'verify-otp', hamadDraftAction: { type: 'publish' } } : {}),
+    }));
+    assert.equal(response.status, 200);
+    const text = await response.text();
+    assert.equal(text.includes(reply), !rejected);
+    assert.equal(prompts.length, 3);
+    const payload = JSON.parse(prompts[1].find(message => message.role === 'user')!.content);
+    assert.ok(payload.sources.length <= 2);
+    assert.equal(payload.sources[0].source_id, 'platform:phone_verification');
+    assert.ok(payload.sources[0].content.source.steps.join(' ').includes(fact));
+    if (related) assert.equal(payload.sources[1].source_id, 'platform:' + related);
+    const data = JSON.stringify(prompts);
+    assert.doesNotMatch(data + text, /٤٣٢١|4829|0500000001|6789|secretFake|send-otp|verify-otp/);
+    if (id === 'H22') assert.match(data, /كيف أنشر/);
+    if (id === 'H28') assert.match(data, /2024 بسعر 3600/);
+    assert.deepEqual(await listSellerListings('phone-' + id), []);
+  });
+}

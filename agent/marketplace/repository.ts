@@ -1,3 +1,4 @@
+import { phoneGateEnabled, requirePhone, verifiedContact } from '@/lib/auth/phone-verification';
 import type { StaffMutationGuard } from '@/lib/auth/staff-mutation';
 import { createHash, randomUUID } from 'node:crypto';
 
@@ -1404,7 +1405,7 @@ async function readSellerProfile(sellerId: string, includeListings: boolean, adm
     id: seller.id,
     name: getPublicSellerName(seller),
     picture: seller.picture ?? undefined,
-    phoneNumber: seller.phoneNumber ?? undefined,
+    phoneNumber: phoneGateEnabled() ? undefined : seller.phoneNumber ?? undefined,
     joinedAt: seller.createdAt.toISOString(),
     role: seller.role,
     publishedListingCount,
@@ -2348,6 +2349,7 @@ async function persistNewListing(
     { status: 'submitting'; imageCount: number } | { status: 'draft'; imageCount?: never }
   ),
 ) {
+  if (!options.historicalFixture) await requirePhone(user);
   const id = createListingId(user.id, options.idempotencyKey);
   const replayIds = options.idempotencyKey ? [id] : [];
   for (const replayId of replayIds) {
@@ -2403,6 +2405,7 @@ async function persistNewListing(
           // Use the same seller key as publication, deletion and draft edits.
           // Read Committed sees the last holder's committed changes after waiting.
           await lockSellerListingEvidenceEntities(tx, id, user.id);
+          if (!options.historicalFixture) await requirePhone(user, tx);
           for (const replayId of replayIds) {
             const saved = await tx.listing.findUnique({ where: { id: replayId }, include: { images: true } });
             if (saved) {
@@ -2508,6 +2511,7 @@ export async function updateListingForSeller(
   listingId: string,
   sellerId: string,
   updates: UpdateListingInput,
+  actor?: AuthSessionUser,
 ) {
   // An omitted field preserves the saved value; explicit null clears an
   // optional field. The file store represents cleared fields as undefined.
@@ -2555,6 +2559,7 @@ export async function updateListingForSeller(
       include: { images: true },
     });
     if (!record || record.sellerId !== sellerId || ['deleted', 'submitting'].includes(record.status)) return null;
+    if (record.status === 'draft') await requirePhone(actor?.id === sellerId ? actor : sellerId, tx);
     const existing = toListingRecord(record);
 
     const category = updates.category ?? existing.category;
@@ -2649,6 +2654,7 @@ export async function setListingStatusForSeller(
   sellerId: string,
   status: Extract<ListingStatus, 'published' | 'paused' | 'sold' | 'deleted'>,
   requiredStatus?: ListingStatus,
+  actor?: AuthSessionUser,
 ) {
   if (!shouldUseDatabaseStore()) {
     const existingListing = memoryStore.getListing(listingId);
@@ -2726,6 +2732,7 @@ export async function setListingStatusForSeller(
     }
     let trackLegacyDraft = false;
     if (status === 'published' && isNewListingPublication(existing)) {
+      await requirePhone(actor?.id === sellerId ? actor : sellerId, tx);
       const current = await tx.listing.findUnique({ where: { id: listingId },
         select: { status: true, firstPublishedAt: true, firstPublicationTracked: true } });
       if (!current || current.status !== existing.status) return null;
@@ -3198,6 +3205,29 @@ export async function setPrimaryListingImageForSeller(
   return mappedListing;
 }
 
+// Filter the customer copy only. A historical number must not become a current contact.
+async function protectContacts<T extends Conversation>(rows: T[], viewerId: string) {
+  if (!phoneGateEnabled() || !rows.some(row => row.messages?.some(item => item.metadata?.phoneNumber))) return rows;
+  const ids = [...new Set(rows.flatMap(row => [row.buyerId, row.sellerId]))];
+  const [users, blocks] = await Promise.all([
+    prisma.user.findMany({ where: { id: { in: ids } }, select: {
+      id: true, phoneNumber: true, verifiedPhoneHash: true, deletedAt: true, phoneVerifiedAt: true,
+    } }),
+    prisma.userBlock.findMany({ where: { OR: [
+      { blockerId: viewerId, blockedId: { in: ids } }, { blockedId: viewerId, blockerId: { in: ids } },
+    ] }, select: { blockerId: true, blockedId: true } }),
+  ]);
+  const phones = new Map(users.map(user => [user.id, verifiedContact(user)]));
+  const blocked = new Set(blocks.map(block => block.blockerId === viewerId ? block.blockedId : block.blockerId));
+  for (const row of rows) for (const item of row.messages ?? []) {
+    if (!phones.get(viewerId) || blocked.has(row.buyerId) || blocked.has(row.sellerId) ||
+        item.type !== 'contact_share' || item.metadata?.phoneNumber !== phones.get(item.senderId)) {
+      if (item.metadata) delete item.metadata.phoneNumber;
+    }
+  }
+  return rows;
+}
+
 export async function listUserConversationsPage(
   userId: string,
   filters: PaginationInput = {},
@@ -3264,7 +3294,7 @@ export async function listUserConversationsPage(
     take: pagination.take,
   });
 
-  return toPaginatedResponse(conversations.map(toConversationRecord), pagination);
+  return toPaginatedResponse(await protectContacts(conversations.map(toConversationRecord), userId), pagination);
 }
 
 export async function getConversationForUser(
@@ -3312,7 +3342,7 @@ export async function getConversationForUser(
     },
   });
 
-  return conversation ? toConversationRecord(conversation) : null;
+  return conversation ? (await protectContacts([toConversationRecord(conversation)], userId))[0] : null;
 }
 
 export async function deleteConversationForUser(
@@ -3708,8 +3738,10 @@ async function lockConversationParticipants(
 async function lockActiveConversationTarget(
   tx: Prisma.TransactionClient,
   target: { listingId: string; buyerId: string; sellerId: string },
+  buyer: Actor,
 ) {
   await lockConversationParticipants(tx, target);
+  await requirePhone(buyer, tx);
   const current = await tx.listing.findFirst({
     where: { id: target.listingId, sellerId: target.sellerId, status: 'published', seller: { deletedAt: null } },
     select: { id: true },
@@ -3717,6 +3749,18 @@ async function lockActiveConversationTarget(
   return Boolean(current) && await tx.user.count({
     where: { id: { in: [target.sellerId, target.buyerId] }, deletedAt: null },
   }) === 2;
+}
+
+export async function readVerifiedListingPhone(buyer: AuthSessionUser, listingId: string, sellerId: string) {
+  return prisma.$transaction(async tx => {
+    if (!await lockActiveConversationTarget(tx, { listingId, sellerId, buyerId: buyer.id }, buyer)) return null;
+    if (await tx.userBlock.findFirst({ where: { OR: [
+      { blockerId: buyer.id, blockedId: sellerId }, { blockerId: sellerId, blockedId: buyer.id },
+    ] }, select: { id: true } })) return null;
+    return verifiedContact(await tx.user.findUnique({ where: { id: sellerId }, select: {
+      phoneNumber: true, phoneVerifiedAt: true, verifiedPhoneHash: true, deletedAt: true,
+    } }));
+  });
 }
 
 export async function getConversationBlockStatus(
@@ -3769,6 +3813,7 @@ export async function createConversationForListing(
   buyer: Actor,
 ) {
   const buyerId = getActorId(buyer);
+  await requirePhone(buyer);
 
   if (!shouldUseDatabaseStore()) {
     const result = memoryStore.createConversationForListing(listingId, buyerId);
@@ -3855,11 +3900,11 @@ export async function createConversationForListing(
 
   if (existing) {
     const allowed = await prisma.$transaction(tx =>
-      lockActiveConversationTarget(tx, { listingId, sellerId: listing.sellerId, buyerId }));
+      lockActiveConversationTarget(tx, { listingId, sellerId: listing.sellerId, buyerId }, buyer));
     if (!allowed) return { status: 'not_found' as const, conversation: null };
     return {
       status: 'existing' as const,
-      conversation: toConversationRecord(existing),
+      conversation: (await protectContacts([toConversationRecord(existing)], buyerId))[0],
     };
   }
 
@@ -3867,7 +3912,7 @@ export async function createConversationForListing(
 
   try {
     conversation = await prisma.$transaction(async (tx) => {
-      if (!await lockActiveConversationTarget(tx, { listingId, sellerId: listing.sellerId, buyerId })) return null;
+      if (!await lockActiveConversationTarget(tx, { listingId, sellerId: listing.sellerId, buyerId }, buyer)) return null;
       const created = await tx.conversation.create({
         data: {
           listingId,
@@ -3923,12 +3968,12 @@ export async function createConversationForListing(
     }
 
     const allowed = await prisma.$transaction(tx =>
-      lockActiveConversationTarget(tx, { listingId, sellerId: listing.sellerId, buyerId }));
+      lockActiveConversationTarget(tx, { listingId, sellerId: listing.sellerId, buyerId }, buyer));
     if (!allowed) return { status: 'not_found' as const, conversation: null };
 
     return {
       status: 'existing' as const,
-      conversation: toConversationRecord(racedConversation),
+      conversation: (await protectContacts([toConversationRecord(racedConversation)], buyerId))[0],
     };
   }
 
@@ -4290,6 +4335,7 @@ export async function addConversationMessage(
   options: { operationKey?: string } = {},
 ) {
   const senderId = getActorId(sender);
+  await requirePhone(sender);
   // Keep the operation identity on the source row, independently of the
   // short-lived HTTP receipt. Scope it again here for internal callers.
   const messageId = options.operationKey ? `message-${createHash('sha256')
@@ -4386,7 +4432,9 @@ export async function addConversationMessage(
   }
 
   const delivery = await prisma.$transaction(async tx => {
-    await lockConversationUserPair(tx, conversation.buyerId, conversation.sellerId);
+    if (phoneGateEnabled()) await lockConversationParticipants(tx, conversation);
+    else await lockConversationUserPair(tx, conversation.buyerId, conversation.sellerId);
+    await requirePhone(sender, tx);
     const current = await tx.conversation.findFirst({
       where: { id: conversationId, buyerId: conversation.buyerId, sellerId: conversation.sellerId,
         buyer: { deletedAt: null }, seller: { deletedAt: null } },
@@ -4500,6 +4548,7 @@ export async function addConversationMessage(
 }
 
 export async function shareSellerContact(conversationId: string, actor: Actor) {
+  await requirePhone(actor);
   const actorId = getActorId(actor);
 
   if (!shouldUseDatabaseStore()) {
@@ -4541,6 +4590,7 @@ export async function shareSellerContact(conversationId: string, actor: Actor) {
 
   const sharing = await prisma.$transaction(async tx => {
     await lockConversationParticipants(tx, conversation);
+    await requirePhone(actor, tx);
     const current = await tx.conversation.findFirst({
       where: { id: conversationId, buyerId: conversation.buyerId, sellerId: conversation.sellerId,
         buyer: { deletedAt: null }, seller: { deletedAt: null } },

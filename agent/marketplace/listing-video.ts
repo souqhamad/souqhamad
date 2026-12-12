@@ -282,12 +282,12 @@ export async function cleanupListingVideos(listingId?: string) {
     where: {
       ...byListing,
       status: { not: 'retired' },
-      OR: [{ listingId: null }, { listing: { status: 'deleted' } }, { status: 'uploading', expiresAt: { lte: now } }],
+      OR: [{ listingId: null }, { listing: { status: 'deleted', seller: { archiveUntil: null } } }, { status: 'uploading', expiresAt: { lte: now } }],
     },
     data: { status: 'retired', cleanedAt: null },
   });
   await prisma.listingVideo.updateMany({
-    where: { ...byListing, status: 'pending', createdAt: { lt: new Date(now.getTime() - 14 * 86_400_000) } },
+    where: { ...byListing, listing: { seller: { archiveUntil: null } }, status: 'pending', createdAt: { lt: new Date(now.getTime() - 14 * 86_400_000) } },
     data: { status: 'rejected' },
   });
   const videos = await prisma.listingVideo.findMany({

@@ -1,3 +1,4 @@
+import { phoneDenial, phoneErrorResponse } from '@/lib/auth/phone-verification';
 import { z } from 'zod';
 
 import {
@@ -178,6 +179,10 @@ export async function POST(request: Request, context: RouteContext) {
   const { conversationId } = await context.params;
   const action = 'action' in parsed.data ? parsed.data.action : 'send_message';
   const messageBody = 'body' in parsed.data ? parsed.data.body : '';
+  if (action === 'send_message' || action === 'share_contact') {
+    const denial = await phoneDenial(session.user);
+    if (denial) return denial;
+  }
   const idempotency = await reserveIdempotencyKey(request, {
     namespace:
       action === 'share_contact'
@@ -207,6 +212,7 @@ export async function POST(request: Request, context: RouteContext) {
     | Awaited<ReturnType<typeof addConversationMessage>>;
 
   let replayedMessage = false;
+  try {
   if ('body' in parsed.data) {
     const delivery = await addConversationMessage(
       conversationId,
@@ -241,6 +247,12 @@ export async function POST(request: Request, context: RouteContext) {
     );
   } else {
     result = await unblockConversationUser(conversationId, session.user);
+  }
+  } catch (error) {
+    await idempotency?.abandon();
+    const response = phoneErrorResponse(error);
+    if (response) return response;
+    throw error;
   }
 
   if (result.status === 'not_found') {

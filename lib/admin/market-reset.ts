@@ -12,6 +12,8 @@ export const marketResetMaxRows = 50_000;
 // Explicit inventory, not arbitrary table names received from a browser.
 // New models must be reviewed before a destructive preview can be executed.
 export const marketResetModels = [
+  { kind: 'PhoneChallenge', label: 'تحديات التوثيق المحمية', mode: 'preserve' },
+  { kind: 'PhoneVerification', label: 'إثباتات الجوال المحمية', mode: 'preserve' },
   { kind: 'Listing', label: 'الإعلانات', mode: 'delete' },
   { kind: 'ListingImage', label: 'صور الإعلانات', mode: 'delete' },
   { kind: 'ListingImageUpload', label: 'سجلات رفع الصور', mode: 'cleanup' },
@@ -108,6 +110,10 @@ async function inspect(tx: Prisma.TransactionClient) {
     (SELECT count(*) FROM "EvidenceCase" WHERE status<>'disposed')::bigint AS "evidenceCases",
     (SELECT count(*) FROM "EvidenceCase" WHERE "legalHold"=true)::bigint AS "heldEvidenceCases",
     (SELECT count(*) FROM "Commission")::bigint AS commissions`;
+  const archiveCount = await tx.user.count({ where: { archiveUntil: { gt: new Date() } } });
+  if (archiveCount || (process.env.SMARTSTORE_PHONE_VERIFICATION === 'true' && Number(protectedData.heldEvidenceCases))) {
+    blockers.push({ code: 'retention_active', count: archiveCount + Number(protectedData.heldEvidenceCases) });
+  }
   const profileImages = await tx.user.count({ where: { picture: { not: null } } });
   const accountSecurityRecords = await tx.adminAuditLog.count({ where: accountSecurityAuditWhere });
   const digest = createHash('sha256');

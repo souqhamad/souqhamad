@@ -7,6 +7,14 @@ import { notifySellerFollowersOfPublishedListing, notifySimilarListingFollowersO
 type Payload = { listingId?: string; userId?: string; messageId?: string; source?: string };
 /** Re-read source and recipients so delayed delivery cannot revive deleted content. */
 export async function deliverNotificationJob(kind: string, payload: Payload) {
+  if (kind === 'phone-changed' && payload.userId) {
+    if (!await prisma.user.count({ where: { id: payload.userId, deletedAt: null, phoneVerifiedAt: { not: null } } })) return;
+    const { sendNativePushToUser } = await import('./native-push');
+    await sendNativePushToUser(payload.userId, {
+      title: 'تنبيه أمني من سوق حمد', body: 'تغيّر رقم الجوال الموثّق لحسابك. إذا لم تطلب التغيير فتواصل مع الدعم.', url: '/account',
+    });
+    return;
+  }
   if (kind === 'listing-published' && payload.listingId) {
     await deliverPublishedListingNotifications(payload.listingId);
     return;

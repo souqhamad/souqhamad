@@ -12,6 +12,7 @@ export type AuthSessionUser = {
 
 export type AuthSession = {
   user: AuthSessionUser;
+  sessionId?: string;
   issuedAt: number;
   expiresAt: number;
   scope?: 'admin';
@@ -114,6 +115,7 @@ export function createSignedSession(user: AuthSessionUser, scope?: AuthSession['
   const now = Math.floor(Date.now() / 1000);
   const session: AuthSession = {
     user,
+    sessionId: randomBytes(20).toString('hex'),
     issuedAt: now,
     expiresAt: now + sessionMaxAgeSeconds,
     scope,

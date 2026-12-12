@@ -191,7 +191,7 @@ jobs:
         with:
           repository: souqhamad/souqhamad-app
           # Update deliberately when validating a new server/mobile version pair.
-          ref: 4fb630c2875eb70470176dcb7a0edb44e02179bf
+          ref: 8f498cd1225227a8bb15c27ac2d2b0d87ebad760
           path: AI
           ssh-key: ${{ secrets.MOBILE_APP_CHECKOUT_KEY }}
           persist-credentials: false

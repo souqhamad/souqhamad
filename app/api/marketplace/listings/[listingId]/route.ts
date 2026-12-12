@@ -1,3 +1,5 @@
+import { phoneDenial, phoneGateEnabled } from '@/lib/auth/phone-verification';
+import { isNewListingPublication } from '@/agent/marketplace/listing-limits';
 import { listingPriceModeSchema, listingPriceSchema, validListingPriceMode } from '@/lib/marketplace/amounts';
 import { z } from 'zod';
 
@@ -152,6 +154,11 @@ export async function PATCH(request: Request, context: RouteContext) {
   const action = actionSchema.safeParse(payload);
 
   if (action.success) {
+    const candidate = action.data.action === 'publish' ? await getListing(listingId) : null;
+    if (candidate?.sellerId === session.user.id && isNewListingPublication(candidate)) {
+      const denial = await phoneDenial(session.user);
+      if (denial) return denial;
+    }
     const idempotency = await reserveIdempotencyKey(request, {
       namespace: `listing_action:${action.data.action}`,
       actorKey: `${session.user.id}:${listingId}`,
@@ -163,7 +170,6 @@ export async function PATCH(request: Request, context: RouteContext) {
 
     let listing;
     try {
-      const candidate = action.data.action === 'publish' ? await getListing(listingId) : null;
       if (candidate?.sellerId === session.user.id && candidate.status === 'draft' &&
         candidate.category.trim() && candidate.compliance.humanDecision !== 'block') {
         const fields = [
@@ -180,7 +186,7 @@ export async function PATCH(request: Request, context: RouteContext) {
         }
       }
       listing = await setListingStatusForSeller(listingId, session.user.id, getActionStatus(action.data.action),
-        action.data.action === 'delete_draft' ? 'draft' : undefined);
+        action.data.action === 'delete_draft' ? 'draft' : undefined, session.user);
     } catch (error) {
       await idempotency?.abandon();
       const creationError = listingCreationErrorResponse(error);
@@ -246,6 +252,13 @@ export async function PATCH(request: Request, context: RouteContext) {
     if (updates.data.category !== existing.category) return Response.json({ error: 'invalid_category', message: 'اختر تصنيفًا من القائمة.' }, { status: 400 });
   }
 
+  if (phoneGateEnabled()) {
+    const candidate = await getListing(listingId);
+    if (candidate?.sellerId === session.user.id && candidate.status === 'draft') {
+      const denial = await phoneDenial(session.user);
+      if (denial) return denial;
+    }
+  }
   const idempotency = await reserveIdempotencyKey(request, {
     namespace: 'listing_update',
     actorKey: `${session.user.id}:${listingId}`,
@@ -259,6 +272,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     listingId,
     session.user.id,
     updates.data,
+    session.user,
   ).catch(async (error: unknown) => {
     await idempotency?.abandon();
     const creationError = listingCreationErrorResponse(error);

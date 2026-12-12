@@ -1,5 +1,6 @@
 'use client';
 
+import { normalizeContactPhoneNumber } from '@/lib/auth/contact-profile';
 import { adminSignInHref } from '@/lib/auth/admin-sign-in';
 
 import { AdminPageHeading } from '@/components/admin/page-heading';
@@ -38,6 +39,11 @@ type AdminUserRecord = {
   name?: string;
   picture?: string;
   phoneNumber?: string;
+  phoneManaged?: boolean;
+  phoneVerifiedAt?: string;
+  closedBy?: string;
+  archiveUntil?: string;
+  phoneHistory?: { id: string; maskedPhone: string; verifiedAt: string }[];
   phoneUpdatedAt?: string;
   role: 'user' | 'moderator' | 'admin' | string;
   deletedAt?: string;
@@ -113,6 +119,8 @@ export default function AdminUsersPage() {
   const [savingUserId, setSavingUserId] = useState<string | null>(null);
   const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
   const [userAction, setUserAction] = useState<'disable' | 'restore' | 'permanent' | null>(null);
+  const [reviewReason, setReviewReason] = useState('');
+  const [reveal, setReveal] = useState<{ userId: string; id: string; phone?: string; busy?: boolean; error?: string } | null>(null);
   const [pendingUserConfirm, setPendingUserConfirm] = useState<{
     user: AdminUserRecord;
     action: 'soft' | 'permanent' | 'restore';
@@ -153,11 +161,14 @@ export default function AdminUsersPage() {
           params.set('includeDeleted', '1');
         }
 
-        if (appliedQuery) {
+        const normalized = normalizeContactPhoneNumber(appliedQuery);
+        const contact = normalized.ok && normalized.phoneNumber;
+        if (appliedQuery && !contact) {
           params.set('query', appliedQuery);
         }
 
         const response = await fetch(`/api/admin/users?${params}`, {
+          ...(contact ? { headers: { 'X-Admin-Contact-Search': contact } } : {}),
           cache: 'no-store',
           signal: request.signal,
         });
@@ -341,7 +352,7 @@ export default function AdminUsersPage() {
   );
 
   const deleteUser = useCallback(
-    async (user: AdminUserRecord, mode: 'soft' | 'permanent') => {
+    async (user: AdminUserRecord, mode: 'soft' | 'permanent', reason?: string) => {
       const request = beginMutation();
       invalidateLoad();
       const isPermanent = mode === 'permanent';
@@ -353,6 +364,7 @@ export default function AdminUsersPage() {
       try {
         const response = await fetch(`/api/admin/users/${user.id}?mode=${mode}`, {
           method: 'DELETE',
+          ...(reason ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) } : {}),
         });
         const payload = (await response.json().catch(() => null)) as {
           message?: string;
@@ -405,7 +417,7 @@ export default function AdminUsersPage() {
   );
 
   const restoreUser = useCallback(
-    async (user: AdminUserRecord) => {
+    async (user: AdminUserRecord, reason?: string) => {
       const request = beginMutation();
       invalidateLoad();
       setPendingUserConfirm(null);
@@ -417,7 +429,7 @@ export default function AdminUsersPage() {
         const response = await fetch(`/api/admin/users/${user.id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ accountStatus: 'active' }),
+          body: JSON.stringify({ accountStatus: 'active', reason }),
         });
         const payload = (await response.json().catch(() => null)) as {
           user?: AdminUserRecord;
@@ -479,16 +491,19 @@ export default function AdminUsersPage() {
           pendingUserConfirm && deletingUserId === pendingUserConfirm.user.id,
         )}
         loadingText="جاري التنفيذ..."
-        onCancel={() => setPendingUserConfirm(null)}
+        onCancel={() => { setReviewReason(''); setPendingUserConfirm(null); }}
         onConfirm={() => {
           if (!pendingUserConfirm) {
             return;
           }
 
+          const reason = pendingUserConfirm.user.phoneManaged ? reviewReason.trim() : undefined;
+          if (pendingUserConfirm.user.phoneManaged && (!reason || reason.length < 5 || /[\d٠-٩۰-۹]/.test(reason))) return;
+          setReviewReason('');
           if (pendingUserConfirm.action === 'restore') {
-            void restoreUser(pendingUserConfirm.user);
+            void restoreUser(pendingUserConfirm.user, reason);
           } else {
-            void deleteUser(pendingUserConfirm.user, pendingUserConfirm.action);
+            void deleteUser(pendingUserConfirm.user, pendingUserConfirm.action, reason);
           }
         }}
         open={Boolean(pendingUserConfirm)}
@@ -500,7 +515,35 @@ export default function AdminUsersPage() {
               : 'تأكيد تعطيل الحساب'
         }
         tone={pendingUserConfirm?.action === 'restore' ? 'default' : 'danger'}
-      />
+      >
+        {pendingUserConfirm?.user.phoneManaged && <label>سبب الإجراء (خمسة أحرف على الأقل دون أرقام)
+          <input className="w-full rounded-md border bg-background p-2" maxLength={200} value={reviewReason}
+            onChange={event => setReviewReason(event.target.value)} /></label>}
+      </ActionConfirmDialog>
+      <ActionConfirmDialog open={!!reveal && reveal.userId === selectedId && adminAccessRole === 'owner'}
+        title="مراجعة إثبات الجوال" confirmLabel={reveal?.phone ? 'إغلاق' : 'عرض الرقم'}
+        description="يُسجّل سبب الاطلاع ووقت الوصول في سجل الإدارة." loading={reveal?.busy}
+        onCancel={() => { setReveal(null); setReviewReason(''); }}
+        onConfirm={async () => {
+          if (!reveal || reveal.busy) return;
+          if (reveal.phone) { setReveal(null); setReviewReason(''); return; }
+          const reason = reviewReason.trim();
+          if (reason.length < 5 || /[\d٠-٩۰-۹]/.test(reason)) return;
+          setReveal({ ...reveal, busy: true });
+          const request = beginMutation();
+          const response = await fetch('/api/admin/users/' + encodeURIComponent(reveal.userId), {
+            method: 'PATCH', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ revealVerification: reveal.id, reason }),
+          }).catch(() => null);
+          const data = await response?.json().catch(() => null);
+          if (request.isCurrent()) setReveal(current => current?.id === reveal.id ? {
+            ...reveal, busy: false, ...(response?.ok && data?.phone ? { phone: data.phone } : { error: 'تعذّر عرض الرقم.' }),
+          } : current);
+        }}>
+        {reveal?.phone ? <bdi dir="ltr">{reveal.phone}</bdi> : <label>سبب الاطلاع (خمسة أحرف على الأقل دون أرقام)
+          <input className="w-full rounded-md border bg-background p-2" maxLength={200} value={reviewReason}
+            onChange={event => setReviewReason(event.target.value)} />{reveal?.error}</label>}
+      </ActionConfirmDialog>
       <div className="admin-page smartstore-stable-content">
         <AdminPageHeading title="إدارة المستخدمين" actions={<Button variant="outline" onClick={() => void refreshUsers(1)}>تحديث</Button>} />
 
@@ -680,7 +723,7 @@ export default function AdminUsersPage() {
                         <input
                           className="h-11 min-w-0 flex-1 rounded-md border bg-background px-3 text-left text-sm font-medium outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/20"
                           dir="ltr"
-                          disabled={isBusy || isOwnerAccount}
+                          disabled={isBusy || isOwnerAccount || user.phoneManaged}
                           inputMode="tel"
                           name={`user-${user.id}-phoneNumber`}
                           onChange={(event) =>
@@ -694,7 +737,7 @@ export default function AdminUsersPage() {
                         />
                         <Button
                           className="rounded-md"
-                          disabled={isBusy || isOwnerAccount || hasConflicts || !draft.phoneNumber}
+                          disabled={isBusy || isOwnerAccount || user.phoneManaged || hasConflicts || !draft.phoneNumber}
                           onClick={() => void saveUser(user.id, '')}
                           type="button"
                           variant="outline"
@@ -720,7 +763,13 @@ export default function AdminUsersPage() {
                     </div>
                     <div className="flex min-w-0 items-center gap-2 rounded-md bg-background px-2.5 py-1.5">
                       <Phone className="size-4 text-primary" />
-                      الرقم: {user.phoneNumber ? 'محفوظ' : 'غير محفوظ'}
+                      الرقم: {user.phoneManaged ? user.phoneVerifiedAt ? 'موثق' : 'غير موثق' : user.phoneNumber ? 'محفوظ' : 'غير محفوظ'}
+                      {user.closedBy === 'self' && ' · محذوف ذاتيًا'}
+                      {user.archiveUntil && <span> · محفوظ حتى {formatDate(user.archiveUntil)}</span>}
+                      {user.phoneHistory?.map(entry => <span key={entry.id} className="block">
+                        <bdi dir="ltr">{entry.maskedPhone}</bdi> · SMS · {formatDate(entry.verifiedAt)}
+                        {adminAccessRole === 'owner' && <button type="button" className="admin-button" onClick={() => { setReviewReason(''); setReveal({ userId: user.id, id: entry.id }); }}>عرض بسبب موثّق</button>}
+                      </span>)}
                     </div>
                     <div className="flex min-w-0 items-center gap-2 rounded-md bg-background px-2.5 py-1.5">
                       <BadgeCheck className="size-4 text-primary" />
@@ -768,7 +817,7 @@ export default function AdminUsersPage() {
                         {isDeleting && userAction === 'disable' ? 'جار التعطيل...' : 'تعطيل الحساب'}
                       </Button>
                     )}
-                    {isOwner && isSoftDeleted && !isOwnerAccount ? (
+                    {isOwner && isSoftDeleted && !isOwnerAccount && user.closedBy !== 'self' ? (
                       <Button
                         className="rounded-md"
                         disabled={isBusy}

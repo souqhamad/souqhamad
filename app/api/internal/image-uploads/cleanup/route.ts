@@ -1,3 +1,4 @@
+import { cleanupPhoneVerification } from '@/lib/auth/phone-verification';
 import { drainNotificationDeliveries } from '@/lib/push/delivery-jobs';
 import { cleanupExpiredDirectImageUploads } from '@/agent/marketplace/direct-image-uploads';
 import { directImageRoute, imageUploadWorkerAuthorized } from '@/lib/api/direct-image-upload-route';
@@ -10,7 +11,10 @@ export const runtime = 'nodejs';
 
 export async function POST(request: Request) {
   if (!imageUploadWorkerAuthorized(request)) return Response.json({ error: 'worker_auth_required' }, { status: 401, headers: noStoreHeaders });
-  return directImageRoute(async () => ({ ...await cleanupExpiredDirectImageUploads(),
+  return directImageRoute(async () => {
+    await cleanupPhoneVerification();
+    return ({ ...await cleanupExpiredDirectImageUploads(),
     objects: await cleanupPendingImageObjects(), notifications: await drainNotificationDeliveries(10),
-    videos: await cleanupListingVideos() }));
+    videos: await cleanupListingVideos() });
+  });
 }

@@ -4,7 +4,7 @@ import { marketplaceCategoryOptionGroups } from '@/lib/marketplace/category-opti
 import { getMaxListingsPerSeller, listingPublicationWindowMessage } from '@/agent/marketplace/listing-limits';
 import { getMaxListingImagesPerListing } from '@/agent/marketplace/listing-image-limits';
 
-export const platformHelpTopics = ['overview', 'account', 'listings', 'my_listings', 'listing_media', 'search', 'conversations', 'favorites', 'reports', 'notifications', 'follows', 'support', 'commissions', 'terms', 'privacy', 'listing_policy', 'deletion'] as const;
+export const platformHelpTopics = ['overview', 'phone_verification', 'account', 'listings', 'my_listings', 'listing_media', 'search', 'conversations', 'favorites', 'reports', 'notifications', 'follows', 'support', 'commissions', 'terms', 'privacy', 'listing_policy', 'deletion'] as const;
 type HelpTopic = typeof platformHelpTopics[number];
 type Workflow = { path: string; title: string; steps: string[] };
 
@@ -21,7 +21,21 @@ const listingEditorHelp = [
   'تبقى بيانات الإعلان الجديد وصوره في النموذج عند متابعة التعديل أو حذف المسودة السابقة. تأكيد «الخروج دون حفظ» يتجاهل المدخلات غير المحفوظة وتبقى أي مسودة محفوظة.',
 ];
 
+const phoneHelp = [
+  'الدخول عبر Google أو Apple يخص الحساب. توثيق الجوال يثبت حيازة الرقم لحماية التعاملات، ويكفي مرة لنفس الحساب ما دام الرقم موثقًا.',
+  'إذا كان الرقم غير موثق تظهر نافذة في نفس المكان عند إنشاء إعلان أو حفظ مسودة أو نشر إعلان جديد، وعند التواصل مع المعلن أو عرض رقمه أو بدء محادثة أو إرسال رسالة أو مشاركة رقم. لا يلزم فتح حسابي، وهو خيار إضافي لإدارة الرقم.',
+  'أدخل جوالاً سعوديًا بعد البادئة الثابتة ‎+966، تسع خانات تبدأ بـ5 بالشكل ‎5XXXXXXXX دون صفر أو مفتاح آخر. الشرط يخص الرقم وحده ولا يثبت الجنسية ولا يتطلب نفاذ.',
+  'أدخل رمز SMS من Authentica في نافذة التوثيق داخل التطبيق فقط. لا تشارك الرمز مع حمد أو الموظفين أو في أي محادثة. إرسال الرسالة وحده لا يكمل التوثيق.',
+  'بعد النجاح ارجع لنفس الإجراء وأكّده بنفسك. لا يتم الحفظ أو النشر أو إرسال الرسالة تلقائيًا. تبقى شروط النشر والمسودة الواحدة والحظر سارية.',
+  'التصفح والبحث وقراءة الإعلان والإبلاغ والحظر متاحة وفق شروطها دون توثيق الجوال. سؤال حمد يتطلب تسجيل الدخول والموافقة على مشاركة البيانات مع الذكاء الاصطناعي فقط.',
+  'تغيير الرقم من حسابي يتطلب دخولًا حديثًا بعد مرور 30 يومًا كاملة (720 ساعة) من آخر توثيق ناجح. يبقى الرقم السابق فعالًا حتى توثيق الرقم الجديد بنجاح.',
+  'إذا لم تصل الرسالة راجع الرقم والتغطية والرسائل. إذا رفض الرمز راجع إدخاله. عند انتهاء الرمز اطلب رمزًا جديدًا من النافذة حين يُتاح الإرسال. عند استمرار المشكلة تواصل مع الدعم.',
+  'الحساب الجديد بعد الحذف الذاتي يحتاج توثيقًا جديدًا ولا يستعيد الإعلانات القديمة. تعطيل الإدارة يتطلب مراجعة الإدارة ولا يلغيه التوثيق.',
+  'حمد يرشد فقط ولا يرى رقمك أو حالة حسابك أو موعد أهليتك أو نتيجة الإرسال ولا ينفذ التوثيق أو يفتح النافذة.',
+];
+
 const workflows: Partial<Record<HelpTopic, Workflow>> = {
+  phone_verification: { path: '/account', title: 'توثيق الجوال', steps: phoneHelp },
   overview: { path: '/', title: 'سوق حمد', steps: ['منصة لعرض الإعلانات والتواصل بين المستخدمين. حمد يجيب عن أسئلتك حول استخدام المنصة وسياساتها.'] },
   account: { path: '/account', title: 'حسابي', steps: ['افتح «حسابي» لإدارة بياناتك وإعلاناتك ومفضلتك وإعدادات الحساب.', 'من إعدادات الحساب تقدر تعدّل بياناتك وصورة حسابك. ومن قسم «المظهر» تقدر تختار الوضع الفاتح أو الداكن أو مظهر النظام.', 'يتطلب استخدام حمد تسجيل الدخول بأحد مزودي الدخول المتاحين. لا تشارك بيانات الدخول داخل المحادثة.'] },
   listings: { path: '/create/manual', title: 'إضافة إعلان', steps: [
@@ -57,7 +71,12 @@ const policiesByTopic: Partial<Record<HelpTopic, (typeof platformPolicies)[keyof
 };
 
 export function getPlatformHelp(topic: HelpTopic, supportsInlineDrafts = false) {
-  const workflow = workflows[topic];
+  const base = workflows[topic];
+  const enabled = process.env.SMARTSTORE_PHONE_VERIFICATION === 'true';
+  const workflow = topic === 'phone_verification' && !enabled
+    ? { ...workflows.account!, steps: ['لم يُفعّل توثيق الجوال في هذه النسخة. لا تفترض توفر نافذة أو خدمة تحقق.'] }
+    : enabled && base && ['account', 'listings', 'conversations', 'my_listings'].includes(topic)
+      ? { ...base, steps: [...base.steps, phoneHelp[1], phoneHelp[4]] } : base;
   const source = topic === 'listings' && workflow
     ? { ...workflow, steps: [...workflow.steps, ...(supportsInlineDrafts ? listingEditorHelp : [])] }
     : policiesByTopic[topic] ?? workflow;

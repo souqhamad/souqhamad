@@ -39,6 +39,10 @@ test('owner market reset is atomic, preserves users and retains durable storage 
     const owner = await prisma.user.create({ data: { id: 'reset-owner', email: 'reset-owner@example.test', role: 'admin', name: 'Original owner', phoneNumber: '+966500000001',
       picture: 'https://test-images.example.invalid/listings/2026/10/profile.webp', termsVersion: 'retained-consent', platformAgreementVersion: 'retained-agreement' } });
     const buyer = await prisma.user.create({ data: { id: 'reset-buyer', email: 'reset-buyer@example.test', role: 'user', deletedAt: new Date() } });
+    await prisma.phoneChallenge.create({ data: { id: 'test', userId: owner.id, sessionHash: 'fixture',
+      phoneHash: 'fixture', sealedPhone: '', state: 'used', expiresAt: new Date(0) } });
+    await prisma.phoneVerification.create({ data: { userId: owner.id, maskedPhone: '****0001',
+      sealedPhone: 'synthetic', verifiedAt: new Date(0) } });
     const listing = await prisma.listing.create({ data: { sellerId: owner.id, category: 'furniture', title: 'Disposable reset fixture', status: 'published' } });
     const image = await prisma.listingImage.create({ data: { id: 'reset-picture', listingId: listing.id, originalUrl: owner.picture!, displayUrl: owner.picture!, thumbnailUrl: owner.picture!, qualityScore: 100, status: 'approved' } });
     const video = await prisma.listingVideo.create({ data: {
@@ -152,7 +156,7 @@ test('owner market reset is atomic, preserves users and retains durable storage 
       for (const model of marketResetModels) {
         if (model.mode === 'cleanup') continue;
         const rows = await prisma.$queryRawUnsafe<Array<{ count: bigint }>>(`SELECT count(*) FROM "${model.kind}"`);
-        assert.equal(Number(rows[0].count), 0, model.kind);
+        assert.equal(Number(rows[0].count), model.mode === 'preserve' ? 1 : 0, model.kind);
       }
       assert.equal(await prisma.adminAuditLog.count(), 3);
       assert.ok(await prisma.adminAuditLog.findUnique({ where: { id: result.operationId } }));
