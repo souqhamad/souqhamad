@@ -61,11 +61,13 @@ returns 409. Listing edits and message deletion still operate, while case copies
 and event history preserve evidence. Routine destructive maintenance remains
 disabled in production.
 
-Cases remain protected after closing. The default retention is 180 days after
-closure; owner-level administrators may extend it or place/release an explicit
-hold with a reason. Disposal requires a closed case, elapsed retention, complete
-capture, no hold, no related open case or unpaid listing commission, a reason,
-and the exact confirmation. Disposal is manual, never caused by account deletion.
+The [standard retention period](database-production.md#data-retention) is
+30 days after closure. Authorized administrators may extend it in 30-day
+increments or place and release an explicit hold with a reason. Ordinary
+cleanup protects undisposed cases even after the deadline. The platform
+owner's separate disposal action requires a reason and exact confirmation.
+It can override the deadline and holds, and records their prior values.
+Account deletion does not trigger evidence disposal.
 Files are deleted first, then the snapshot, asset metadata and event payloads are
 erased transactionally. Partial storage failure remains `disposing` and can be
 resumed. A content-free disposal marker remains. Existing originals are not

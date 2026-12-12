@@ -24,6 +24,12 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByRole('heading', { level: 1, name: policy.label, exact: true })).toBeVisible();
       await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `https://souqhamad.com${policy.href}`);
 
+      if (policy.href === '/privacy' || policy.href === '/delete-account') {
+        const text = page.locator('main');
+        await expect(text).toContainText('إثبات الرقم السابق لمدة 30 يومًا من نجاح التغيير');
+        await expect(text).toContainText('30 يومًا من تاريخ حذف الحساب');
+        await expect(text).toContainText('30 يومًا بعد إغلاقها');
+      }
       const nav = page.getByRole('navigation', { name: 'سياسات سوق حمد' });
       await expect(nav.getByRole('link')).toHaveCount(publicLegalLinks.length);
       await expect(nav.getByRole('link', { name: policy.label, exact: true })).toHaveAttribute('aria-current', 'page');

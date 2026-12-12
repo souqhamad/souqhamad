@@ -1,5 +1,6 @@
 'use client';
 
+import { retentionDays } from '@/lib/platform/policies';
 import { useState } from 'react';
 import Image from 'next/image';
 import {
@@ -86,7 +87,6 @@ export function EvidencePanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [reason, setReason] = useState('');
-  const [days, setDays] = useState(180);
   const [confirmation, setConfirmation] = useState('');
   async function load(page = 1) {
     setBusy(true);
@@ -110,7 +110,7 @@ export function EvidencePanel({
       const response = await fetch(endpoint, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, reason, days, confirmation }),
+        body: JSON.stringify({ action, reason, days: action === 'evidence_extend' ? retentionDays : undefined, confirmation }),
       });
       if (!response.ok) {
         const result = await response.json().catch(() => ({}));
@@ -352,19 +352,7 @@ export function EvidencePanel({
                         className="min-h-20 rounded border bg-background p-2"
                       />
                     </label>
-                    <label className="grid gap-1">
-                      التمديد بالأيام
-                      <input
-                        type="number"
-                        min={1}
-                        max={3650}
-                        value={days}
-                        onChange={(event) =>
-                          setDays(Number(event.target.value))
-                        }
-                        className="h-10 rounded border bg-background px-2"
-                      />
-                    </label>
+                    <p className="self-center">مدة كل تمديد للاحتفاظ بالأدلة {retentionDays} يومًا.</p>
                     <Button
                       type="button"
                       variant="outline"

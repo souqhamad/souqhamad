@@ -84,10 +84,21 @@ test('deletion policy provides the native action and independent support path wi
   assert.match(deletion, /عند وجود أدلة محمية أو سجلات رسوم، يعطل الحساب/);
   assert.match(deletion, /الرسوم المستحقة وسجل التسويات السابقة/);
   assert.match(deletion, /تحذف اشتراكات إشعارات الحساب ورموز إشعارات أجهزته في الحالتين/);
-  assert.match(deletion, /180 يومًا بعد إغلاقها/);
+  assert.match(deletion, /30 يومًا بعد إغلاقها/);
   assert.match(deletion, /إتلاف الأدلة ليس آليًا/);
   assert.match(deletion, /لا يضمن إزالة كل نسخة من التخزين المنفصل/);
   assert.doesNotMatch(deletion, /إعدادات الحساب أو إدارة الحساب|إذا كان الخيار متاحًا/);
+});
+
+test('both customer notices distinguish the start of each 30-day retention window', () => {
+  for (const policy of [platformPolicies.privacy, platformPolicies.deletion]) {
+    const text = JSON.stringify(policy);
+    assert.match(text, /إثبات الرقم السابق لمدة 30 يومًا من نجاح التغيير/);
+    assert.match(text, /30 يومًا من تاريخ حذف الحساب/);
+    assert.match(text, /30 يومًا بعد إغلاقها/);
+    assert.match(text, /حجز نظامي/);
+    assert.doesNotMatch(text, /مدة موحدة|180 يومًا/);
+  }
 });
 
 test('public legal navigation includes every canonical policy and matches paths exactly', () => {

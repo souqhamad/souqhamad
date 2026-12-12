@@ -1,3 +1,4 @@
+import { retentionCutoff } from '@/lib/platform/retention';
 import { Prisma, type ListingVideo } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { assertStaffMutationAccess } from '@/lib/auth/staff-mutation';
@@ -287,7 +288,7 @@ export async function cleanupListingVideos(listingId?: string) {
     data: { status: 'retired', cleanedAt: null },
   });
   await prisma.listingVideo.updateMany({
-    where: { ...byListing, listing: { seller: { archiveUntil: null } }, status: 'pending', createdAt: { lt: new Date(now.getTime() - 14 * 86_400_000) } },
+    where: { ...byListing, listing: { seller: { archiveUntil: null } }, status: 'pending', createdAt: { lte: retentionCutoff(now) } },
     data: { status: 'rejected' },
   });
   const videos = await prisma.listingVideo.findMany({

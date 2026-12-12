@@ -196,6 +196,14 @@ export default function AdminSiteMessagePage() {
               />
             </label>
           </div>
+          {siteMessage.message.trim() && <section className="admin-record" aria-label="معاينة الرسالة">
+            <h2 className="text-sm font-semibold">معاينة قبل الحفظ</h2>
+            <p className="text-xs text-muted-foreground">
+              {{ info: 'معلومة', warning: 'تنبيه', maintenance: 'صيانة' }[siteMessage.type]}
+              {' · '}{siteMessage.isEnabled ? 'العرض مفعّل في النموذج' : 'العرض متوقف في النموذج'}
+            </p>
+            <p className="whitespace-pre-wrap break-words" dir="auto">{siteMessage.message}</p>
+          </section>}
           <label className="flex items-center gap-2 text-sm">
             <input
               disabled={fieldsDisabled}

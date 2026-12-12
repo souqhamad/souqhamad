@@ -1,3 +1,5 @@
+import { retentionDays } from '@/lib/platform/policies';
+import { retentionDeadline } from '@/lib/platform/retention';
 import { assertStaffMutationAccess } from '@/lib/auth/staff-mutation';
 import { createHash } from 'node:crypto';
 import { after } from 'next/server';
@@ -182,9 +184,9 @@ export async function actOnCaseEvidence(sourceType: EvidenceSource, sourceId: st
   if (action === 'evidence_dispose' && !isPlatformOwner(session)) return Response.json({ error: 'owner_required' }, { status: 403, headers: noStoreHeaders });
   if (action !== 'evidence_retry' && !(await hasVerifiedAdminAccess(session))) return Response.json({ error: 'owner_required' }, { status: 403 });
   const reason = 'reason' in payload && typeof payload.reason === 'string' ? payload.reason.trim().slice(0, 500) : '';
-  const days = 'days' in payload ? Number(payload.days) : 0;
+  const days = action === 'evidence_extend' && 'days' in payload ? Number(payload.days) : 0;
   if (action !== 'evidence_retry' && reason.length < 5) return Response.json({ error: 'reason_required' }, { status: 400 });
-  if (action === 'evidence_extend' && (!Number.isInteger(days) || days < 1 || days > 3650)) return Response.json({ error: 'invalid_retention_days' }, { status: 400 });
+  if (action === 'evidence_extend' && days !== retentionDays) return Response.json({ error: 'invalid_retention_days' }, { status: 400 });
   if (action === 'evidence_dispose' && (!('confirmation' in payload) || payload.confirmation !== 'إتلاف الأدلة')) return Response.json({ error: 'confirmation_required' }, { status: 400 });
   const result = await prisma.$transaction(async tx => {
     await lockCaseEntities(tx, sourceType, sourceId);
@@ -209,7 +211,7 @@ export async function actOnCaseEvidence(sourceType: EvidenceSource, sourceId: st
       await tx.evidenceCase.update({ where: { id: current.id }, data: { status: 'disposing' } });
     } else if (action === 'evidence_extend') {
       const base = Math.max(Date.now(), current.retainUntil?.getTime() ?? 0);
-      await tx.evidenceCase.update({ where: { id: current.id }, data: { retainUntil: new Date(base + days * 86_400_000) } });
+      await tx.evidenceCase.update({ where: { id: current.id }, data: { retainUntil: retentionDeadline(new Date(base)) } });
     } else if (action === 'evidence_hold' || action === 'evidence_release') {
       await tx.evidenceCase.update({ where: { id: current.id }, data: { legalHold: action === 'evidence_hold' } });
     }

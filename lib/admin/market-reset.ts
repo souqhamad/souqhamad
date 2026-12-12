@@ -1,3 +1,4 @@
+import { retentionCutoff } from '@/lib/platform/retention';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
@@ -199,8 +200,9 @@ export async function executeMarketReset(input: MarketResetInput) {
     // Listing triggers enqueue public-file deletion and cancel their manifests.
     // Also cancel orphaned manifests, preserving them beyond signed transfer expiry
     // so delayed uploads/worker messages cannot make their objects undiscoverable.
+    const cutoff = retentionCutoff(new Date());
     deleted.ListingImageUpload = (await tx.listingImageUpload.deleteMany({ where: {
-      cleanupAt: { not: null }, expiresAt: { lt: new Date(Date.now() - 7 * 86_400_000) },
+      cleanupAt: { lte: cutoff }, expiresAt: { lte: cutoff },
     } })).count;
     await tx.listingImageUpload.updateMany({ data: { status: 'cancelled', errorCode: 'owner_market_reset', cleanupAt: null,
       leaseToken: null, leaseUntil: null } });

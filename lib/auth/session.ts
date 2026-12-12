@@ -281,7 +281,7 @@ export function hasCommissionAgreement(request: Request) {
   return Boolean(getCommissionAgreement(request));
 }
 
-function getConfiguredAdminEmails() {
+export function getConfiguredAdminEmails() {
   return (process.env.SMARTSTORE_ADMIN_EMAILS ?? '')
     .split(',')
     .map((email) => email.trim().toLowerCase())

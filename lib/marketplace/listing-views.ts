@@ -1,10 +1,10 @@
+import { retentionCutoff } from '@/lib/platform/retention';
 import { createHash } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 
 import { prisma } from '@/lib/db/prisma';
 
 const listingViewReceiptNamespace = 'listing_view';
-const listingViewReceiptTtlMs = 7 * 24 * 60 * 60_000;
 const listingViewReceiptCleanupInterval = 256;
 let listingViewReceiptWrites = 0;
 
@@ -22,7 +22,7 @@ export async function recordPublicListingView(
   database: Pick<PrismaClient, '$transaction'> = prisma,
 ) {
   const key = createHash('sha256').update(visitId).digest('hex');
-  const receiptCutoff = new Date(Date.now() - listingViewReceiptTtlMs);
+  const receiptCutoff = retentionCutoff(new Date());
 
   try {
     return await database.$transaction(async (tx) => {
@@ -62,7 +62,7 @@ export async function recordPublicListingView(
         await tx.apiIdempotencyKey.deleteMany({
           where: {
             namespace: listingViewReceiptNamespace,
-            createdAt: { lt: receiptCutoff },
+            createdAt: { lte: receiptCutoff },
             status: 'completed',
           },
         });

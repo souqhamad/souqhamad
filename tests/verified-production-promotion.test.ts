@@ -1,3 +1,4 @@
+import { retentionDays } from '@/lib/platform/policies';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -275,5 +276,7 @@ test('promotion workflow trusts only main-push gate completions and isolates its
   assert.deepEqual(action.env, { GITHUB_TOKEN: '${{ github.token }}',
     RENDER_DEPLOY_HOOK_URL: '${{ secrets.RENDER_DEPLOY_HOOK_URL }}' });
   assert.doesNotMatch(JSON.stringify(workflow), /AWS_|pull_request_target/);
-  assert.equal(workflow.jobs.promote.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'))?.if, '${{ always() }}');
+  const artifact = workflow.jobs.promote.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));
+  assert.equal(artifact?.if, '${{ always() }}');
+  assert.equal(artifact?.with?.['retention-days'], retentionDays);
 });

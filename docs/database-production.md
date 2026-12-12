@@ -85,6 +85,35 @@ When the database store is enabled, listings, images, conversations, messages, f
   sign-in. `APPLE_CLIENT_ID` is the separate web Services ID when web Apple
   sign-in is enabled.
 
+### Data retention
+
+The standard period is 30 elapsed days (720 hours). The public constant
+`retentionDays` in `lib/platform/policies.ts` supplies the server calculations
+and the mobile catalog. Run the mobile catalog sync after policy changes.
+If set, `SMARTSTORE_ACCOUNT_RETENTION_DAYS` must be `30`. A conflicting value
+blocks phone verification and new account retention calculations. Leaving the
+setting empty uses the approved default. The SMS and phone enforcement flags
+are independent.
+
+| Record | Start of the period |
+| --- | --- |
+| Superseded phone proof | Successful verification of the replacement number. The proof for an active number has no retirement deadline. |
+| Archived account | Self-deletion or administrative disablement when archived. Repeating the operation preserves the deadline. |
+| Evidence | Closure of the report. Reopening clears the closure deadline. Each explicit extension adds 30 days. |
+| Closed reports and deleted listings | Last update, subject to the existing evidence, archive, conversation and payment checks. |
+| Search state, completed requests and view receipts | Last update for search state and completed requests, creation for individual view receipts. |
+| Media and notification metadata | Completion of cleanup, or delivery job completion. Upload receipts must also be past transfer expiry for the full period. Pending video review uses the creation time. |
+| On-device Hamad history | Last update, checked on read. |
+
+The deadline makes a record eligible for its existing cleanup or manual
+review. It does not schedule a blanket deletion. Active cases, documented
+extensions and protected records can outlast this period. See
+[evidence handling](customer-evidence.md) for the separate owner action.
+The migration `20261213000000_unified_retention` updates both evidence
+triggers without rewriting stored deadlines or deleting existing records.
+OTP validity, change eligibility, signed URLs and rate limits have separate
+clocks. Externally managed backups have their own provider settings.
+
 ### Apple authorization and account deletion
 
 Apply migration `20261102000000_store_apple_authorization_tokens` before deploying

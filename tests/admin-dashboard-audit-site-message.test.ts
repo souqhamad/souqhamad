@@ -75,7 +75,7 @@ test('audit log is server protected, paginated, filterable and read-only', async
 
   assert.match(route, /hasVerifiedAdminAccess/);
   assert.match(route, /parsePaginationFromRequest/);
-  assert.match(route, /orderBy: \[\{ createdAt: 'desc' \}/);
+  assert.match(route, /orderBy: sort === 'oldest' \? \[\{ createdAt: 'asc' \}, \{ id: 'asc' \}\] : \[\{ createdAt: 'desc' \}, \{ id: 'desc' \}\]/);
   assert.match(route, /admin:/);
   assert.match(route, /actionValue/);
   assert.match(route, /createdAt:/);

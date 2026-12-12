@@ -196,7 +196,7 @@ export function WorkspaceDashboard({ appUsage, overviewLoading = false, onRefres
             </h2>
             <div className="admin-panel-body grid gap-3 text-sm sm:grid-cols-3">
               <Link
-                href="/admin/moderation"
+                href="/admin/moderation#pending-listings"
                 className="flex flex-wrap justify-between gap-2"
               >
                 <span>إعلانات تنتظر المراجعة</span>
@@ -210,7 +210,7 @@ export function WorkspaceDashboard({ appUsage, overviewLoading = false, onRefres
                 <strong>{number(incomplete)}</strong>
               </Link>
               <Link
-                href="/admin/commissions"
+                href="/admin/commissions?status=due"
                 className="flex flex-wrap justify-between gap-2"
               >
                 <span>عمولات مستحقة</span>
@@ -306,7 +306,10 @@ export function WorkspaceDashboard({ appUsage, overviewLoading = false, onRefres
                             scope="row"
                             className="py-3 text-start font-normal"
                           >
-                            {commissionLabels[row.status] ?? row.status}
+                            <Link className="text-primary underline-offset-4 hover:underline" prefetch={false}
+                              href={`/admin/commissions?status=${encodeURIComponent(row.status)}`}>
+                              {commissionLabels[row.status] ?? row.status}
+                            </Link>
                           </th>
                           <td className="text-center">{number(row.count)}</td>
                           <td className="text-end"><SaudiRiyalAmount amount={number(row.amount)} /></td>

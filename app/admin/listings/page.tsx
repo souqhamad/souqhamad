@@ -219,7 +219,7 @@ function AdminListingCard({
       <dl className="grid gap-3 rounded-md border p-3 text-sm sm:grid-cols-2">
         <div><dt className="text-muted-foreground">رقم الإعلان</dt><dd className="break-all"><bdi>{listing.id}</bdi></dd></div>
         <div><dt className="text-muted-foreground">المعلن</dt><dd className="break-all">
-          {canReadHistory ? <Link href={`/admin/users?query=${encodeURIComponent(listing.sellerId)}`} className="text-primary underline">
+          {canReadHistory ? <Link href={`/admin/users?userId=${encodeURIComponent(listing.sellerId)}`} className="text-primary underline">
             {listing.seller?.name || listing.seller?.email || listing.sellerId}
           </Link> : listing.seller?.name || listing.seller?.email || listing.sellerId}
         </dd></div>
@@ -227,6 +227,12 @@ function AdminListingCard({
         <div><dt className="text-muted-foreground">أول نشر</dt><dd><AdminListingDate value={listing.firstPublishedAt} /></dd></div>
         <div><dt className="text-muted-foreground">آخر تحديث للسجل</dt><dd><AdminListingDate value={listing.updatedAt} /></dd></div>
       </dl>
+
+      {canReadHistory && <nav className="flex flex-wrap gap-4 text-sm text-primary underline" aria-label="سجلات الإعلان">
+        <Link href={`/admin/moderation?listingId=${encodeURIComponent(listing.id)}`}>بلاغات الإعلان</Link>
+        <Link href={`/admin/commissions?listingId=${encodeURIComponent(listing.id)}`}>رسوم الإعلان</Link>
+        <Link href={`/admin/audit-log?targetType=listing&targetId=${encodeURIComponent(listing.id)}`}>سجل الإدارة</Link>
+      </nav>}
 
       {activeImage && <div className="grid aspect-[4/3] max-h-80 place-items-center overflow-hidden rounded-md border bg-background"><ResilientImage src={getListingDisplayUrl(activeImage)!} fallbackSrcs={[activeImage.originalUrl, activeImage.thumbnailUrl].filter((url): url is string => Boolean(url))} alt={listing.title ?? 'صورة الإعلان'} className="h-full w-full object-contain" fallback={<ImageIcon className="size-8 text-muted-foreground" />} /></div>}
       {listing.images.length === 0 && <ListingNoPhoto className="aspect-[4/3] max-h-80 overflow-hidden rounded-md border" />}

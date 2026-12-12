@@ -106,7 +106,7 @@ jobs:
             playwright-report/
             test-results/
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 30
 
   api-contracts:
     name: Server API Contracts
@@ -149,7 +149,7 @@ jobs:
             playwright-report/
             test-results/
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 30
 
   mobile-contracts:
     name: Mobile And PostgreSQL Contracts
@@ -191,7 +191,7 @@ jobs:
         with:
           repository: souqhamad/souqhamad-app
           # Update deliberately when validating a new server/mobile version pair.
-          ref: 8f498cd1225227a8bb15c27ac2d2b0d87ebad760
+          ref: 6f179b2cafe1a8643b5415c21f99e30894d12419
           path: AI
           ssh-key: ${{ secrets.MOBILE_APP_CHECKOUT_KEY }}
           persist-credentials: false
@@ -252,7 +252,7 @@ jobs:
             coverage/mobile-*.md
             coverage/mobile-*.log
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 30
 
   production-readiness:
     name: Production Readiness

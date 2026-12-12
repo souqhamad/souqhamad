@@ -1,4 +1,6 @@
-import { maskPhone, openPhone, phoneGateEnabled, retentionDeadline } from '@/lib/auth/phone-verification';
+import { maskPhone, openPhone, phoneGateEnabled } from '@/lib/auth/phone-verification';
+import { accountRetention } from '@/lib/admin/account-retention';
+import { retentionDeadline } from '@/lib/platform/retention';
 import { hasProtectedUserEvidence } from '@/agent/marketplace/evidence';
 import { isPlatformOwner } from '@/lib/auth/authorization';
 import { assertStaffMutationAccess, withStaffMutationProtection } from '@/lib/auth/staff-mutation';
@@ -77,6 +79,10 @@ function mapUpdatedUser(user: {
   picture: string | null;
   phoneNumber: string | null;
   phoneUpdatedAt: Date | null;
+  lastActiveAt: Date | null;
+  closedBy: string | null;
+  archiveUntil: Date | null;
+  phoneVerifiedAt: Date | null;
   role: string;
   deletedAt: Date | null;
   commissionAgreementVersion: string | null;
@@ -100,8 +106,11 @@ function mapUpdatedUser(user: {
     email: user.email,
     name: user.name ?? undefined,
     picture: user.picture ?? undefined,
-        phoneNumber: phoneGateEnabled() ? maskPhone(user.phoneNumber) : user.phoneNumber ?? undefined,
-        ...(phoneGateEnabled() ? { phoneManaged: true } : {}),
+    lastActiveAt: user.lastActiveAt?.toISOString(),
+    closedBy: user.closedBy ?? undefined,
+    ...accountRetention(user),
+    phoneNumber: phoneGateEnabled() || user.phoneVerifiedAt ? maskPhone(user.phoneNumber) : user.phoneNumber ?? undefined,
+    ...(phoneGateEnabled() || user.phoneVerifiedAt ? { phoneManaged: true, phoneVerifiedAt: user.phoneVerifiedAt?.toISOString() } : {}),
     phoneUpdatedAt: user.phoneUpdatedAt?.toISOString() ?? undefined,
     role: isConfiguredAdminEmail(user.email) ? 'owner' : user.role,
     deletedAt: user.deletedAt?.toISOString() ?? undefined,
@@ -290,6 +299,7 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
         { status: 409, headers: noStoreHeaders });
     }
     await assertStaffMutationAccess(tx, session, 'admin');
+
     await tx.user.update({
       where: { id: userId },
       data: {
@@ -336,6 +346,7 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
         picture: true,
         phoneNumber: true,
         phoneUpdatedAt: true,
+        lastActiveAt: true, closedBy: true, archiveUntil: true, phoneVerifiedAt: true,
         role: true,
         deletedAt: true,
         commissionAgreementVersion: true,
@@ -457,7 +468,7 @@ async function deleteUser(request: Request, context: RouteContext) {
     );
   }
 
-  const hasOwnerLevelAdminAccess = await hasVerifiedAdminAccess(session);
+  const hasOwnerLevelAdminAccess = isPlatformOwner(session);
 
   if (requestedMode === 'permanent' && !hasOwnerLevelAdminAccess) {
     return Response.json(
@@ -481,7 +492,8 @@ async function deleteUser(request: Request, context: RouteContext) {
 
   const deleteMode = requestedMode;
   let reason: string | undefined;
-  if (phoneGateEnabled()) {
+  let closed: { deletedAt: Date; archiveUntil: Date } | undefined;
+  if (phoneGateEnabled() || request.body) {
     if (await rejectOversizedRequest(request, maxAdminUserUpdateBytes)) return Response.json({ error: 'too_large' }, { status: 413 });
     const input = z.object({ reason: reviewReason }).strict().safeParse(await request.json().catch(() => null));
     if (!input.success) return Response.json({ error: 'review_reason_required' }, { status: 400 });
@@ -502,7 +514,7 @@ async function deleteUser(request: Request, context: RouteContext) {
     if (!current) {
       return Response.json({ error: 'user_not_found' }, { status: 404, headers: noStoreHeaders });
     }
-    await assertStaffMutationAccess(tx, session, 'admin');
+    await assertStaffMutationAccess(tx, session, deleteMode === 'permanent' ? 'owner' : 'admin');
     // A restore may have completed after the initial read. Check the locked
     // current row, so permanent deletion cannot act on a stale disabled state.
     if (deleteMode === 'permanent' && !current.deletedAt) {
@@ -511,11 +523,14 @@ async function deleteUser(request: Request, context: RouteContext) {
         message: 'The account must be disabled before permanent deletion.',
       }, { status: 409, headers: noStoreHeaders });
     }
-    if (deleteMode === 'soft' && current.closedBy === 'self' && (current.archiveUntil || phoneGateEnabled())) {
+    // A retained evidence row without an archive may still need a later
+    // administrative block against registration via another sign-in provider.
+    if (deleteMode === 'soft' && current.deletedAt &&
+        (current.closedBy === 'admin' || current.archiveUntil || phoneGateEnabled())) {
       return Response.json({ error: 'account_archived' }, { status: 409 });
     }
-    if (deleteMode === 'permanent' && (phoneGateEnabled() || current.archiveUntil || current.phoneVerifiedAt)) {
-      if ((current.archiveUntil && current.archiveUntil > new Date()) || await hasProtectedUserEvidence(existing.id, tx) ||
+    if (deleteMode === 'permanent' && current.deletedAt) {
+      if (accountRetention(current).retentionActive || await hasProtectedUserEvidence(existing.id, tx) ||
           await tx.commission.count({ where: { sellerId: existing.id } })) {
         return Response.json({ error: 'retention_active', message: 'الحساب محفوظ للمراجعة أو لوجود التزامات مالية.' }, { status: 409 });
       }
@@ -551,11 +566,13 @@ async function deleteUser(request: Request, context: RouteContext) {
       return;
     }
 
-    if (phoneGateEnabled()) await tx.phoneChallenge.updateMany({ where: { userId: existing.id }, data: { state: 'cancelled', sealedPhone: '' } });
+    const deletedAt = current.deletedAt ?? new Date();
+    const archive = phoneGateEnabled() || !!current.phoneVerifiedAt;
+    if (archive) await tx.phoneChallenge.updateMany({ where: { userId: existing.id }, data: { state: 'cancelled', sealedPhone: '' } });
+    closed = { deletedAt, archiveUntil: retentionDeadline(deletedAt) };
     await tx.user.update({
       where: { id: existing.id },
-      data: { deletedAt: existing.deletedAt ?? new Date(), closedBy: 'admin',
-        ...(phoneGateEnabled() ? { archiveUntil: current.archiveUntil ?? retentionDeadline(new Date()) } : {}) },
+      data: { ...closed, closedBy: 'admin' },
     });
   }, { isolationLevel: 'ReadCommitted' });
 
@@ -573,6 +590,7 @@ async function deleteUser(request: Request, context: RouteContext) {
     {
       status: deleteMode === 'permanent' ? 'deleted' : 'soft_deleted',
       mode: deleteMode,
+      ...closed,
       userId: existing.id,
     },
     { headers: noStoreHeaders },

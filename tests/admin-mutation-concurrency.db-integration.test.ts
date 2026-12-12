@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
 import { PATCH as editListing } from '@/app/api/admin/listings/[listingId]/route';
+import { accountAction } from '@/lib/admin/account-status';
+import { GET as listUsers } from '@/app/api/admin/users/route';
+import { GET as listFees } from '@/app/api/admin/commissions/route';
+import { GET as listReports } from '@/app/api/admin/moderation/route';
+import { GET as listAudit } from '@/app/api/admin/audit-log/route';
 import { DELETE as deleteUser } from '@/app/api/admin/users/[userId]/route';
 import { createSignedSession } from '@/lib/auth/session';
 import { prisma } from '@/lib/db/prisma';
@@ -15,6 +20,22 @@ function permittedDatabase() {
   assert.equal(url.pathname, '/smartstore_codex_test');
   assert.equal(process.env.SMARTSTORE_MARKETPLACE_STORE, 'database');
   return true;
+}
+
+async function clearReportFixtures(ownerId: string) {
+  const reports = await prisma.report.findMany({ where: { reporterId: ownerId }, select: { id: true } });
+  const conversations = await prisma.userReport.findMany({ where: { reporterId: ownerId }, select: { id: true } });
+  const sourceIds = [...reports, ...conversations].map(row => row.id);
+  if (!sourceIds.length) return;
+  const cases = await prisma.evidenceCase.findMany({ where: { sourceId: { in: sourceIds } }, select: { id: true } });
+  const ids = cases.map(c => c.id);
+  await prisma.evidenceCase.updateMany({ where: { id: { in: ids } }, data: { status: 'disposing' } });
+  await prisma.evidenceEvent.deleteMany({ where: { caseId: { in: ids } } });
+  await prisma.evidenceAsset.deleteMany({ where: { caseId: { in: ids } } });
+  await prisma.evidenceCase.updateMany({ where: { id: { in: ids } }, data: {
+    status: 'disposed', snapshot: {}, snapshotHash: '', participantIds: [], conversationIds: [], listingId: null,
+  } });
+  await prisma.evidenceCase.deleteMany({ where: { id: { in: ids } } });
 }
 
 async function fixture(t: TestContext) {
@@ -37,11 +58,92 @@ async function fixture(t: TestContext) {
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   t.after(async () => {
+    await clearReportFixtures(owner.id);
     await prisma.adminAuditLog.deleteMany({ where: { adminId: owner.id } });
     await prisma.user.deleteMany({ where: { id: { in: [owner.id, seller.id] } } });
   });
   return { owner, seller, request };
 }
+
+
+test('PostgreSQL filters actual account states, report targets, commission summaries and audit history before pagination', async t => {
+  if (!permittedDatabase()) return t.skip('Requires the named disposable loopback PostgreSQL test database.');
+  const { request, owner, seller } = await fixture(t);
+  const get = async (route: (req: Request) => Promise<Response>, params: Record<string, string>, expected = 200) => {
+    const res = await route(request('/api/admin/records?' + new URLSearchParams(params), 'GET'));
+    assert.equal(res.status, expected);
+    return res.json();
+  };
+  const at = new Date('2026-01-01T21:00:00Z'); // Midnight in Riyadh
+  const day = { from: '2026-01-02', to: '2026-01-02' };
+  const base = { userId: seller.id, includeDeleted: '1' };
+  const users = async (params: Record<string, string>) => get(listUsers, { ...base, ...params });
+  await prisma.user.update({ where: { id: seller.id }, data: { lastActiveAt: at, commissionAgreementAccepted: at } });
+  const active = await users({ status: 'active', role: 'user', verified: 'no', agreement: 'yes', dateField: 'activity', ...day });
+  assert.equal(active.pagination.total, 1);
+  assert.equal(active.users[0].lastActiveAt, at.toISOString());
+  assert.equal((await users({ dateField: 'activity', to: '2026-01-01' })).pagination.total, 0);
+  assert.equal((await users({ role: 'owner' })).pagination.total, 0);
+  assert.equal((await users({ role: 'owner', userId: owner.id })).pagination.total, 1);
+  assert.equal((await users({ verified: 'yes' })).pagination.total, 0);
+  await get(listUsers, { status: 'invented' }, 400);
+  await get(listUsers, { from: '2026-02-31' }, 400);
+  await get(listUsers, { from: '2026-01-02', to: '2026-01-01' }, 400);
+  for (const [closedBy, status] of [['admin', 'disabled'], ['self', 'self'], [null, 'unknown']] as const) {
+    await prisma.user.update({ where: { id: seller.id }, data: { deletedAt: at, closedBy } });
+    for (const filter of ['active', 'disabled', 'self', 'unknown']) {
+      const result = await users({ status: filter, dateField: 'closed', ...day });
+      assert.equal(result.pagination.total, filter === status ? 1 : 0, filter);
+    }
+    assert.equal((await users({ includeDeleted: '0' })).pagination.total, 0);
+  }
+  await prisma.user.update({ where: { id: seller.id }, data: { deletedAt: null, closedBy: null } });
+  const items = await Promise.all([12, 2, null].map(async (commissionAmount, index) => {
+    const listing = await prisma.listing.create({ data: {
+      sellerId: seller.id, category: 'furniture', status: 'published', title: 'Desk ' + index,
+      attributes: {}, compliance: { decision: 'allow' },
+    } });
+    return prisma.commission.create({ data: {
+      listingId: listing.id, sellerId: seller.id, commissionAmount, createdAt: at,
+      status: index === 0 ? 'due' : index === 1 ? 'paid' : 'pending_amount',
+    } });
+  }));
+  assert.equal((await users({ listings: 'yes', due: 'yes' })).pagination.total, 1);
+  assert.equal((await users({ due: 'no' })).pagination.total, 0);
+  const fees = { sellerId: seller.id, ...day, sort: 'lowest', limit: '1' };
+  const first = await get(listFees, fees);
+  assert.deepEqual(first.summary, { totalDue: 12, totalPaid: 2, totalRecords: 3 });
+  assert.deepEqual(first.commissions.map((row: { id: string }) => row.id), [items[1].id]);
+  assert.equal((await get(listFees, { ...fees, page: '3' })).commissions[0].id, items[2].id);
+  assert.deepEqual((await get(listFees, { ...fees, min: '12', max: '12' })).summary, { totalDue: 12, totalPaid: 0, totalRecords: 1 });
+  const listingId = items[0].listingId;
+  assert.equal((await get(listFees, { listingId, status: 'paid' })).summary.totalRecords, 0);
+  await get(listFees, { min: '10', max: '5' }, 400);
+  await prisma.report.create({ data: { reporterId: owner.id, listingId, reason: 'wrong % price', createdAt: at } });
+  await prisma.userReport.create({ data: { reporterId: owner.id, targetUserId: seller.id, reason: 'other', status: 'reviewed', createdAt: at } });
+  const complaints = { reporterId: owner.id, targetUserId: seller.id, ...day };
+  assert.deepEqual((await get(listReports, complaints)).totals, { pending: 0, open: 1, reports: 2 });
+  assert.equal((await get(listReports, { ...complaints, query: '%' })).totals.reports, 1);
+  assert.equal((await get(listReports, { ...complaints, type: 'UserReport', status: 'open' })).totals.reports, 0);
+  assert.equal((await get(listReports, { ...complaints, listingId })).totals.reports, 1);
+  assert.equal((await get(listReports, { ...complaints, reporterId: seller.id })).totals.reports, 0);
+  await get(listReports, { status: 'pending' }, 400);
+  const target = { targetType: 'user', targetId: seller.id };
+  for (const [kind, metadata] of Object.entries({
+    disable: { operation: 'admin_user_delete', mode: 'soft' },
+    self: { operation: 'self_user_delete', mode: 'permanent' },
+    permanent: { operation: 'admin_user_delete', mode: 'permanent' },
+    restore: { operation: 'admin_user_update', updates: { accountStatus: 'active' } },
+  })) {
+    await prisma.adminAuditLog.create({ data: { ...target, adminId: owner.id, action: kind === 'restore' ? 'update_user' : 'delete_user', metadata } });
+  }
+  for (const kind of ['self', 'permanent', 'disable', 'restore']) {
+    const history = await get(listAudit, { ...target, action: 'account:' + kind });
+    assert.equal(history.pagination.total, 1);
+    assert.equal(accountAction(history.records[0].action, history.records[0].metadata), kind);
+  }
+  await get(listAudit, { action: 'account:invalid' }, 400);
+});
 
 test('PostgreSQL administrative edits retain a moderation decision and attributes committed after their initial read', { timeout: 20_000 }, async t => {
   if (!permittedDatabase()) return t.skip('Requires the named disposable loopback PostgreSQL test database.');
@@ -101,7 +203,7 @@ test('PostgreSQL administrative permanent deletion cannot delete an account rest
 test('PostgreSQL administrative permanent deletion still deletes an account that remains disabled', { timeout: 20_000 }, async t => {
   if (!permittedDatabase()) return t.skip('Requires the named disposable loopback PostgreSQL test database.');
   const f = await fixture(t);
-  await prisma.user.update({ where: { id: f.seller.id }, data: { deletedAt: new Date() } });
+  await prisma.user.update({ where: { id: f.seller.id }, data: { deletedAt: new Date(Date.now() - 31 * 86400000) } });
   const response = await deleteUser(f.request('/api/admin/users/' + f.seller.id + '?mode=permanent', 'DELETE'), {
     params: Promise.resolve({ userId: f.seller.id }),
   });

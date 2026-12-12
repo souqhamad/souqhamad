@@ -1,3 +1,4 @@
+import { retentionDays } from '@/lib/platform/policies';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -132,7 +133,7 @@ test('production health sanitizes malformed content, transport and body-read fai
   }
 });
 
-test('production health workflow is hourly/manual with read-only permissions, one check and short-lived bounded artifact', () => {
+test('production health workflow is hourly/manual with read-only permissions, one check and 30-day artifact retention', () => {
   const require = createRequire(resolve('package.json'));
   const yaml = createRequire(require.resolve('eslint'))('js-yaml') as { load: (source: string) => unknown };
   const source = readFileSync('.github/workflows/production-health.yml', 'utf8');
@@ -153,6 +154,6 @@ test('production health workflow is hourly/manual with read-only permissions, on
   assert.ok(artifact);
   assert.equal(artifact.if, '${{ always() }}');
   assert.equal(artifact.with?.path, 'coverage/production-health-check.json');
-  assert.equal(artifact.with?.['retention-days'], 3);
+  assert.equal(artifact.with?.['retention-days'], retentionDays);
   assert.equal(artifact.with?.['if-no-files-found'], 'error');
 });

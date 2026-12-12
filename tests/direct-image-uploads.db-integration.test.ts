@@ -554,7 +554,11 @@ test('database cleanup prunes old finished metadata while keeping attached image
   await cancelOwnedDirectImageUpload(f.listing.id, f.seller.id, cancelled.upload.id);
   const attached = await claimed(f);
   await completeDirectImageUpload(attached.id, { leaseToken: attached.claim.leaseToken });
-  const old = new Date(Date.now() - 10 * 24 * 60 * 60_000);
+  const recent = new Date(Date.now() - 29 * 86_400_000);
+  await prisma.listingImageUpload.update({ where: { id: cancelled.upload.id }, data: { cleanupAt: recent, expiresAt: recent } });
+  await cleanupExpiredDirectImageUploads();
+  assert.ok(await prisma.listingImageUpload.findUnique({ where: { id: cancelled.upload.id } }));
+  const old = new Date(Date.now() - 31 * 86_400_000);
   await prisma.listingImageUpload.updateMany({ where: { id: { in: [cancelled.upload.id, attached.id] } }, data: { cleanupAt: old, expiresAt: old } });
   await cleanupExpiredDirectImageUploads();
   assert.equal(await prisma.listingImageUpload.findUnique({ where: { id: cancelled.upload.id } }), null);

@@ -1,3 +1,5 @@
+import { filterCommissions, commissionWhere, commissionOrder, reportWhere, filterReports } from '@/lib/admin/record-queries';
+import type { CommissionFilters, ReportFilters } from '@/lib/admin/record-filters';
 import { phoneGateEnabled, requirePhone, verifiedContact } from '@/lib/auth/phone-verification';
 import type { StaffMutationGuard } from '@/lib/auth/staff-mutation';
 import { createHash, randomUUID } from 'node:crypto';
@@ -5067,7 +5069,26 @@ async function listListingsNeedingReview(pagination: { skip: number; take: numbe
   return listings.map(toListingRecord);
 }
 
-export async function listModerationQueuePage(filters: PaginationInput = {}, focus?: { reportId: string; sourceType: 'Report' | 'UserReport' }) {
+async function moderationTotals(where: ReturnType<typeof reportWhere>, includePending: boolean) {
+  const [reports, conversations, pending] = await Promise.all([
+    prisma.report.groupBy({ by: ['status'], where: where.reports, _count: { _all: true } }),
+    prisma.userReport.groupBy({ by: ['status'], where: where.userReports, _count: { _all: true } }),
+    includePending ? prisma.listing.count({ where: { status: 'pending' } }) : 0,
+  ]);
+  const groups = [...reports, ...conversations];
+  return {
+    pending,
+    open: groups.reduce((sum, group) => sum + (group.status === 'open' ? group._count._all : 0), 0),
+    reports: groups.reduce((sum, group) => sum + group._count._all, 0),
+  };
+}
+
+export async function listModerationQueuePage(
+  filters: PaginationInput = {},
+  focus?: { reportId: string; sourceType: 'Report' | 'UserReport' },
+  criteria?: ReportFilters,
+) {
+  const includePending = !focus && !Object.keys(criteria ?? {}).length;
   const pagination = normalizePagination(filters, {
     defaultLimit: 20,
     maxLimit: 48,
@@ -5075,6 +5096,11 @@ export async function listModerationQueuePage(filters: PaginationInput = {}, foc
 
   if (!shouldUseDatabaseStore()) {
     const queue = memoryStore.listModerationQueue();
+    if (criteria && !focus) {
+      queue.reports = filterReports(queue.reports, criteria);
+      queue.userReports = filterReports(queue.userReports, criteria);
+      if (!includePending) queue.listings = [];
+    }
 
     if (focus) {
       queue.listings = [];
@@ -5083,6 +5109,11 @@ export async function listModerationQueuePage(filters: PaginationInput = {}, foc
     }
 
     return {
+      totals: {
+        pending: queue.listings.length,
+        open: [...queue.reports, ...queue.userReports].filter(report => report.status === 'open').length,
+        reports: queue.reports.length + queue.userReports.length,
+      },
       listings: toPaginatedResponse(
         queue.listings.slice(pagination.skip, pagination.skip + pagination.take),
         pagination,
@@ -5118,10 +5149,16 @@ export async function listModerationQueuePage(filters: PaginationInput = {}, foc
     };
   }
 
-  const [listings, reports, userReports] = await Promise.all([
-    focus ? Promise.resolve([]) : listListingsNeedingReview(pagination),
+  const where = focus ? {
+    reports: { id: focus.sourceType === 'Report' ? focus.reportId : { in: [] } },
+    userReports: { id: focus.sourceType === 'UserReport' ? focus.reportId : { in: [] } },
+  } : reportWhere(criteria ?? {});
+  const order = criteria?.sort === 'updated' ? { updatedAt: 'desc' as const }
+    : { createdAt: criteria?.sort === 'oldest' ? 'asc' as const : 'desc' as const };
+  const [listings, reports, userReports, totals] = await Promise.all([
+    includePending ? listListingsNeedingReview(pagination) : Promise.resolve([]),
     prisma.report.findMany({
-      ...(focus ? { where: { id: focus.sourceType === 'Report' ? focus.reportId : { in: [] } } } : {}),
+      ...(focus || criteria ? { where: where.reports } : {}),
       include: {
         listing: {
           include: {
@@ -5132,12 +5169,12 @@ export async function listModerationQueuePage(filters: PaginationInput = {}, foc
           },
         },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [order, { id: 'desc' }],
       skip: pagination.skip,
       take: pagination.take,
     }),
     prisma.userReport.findMany({
-      ...(focus ? { where: { id: focus.sourceType === 'UserReport' ? focus.reportId : { in: [] } } } : {}),
+      ...(focus || criteria ? { where: where.userReports } : {}),
       include: {
         reporter: { select: { id: true, email: true, name: true } },
         targetUser: { select: { id: true, email: true, name: true } },
@@ -5152,10 +5189,11 @@ export async function listModerationQueuePage(filters: PaginationInput = {}, foc
           },
         },
       },
-      orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
+      orderBy: [...(criteria?.sort ? [] : [{ status: 'asc' as const }]), order, { id: 'desc' }],
       skip: pagination.skip,
       take: pagination.take,
     }),
+    criteria ? moderationTotals(where, includePending) : undefined,
   ]);
   const listingPage = toPaginatedResponse(listings, pagination);
   const reportPage = toPaginatedResponse(reports.map(toReportRecord), pagination);
@@ -5191,6 +5229,7 @@ export async function listModerationQueuePage(filters: PaginationInput = {}, foc
   const userReportPage = toPaginatedResponse(mappedUserReports, pagination);
 
   return {
+    totals,
     listings: listingPage.items,
     reports: reportPage.items,
     userReports: userReportPage.items,
@@ -5679,7 +5718,7 @@ export async function listSellerCommissionsPage(
   return toPaginatedResponse(commissions.map(toCommissionRecord), pagination);
 }
 
-export async function listAdminCommissionsPage(filters: PaginationInput = {}) {
+export async function listAdminCommissionsPage(filters: PaginationInput = {}, criteria: CommissionFilters = { sort: 'updated' }) {
   const pagination = normalizePagination(filters, {
     defaultLimit: 20,
     maxLimit: 48,
@@ -5687,14 +5726,14 @@ export async function listAdminCommissionsPage(filters: PaginationInput = {}) {
 
   if (!shouldUseDatabaseStore()) {
     return toPaginatedResponse(
-      memoryStore
-        .listAdminCommissions()
+      filterCommissions(memoryStore.listAdminCommissions(), criteria)
         .slice(pagination.skip, pagination.skip + pagination.take),
       pagination,
     );
   }
 
   const commissions = await prisma.commission.findMany({
+    where: commissionWhere(criteria),
     include: {
       listing: {
         include: {
@@ -5705,7 +5744,7 @@ export async function listAdminCommissionsPage(filters: PaginationInput = {}) {
         },
       },
     },
-    orderBy: { updatedAt: 'desc' },
+    orderBy: commissionOrder(criteria.sort),
     skip: pagination.skip,
     take: pagination.take,
   });

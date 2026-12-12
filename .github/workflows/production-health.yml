@@ -39,4 +39,4 @@ jobs:
           name: production-health-${{ github.run_id }}-${{ github.run_attempt }}
           path: coverage/production-health-check.json
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 30

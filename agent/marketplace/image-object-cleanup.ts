@@ -1,3 +1,4 @@
+import { retentionCutoff } from '@/lib/platform/retention';
 import { randomUUID, createHash } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { after } from 'next/server';
@@ -126,12 +127,13 @@ export async function cleanupPendingImageObjects(limit = 5) {
     inspected++;
     if (await processImageObjectCleanup(job.imageId, deadline)) cleaned++;
   }
+  const cutoff = retentionCutoff(new Date());
   const completed = await prisma.imageObjectCleanup.findMany({
-    where: { cleanupAt: { lte: new Date(Date.now() - 7 * 24 * 60 * 60_000) } },
+    where: { cleanupAt: { lte: cutoff } },
     select: { id: true }, take: 50,
   });
   if (completed.length) await prisma.imageObjectCleanup.deleteMany({ where: {
-    id: { in: completed.map(job => job.id) }, cleanupAt: { not: null },
+    id: { in: completed.map(job => job.id) }, cleanupAt: { lte: cutoff },
   } });
   return { inspected, cleaned };
 }

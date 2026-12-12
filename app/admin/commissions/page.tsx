@@ -4,6 +4,8 @@ import { adminSignInHref } from '@/lib/auth/admin-sign-in';
 
 import { AdminPageHeading } from '@/components/admin/page-heading';
 import { TechnicalDetails } from '@/components/admin/record-details';
+import Link from 'next/link';
+import { dateFields, RecordFilters, useLinkedFilters } from '@/components/admin/record-filters';
 import { useAdminRequest } from '@/components/admin/use-admin-request';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -31,6 +33,7 @@ type CommissionRecord = {
   commissionRatePercent: 1;
   commissionAmount: number | null;
   status: 'pending_amount' | 'due' | 'paid' | 'waived' | 'disputed';
+  createdAt?: string;
   updatedAt: string;
   paidAt?: string;
   listing: {
@@ -50,16 +53,16 @@ function CommissionAmount({ value }: { value: number | null }) {
   return value == null ? 'غير محدد' : <SaudiRiyalAmount amount={value} />;
 }
 
-function formatStatus(status: CommissionRecord['status']) {
-  const labels = {
-    pending_amount: 'بانتظار قيمة البيع',
-    due: 'مستحقة',
-    paid: 'مدفوعة',
-    waived: 'معفاة',
-    disputed: 'متنازع عليها',
-  };
+const statusLabels = {
+  pending_amount: 'بانتظار قيمة البيع',
+  due: 'مستحقة',
+  paid: 'مدفوعة',
+  waived: 'معفاة',
+  disputed: 'متنازع عليها',
+};
 
-  return labels[status];
+function formatDate(value: string) {
+  return new Date(value).toLocaleString('ar-SA-u-ca-gregory', { timeZone: 'Asia/Riyadh' });
 }
 
 export default function AdminCommissionsPage() {
@@ -78,7 +81,8 @@ export default function AdminCommissionsPage() {
   const [pendingCommissionId, setPendingCommissionId] = useState<string | null>(null);
   const [pendingDeleteCommissionId, setPendingDeleteCommissionId] =
     useState<string | null>(null);
-  const { begin: beginLoad, invalidate: invalidateLoad } = useAdminRequest(isAdminAccessAllowed);
+  const [filters, setFilters] = useLinkedFilters('sellerId listingId status');
+  const { begin: beginLoad, invalidate: invalidateLoad } = useAdminRequest(isAdminAccessAllowed, JSON.stringify(filters));
   const { begin: beginMutation } = useAdminRequest(isAdminAccessAllowed);
 
   const totalDue = useMemo(
@@ -97,6 +101,7 @@ export default function AdminCommissionsPage() {
   );
 
   const refreshCommissions = useCallback(async (page = 1) => {
+    if (!filters) return;
     const request = beginLoad();
     setIsLoading(true);
     setNotice('');
@@ -111,7 +116,8 @@ export default function AdminCommissionsPage() {
       }
       if (!request.isCurrent()) return;
 
-      const response = await fetch(`/api/admin/commissions?page=${page}&limit=20`, {
+      const search = new URLSearchParams(filters).toString();
+      const response = await fetch(`/api/admin/commissions?page=${page}&limit=20${search ? '&' + search : ''}`, {
         cache: 'no-store',
         signal: request.signal,
       });
@@ -151,7 +157,7 @@ export default function AdminCommissionsPage() {
     } finally {
       if (request.isCurrent()) setIsLoading(false);
     }
-  }, [router, verifyAdminAccess, beginLoad]);
+  }, [router, verifyAdminAccess, beginLoad, filters]);
 
   useEffect(() => {
     if (isAdminAccessAllowed) return;
@@ -170,6 +176,10 @@ export default function AdminCommissionsPage() {
     let cancelled = false;
     queueMicrotask(() => {
       if (!cancelled) {
+        setCommissions([]);
+        setSummary(null);
+        setCommissionsPagination(null);
+        setPendingDeleteCommissionId(null);
         void refreshCommissions();
       }
     });
@@ -283,6 +293,16 @@ export default function AdminCommissionsPage() {
           </div>
         )}
 
+        <RecordFilters label="تصفية رسوم المنصة" values={filters ?? {}} onApply={setFilters}
+          primary={[
+            { name: 'query', label: 'بحث', type: 'search', placeholder: 'عنوان الإعلان أو معرّف السجل أو الإعلان أو المعلن' },
+            { name: 'status', label: 'حالة الرسوم', options: { '': 'كل الحالات', ...statusLabels } },
+            { name: 'sort', label: 'الترتيب', options: { '': 'آخر تحديث', newest: 'الأحدث إنشاءً', oldest: 'الأقدم إنشاءً', highest: 'الأعلى رسومًا', lowest: 'الأقل رسومًا' } },
+          ]}
+          extra={[
+            { name: 'min', label: 'أقل رسوم', type: 'number' }, { name: 'max', label: 'أعلى رسوم', type: 'number' },
+            ...dateFields, { name: 'sellerId', label: 'معرّف المعلن المطابق' }, { name: 'listingId', label: 'معرّف الإعلان المطابق' },
+          ]} dateHint="تاريخ إنشاء سجل الرسوم" />
         <section className="admin-statistics sm:grid-cols-3">
           <div>
             <div className="text-xs text-muted-foreground">{summary ? 'مستحق' : 'مستحق في السجلات المحمّلة'}</div>
@@ -322,7 +342,7 @@ export default function AdminCommissionsPage() {
                       <h2 className="text-base font-bold">
                         {commission.listing?.title ?? 'إعلان غير متاح'}
                       </h2>
-                      <span data-admin-status={commission.status} className="admin-status mt-2">{formatStatus(commission.status)}</span>
+                      <span data-admin-status={commission.status} className="admin-status mt-2">{statusLabels[commission.status]}</span>
                     </div>
                     <span className="inline-flex items-center gap-1 rounded-md bg-secondary px-2.5 py-1 text-xs font-semibold text-primary">
                       <ShieldCheck className="size-3.5" />
@@ -331,6 +351,14 @@ export default function AdminCommissionsPage() {
                   </div>
 
                   <dl className="grid gap-4 sm:grid-cols-2"><div><dt className="text-xs text-muted-foreground">قيمة البيع</dt><dd className="mt-1 text-lg font-semibold"><CommissionAmount value={commission.productValue} /></dd></div><div><dt className="text-xs text-muted-foreground">رسوم المنصة</dt><dd className="mt-1 text-lg font-semibold"><CommissionAmount value={commission.commissionAmount} /></dd></div></dl>
+                  <div className="flex flex-wrap gap-4 text-sm">
+                    {commission.createdAt && <span>الإنشاء: {formatDate(commission.createdAt)}</span>}
+                    <span>آخر تحديث: {formatDate(commission.updatedAt)}</span>
+                    {commission.paidAt && <span>السداد: {formatDate(commission.paidAt)}</span>}
+                    <Link className="text-primary underline" href={`/admin/listings?listingId=${encodeURIComponent(commission.listingId)}`}>عرض الإعلان</Link>
+                    <Link className="text-primary underline" href={`/admin/users?userId=${encodeURIComponent(commission.sellerId)}`}>ملف المعلن</Link>
+                    <Link className="text-primary underline" href={`/admin/audit-log?targetType=commission&targetId=${encodeURIComponent(commission.id)}`}>سجل الإجراءات</Link>
+                  </div>
                   <TechnicalDetails title="معرّفات سجل الرسوم" value={{ commissionId: commission.id, sellerId: commission.sellerId, listingId: commission.listingId }} />
                   <div className="admin-actions">
                     <Button

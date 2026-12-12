@@ -1,4 +1,5 @@
-﻿import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+﻿import { retentionCutoff } from '@/lib/platform/retention';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { enqueueImageObjectCleanup } from '@/agent/marketplace/image-object-cleanup';
@@ -7,7 +8,6 @@ export const maintenanceScopes = ['closed_reports', 'closed_user_reports', 'sear
 export type MaintenanceScope = typeof maintenanceScopes[number];
 export const maintenanceBatchSize = 50;
 const previewLifetimeMs = 10 * 60_000;
-const day = 86_400_000;
 const labels: Record<MaintenanceScope, string> = {
   closed_reports: 'بلاغات الإعلانات المغلقة', closed_user_reports: 'بلاغات العملاء المغلقة',
   search_state: 'البحث والطلبات المكتملة القديمة', purge_deleted_listings: 'الإعلانات المحذوفة',
@@ -18,35 +18,33 @@ export class MaintenanceError extends Error {
   constructor(public code: string, public status = 409) { super(code); }
 }
 function source(scope: MaintenanceScope, asOf: Date): Prisma.Sql {
+  const cutoff = retentionCutoff(asOf);
   if (scope === 'closed_reports' || scope === 'closed_user_reports') {
     const report = scope === 'closed_reports';
     const table = report ? Prisma.sql`"Report"` : Prisma.sql`"UserReport"`;
     const kind = report ? 'Report' : 'UserReport';
-    const cutoff = new Date(asOf.getTime() - 180 * day);
     return Prisma.sql`SELECT r.id, ${kind}::text AS kind, md5(to_jsonb(r)::text) AS fingerprint,
       CASE WHEN EXISTS(SELECT 1 FROM "EvidenceCase" e WHERE e."sourceType"=${kind} AND e."sourceId"=r.id AND e.status<>'disposed') THEN 'evidence'
-        WHEN r."updatedAt">=${cutoff} THEN 'retention' ELSE NULL END AS blocked,
+        WHEN r."updatedAt">${cutoff} THEN 'retention' ELSE NULL END AS blocked,
       ARRAY[]::text[] AS "entityKeys" FROM ${table} r WHERE r.status IN ('reviewed','dismissed')`;
   }
   if (scope === 'search_state') {
-    const cutoff = new Date(asOf.getTime() - day);
     return Prisma.sql`SELECT s.id, 'MarketplaceSearchState'::text AS kind, md5(to_jsonb(s)::text) AS fingerprint,
-      CASE WHEN s."updatedAt">=${cutoff} THEN 'recent' ELSE NULL END AS blocked, ARRAY[]::text[] AS "entityKeys" FROM "MarketplaceSearchState" s
+      CASE WHEN s."updatedAt">${cutoff} THEN 'recent' ELSE NULL END AS blocked, ARRAY[]::text[] AS "entityKeys" FROM "MarketplaceSearchState" s
       UNION ALL SELECT k.id, 'ApiIdempotencyKey'::text, md5(to_jsonb(k)::text),
-      CASE WHEN k.status<>'completed' THEN 'request_in_progress' WHEN k."updatedAt">=${cutoff} THEN 'recent' ELSE NULL END, ARRAY[]::text[] FROM "ApiIdempotencyKey" k`;
+      CASE WHEN k.status<>'completed' THEN 'request_in_progress' WHEN k."updatedAt">${cutoff} THEN 'recent' ELSE NULL END, ARRAY[]::text[] FROM "ApiIdempotencyKey" k`;
   }
-  const deletedListingCutoff = new Date(asOf.getTime() - 30 * day);
-  const closedReportCutoff = new Date(asOf.getTime() - 180 * day);
   return Prisma.sql`SELECT l.id, 'Listing'::text AS kind, md5(to_jsonb(l)::text ||
       COALESCE((SELECT string_agg(md5(to_jsonb(i)::text), '' ORDER BY i.id) FROM "ListingImage" i WHERE i."listingId"=l.id),'') ||
       COALESCE((SELECT string_agg(md5(to_jsonb(c)::text), '' ORDER BY c.id) FROM "Conversation" c WHERE c."listingId"=l.id),'')) AS fingerprint,
     CASE WHEN EXISTS(SELECT 1 FROM "EvidenceCase" e WHERE e."listingId"=l.id AND e.status<>'disposed') THEN 'evidence'
       WHEN EXISTS(SELECT 1 FROM "Commission" c WHERE c."listingId"=l.id) THEN 'commission'
-      WHEN l."updatedAt">=${deletedListingCutoff} THEN 'retention'
+      WHEN EXISTS(SELECT 1 FROM "User" u WHERE u.id=l."sellerId" AND u."archiveUntil">${asOf}) THEN 'account_archive'
+      WHEN l."updatedAt">${cutoff} THEN 'retention'
       WHEN EXISTS(SELECT 1 FROM "Report" r WHERE r."listingId"=l.id AND r.status='open') THEN 'open_report'
-      WHEN EXISTS(SELECT 1 FROM "Report" r WHERE r."listingId"=l.id AND r.status IN ('reviewed','dismissed') AND r."updatedAt">=${closedReportCutoff}) THEN 'report_retention'
+      WHEN EXISTS(SELECT 1 FROM "Report" r WHERE r."listingId"=l.id AND r.status IN ('reviewed','dismissed') AND r."updatedAt">${cutoff}) THEN 'report_retention'
       WHEN EXISTS(SELECT 1 FROM "UserReport" ur JOIN "Conversation" uc ON uc.id=ur."conversationId" WHERE uc."listingId"=l.id AND ur.status='open') THEN 'open_user_report'
-      WHEN EXISTS(SELECT 1 FROM "UserReport" ur JOIN "Conversation" uc ON uc.id=ur."conversationId" WHERE uc."listingId"=l.id AND ur.status IN ('reviewed','dismissed') AND ur."updatedAt">=${closedReportCutoff}) THEN 'report_retention'
+      WHEN EXISTS(SELECT 1 FROM "UserReport" ur JOIN "Conversation" uc ON uc.id=ur."conversationId" WHERE uc."listingId"=l.id AND ur.status IN ('reviewed','dismissed') AND ur."updatedAt">${cutoff}) THEN 'report_retention'
       WHEN EXISTS(SELECT 1 FROM "Conversation" c WHERE c."listingId"=l.id AND c.status='open') THEN 'active_conversation'
       WHEN EXISTS(SELECT 1 FROM "ListingImageUpload" u WHERE u."listingId"=l.id AND u.status IN ('pending','processing')) THEN 'upload_in_progress'
       WHEN (SELECT count(*) FROM (SELECT m.id FROM "ConversationMessage" m JOIN "Conversation" c ON c.id=m."conversationId" WHERE c."listingId"=l.id LIMIT 501) bounded)>500 THEN 'related_rows_limit'

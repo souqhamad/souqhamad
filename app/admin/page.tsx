@@ -65,13 +65,13 @@ export default function AdminHomePage() {
       label: 'إجمالي المستخدمين',
       value: overview?.totalUsers ?? null,
       icon: Users,
-      href: '/admin/users',
+      href: '/admin/users?status=active',
     },
     {
       label: 'حسابات نشطة خلال 14 يوماً',
       value: overview?.activeUsers ?? null,
       icon: Activity,
-      href: '/admin/users',
+      href: '/admin/users?status=active&recent=1',
     },
     {
       label: 'الإعلانات المنشورة',
@@ -83,7 +83,7 @@ export default function AdminHomePage() {
       label: 'البلاغات المفتوحة',
       value: overview?.openReports ?? null,
       icon: Flag,
-      href: '/admin/moderation',
+      href: '/admin/moderation?status=open',
     },
   ];
   return (
