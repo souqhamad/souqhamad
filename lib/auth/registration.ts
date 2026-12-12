@@ -160,6 +160,9 @@ export async function persistUserRegistration(
               item.subject === appleAuthorization.subject && item.clientId === appleAuthorization.clientId);
           if (!linked || byIdentity) throw new Error('ACCOUNT_IDENTITY_UNAVAILABLE');
         }
+        if (phoneGateEnabled() && byEmail?.deletedAt && byIdentity && !byIdentity.deletedAt) {
+          throw new Error('ACCOUNT_IDENTITY_UNAVAILABLE');
+        }
         const existing = byEmail ?? (byIdentity && !byIdentity.deletedAt ? byIdentity : null);
         if (scope === 'admin' && !owner &&
             (!existing || existing.deletedAt || (existing.role !== 'admin' && existing.role !== 'moderator'))) {

@@ -387,7 +387,7 @@ function validateRateLimiting(
       checks,
       'rate_limit_backend',
       'pass',
-      'Shared Redis rate limiting is configured.',
+      'General rate limits use Redis. Phone verification uses PostgreSQL.',
     );
     return;
   }
@@ -397,8 +397,8 @@ function validateRateLimiting(
     'rate_limit_backend',
     production ? 'warn' : 'pass',
     production
-      ? 'Rate limiting will use instance-local memory; configure Upstash Redis before scaling to multiple instances.'
-      : 'Instance-local memory rate limiting is acceptable for local development.',
+      ? 'General rate limits use instance-local memory. Phone verification uses shared PostgreSQL counters.'
+      : 'General rate limits use instance-local memory for development. Phone verification uses PostgreSQL.',
   );
 }
 

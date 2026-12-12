@@ -12,6 +12,7 @@ export const marketResetMaxRows = 50_000;
 // Explicit inventory, not arbitrary table names received from a browser.
 // New models must be reviewed before a destructive preview can be executed.
 export const marketResetModels = [
+  { kind: 'RateLimitBucket', label: 'عدادات محاولات التوثيق المحمية', mode: 'preserve' },
   { kind: 'PhoneChallenge', label: 'تحديات التوثيق المحمية', mode: 'preserve' },
   { kind: 'PhoneVerification', label: 'إثباتات الجوال المحمية', mode: 'preserve' },
   { kind: 'Listing', label: 'الإعلانات', mode: 'delete' },

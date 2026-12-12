@@ -13,8 +13,10 @@ import { POST as send, GET as read } from '@/app/api/marketplace/conversations/[
 import { GET as users } from '@/app/api/admin/users/route';
 import { DELETE as disable, PATCH as manage } from '@/app/api/admin/users/[userId]/route';
 import { createSignedSession } from '@/lib/auth/session';
-import { changeInterval, cleanupPhoneVerification } from '@/lib/auth/phone-verification';
+import { normalizeContactPhoneNumber } from '@/lib/auth/contact-profile';
+import { changeInterval, cleanupPhoneVerification, phoneDigest } from '@/lib/auth/phone-verification';
 import { persistUserRegistration } from '@/lib/auth/registration';
+import { lockUserEvidenceEntities } from '@/agent/marketplace/evidence';
 import { prisma } from '@/lib/db/prisma';
 
 const enabled = process.env.SMARTSTORE_DB_INTEGRATION === '1';
@@ -46,6 +48,16 @@ async function setup(t: TestContext) {
   });
   delete process.env.UPSTASH_REDIS_REST_URL;
   delete process.env.UPSTASH_REDIS_REST_TOKEN;
+  // Each fixture owns only counters derived from its random PHONE_INDEX_KEY.
+  const bucketKeys = new Set<string>();
+  function trackScope(scope: string, value: string) {
+    for (const action of ['send', 'verify']) {
+      bucketKeys.add('phone_' + action + '_' + scope + ':' + phoneDigest(scope, value));
+    }
+  }
+  for (const id of ids) trackScope('user', id);
+  trackScope('ip', 'shared');
+  trackScope('provider', 'all');
   const calls: { template: number; operation: string; destination: string }[] = [];
   const transport = { status: 200, accepted: true, offline: false, duringVerify: async () => {} };
   t.mock.method(globalThis, 'fetch', async (url: unknown, init?: RequestInit) => {
@@ -61,7 +73,15 @@ async function setup(t: TestContext) {
       { status: transport.status });
   });
   t.after(async () => {
+    await prisma.rateLimitBucket.deleteMany({ where: { key: { in: [...bucketKeys] } } });
     await prisma.notificationDeliveryJob.deleteMany({ where: { payload: { path: ['userId'], equals: seller.id } } });
+    await prisma.apiIdempotencyKey.deleteMany({ where: { actorKey: { in: ids } } });
+    const where = { sourceId: seller.id, sourceType: 'otp-test' };
+    await prisma.evidenceCase.updateMany({ where, data: { legalHold: false, status: 'disposing' } });
+    await prisma.evidenceCase.updateMany({ where, data: {
+      status: 'disposed', snapshot: {}, snapshotHash: '', participantIds: [], conversationIds: [], listingId: null,
+    } });
+    await prisma.evidenceCase.deleteMany({ where });
     await prisma.phoneVerification.deleteMany({ where: { userId: { in: ids } } });
     await prisma.user.deleteMany({ where: { OR: [{ id: { in: ids } }, ...ids.map(id => ({ id: { startsWith: id + ':r:' } }))] } });
     await prisma.adminAuditLog.deleteMany({ where: { targetId: { in: ids } } });
@@ -73,7 +93,13 @@ async function setup(t: TestContext) {
   const req = (token: string, path: string, body?: unknown, method = body ? 'POST' : 'GET') =>
     new Request('http://localhost' + path, { method, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined });
-  const post = (token: string, body: object) => phone(req(token, phonePath, body));
+  const post = (token: string, body: object) => {
+    if ('phone' in body) {
+      const parsed = normalizeContactPhoneNumber(body.phone);
+      if (parsed.ok && parsed.phoneNumber) trackScope('phone', phoneDigest('destination', parsed.phoneNumber));
+    }
+    return phone(req(token, phonePath, body));
+  };
   const requestCode = async (token: string, number: string) => {
     const response = await post(token, { action: 'send', phone: number });
     assert.equal(response.status, 200);
@@ -167,7 +193,7 @@ test('PostgreSQL C01 C02 C04 C05 one session owns each OTP and one atomic verifi
 });
 
 test('PostgreSQL C03 C11 C15 phone change waits 720 hours and retains the prior contact until commit', config, async t => {
-  const { a, b, admin, req, ctx, seller, get, post, verify, requestCode, calls, transport } = await setup(t);
+  const { a, b, admin, req, ctx, seller, get, post, verify, requestCode, calls, transport, check } = await setup(t);
   const saved = await prisma.listing.create({ data: { sellerId: seller.id, category: 'other', status: 'published' } });
   const readNumber = async () => (await (await contact(req(b, postPath + '/' + saved.id + '/contact'), {
     params: Promise.resolve({ listingId: saved.id }),
@@ -181,10 +207,12 @@ test('PostgreSQL C03 C11 C15 phone change waits 720 hours and retains the prior 
   await age(changeInterval - 60000);
   assert.equal((await post(a, { action: 'send', phone: fixturePhone(6) })).status, 409);
   await age(changeInterval);
+  const priorDate = (await get()).phoneVerifiedAt;
   const first = await requestCode(a, fixturePhone(6));
   assert.equal(calls.at(-1)?.template, 15);
   assert.equal((await verify(a, first, '1111')).status, 422);
   assert.equal((await get()).phoneNumber, fixturePhone(5));
+  assert.deepEqual((await get()).phoneVerifiedAt, priorDate);
   const readDuring: string[] = [];
   transport.duringVerify = async () => { readDuring.push(await readNumber()); };
   const results = await Promise.all([verify(a, first), verify(a, first),
@@ -194,6 +222,16 @@ test('PostgreSQL C03 C11 C15 phone change waits 720 hours and retains the prior 
   assert.equal((await get()).phoneNumber, fixturePhone(6));
   assert.deepEqual(readDuring, [fixturePhone(5)]);
   assert.equal(await readNumber(), fixturePhone(6));
+  const changed = await get();
+  assert.ok(changed.phoneVerifiedAt && priorDate && changed.phoneVerifiedAt > priorDate);
+  assert.equal((await check(a)).changeAvailableAt,
+    new Date(changed.phoneVerifiedAt.getTime() + 720 * 3600_000).toISOString());
+  const count = calls.length;
+  const repeat = await post(a, { action: 'send', phone: fixturePhone(26) });
+  assert.equal(repeat.status, 409);
+  assert.equal((await repeat.json()).error, 'change_wait');
+  assert.equal(calls.length, count);
+  assert.equal(await prisma.phoneVerification.count({ where: { userId: seller.id, retireAt: null } }), 1);
   const jobs = await prisma.notificationDeliveryJob.findMany({ where: { kind: 'phone-changed',
     payload: { path: ['userId'], equals: seller.id } } });
   assert.equal(jobs.length, 1);
@@ -313,4 +351,151 @@ test('PostgreSQL OTP limits concurrent retries, rejects a second session and fai
   assert.equal((await verify(a, pending)).status, 503);
   assert.equal((await check(a)).verified, false);
   assert.equal(calls.length, 1);
+});
+
+test('PostgreSQL shares the OTP destination limit across accounts independently of Redis', config, async t => {
+  const { a, b, calls, post, requestCode, verify } = await setup(t);
+  // Redis settings for unrelated endpoints must never route an OTP counter outside the database.
+  process.env.UPSTASH_REDIS_REST_URL = 'https://redis.example.test';
+  process.env.UPSTASH_REDIS_REST_TOKEN = 'unused-fixture';
+  const destination = fixturePhone(23);
+  const key = 'phone_send_phone:' + phoneDigest('phone', phoneDigest('destination', destination));
+  const attempt = await requestCode(a, destination);
+  const results = await Promise.all([a, a, a, b, b, b].map(token =>
+    post(token, { action: 'send', phone: destination })));
+  assert.equal(results.filter(r => r.status === 409).length, 3);
+  const denied = results.filter(r => r.status === 429);
+  assert.equal(denied.length, 3);
+  for (const response of denied) {
+    const retry = Number(response.headers.get('retry-after'));
+    assert.ok(retry >= 1 && retry <= 3600);
+  }
+  assert.equal(calls.length, 1);
+  const active = await prisma.rateLimitBucket.findFirstOrThrow({ where: { key } });
+  assert.equal(active.count, 4);
+  await prisma.rateLimitBucket.create({ data: { key, count: 4, expiresAt: new Date(0) } });
+  await cleanupPhoneVerification();
+  assert.deepEqual(await prisma.rateLimitBucket.findMany({ where: { key } }), [active]);
+  assert.equal((await verify(a, attempt)).status, 200);
+  assert.deepEqual(calls.map(call => call.operation), ['send', 'verify']);
+});
+
+test('PostgreSQL counter failure prevents OTP delivery and verification without a memory fallback', config, async t => {
+  const { a, b, requestCode, post, verify, check, calls } = await setup(t);
+  const attempt = await requestCode(a, fixturePhone(24));
+  const unavailable = t.mock.method(prisma, '$queryRaw', async () => { throw new Error('counter_unavailable'); });
+  try {
+    assert.equal((await post(b, { action: 'send', phone: fixturePhone(25) })).status, 503);
+    assert.equal((await verify(a, attempt)).status, 503);
+    assert.equal(calls.length, 1);
+  } finally {
+    unavailable.mock.restore();
+  }
+  assert.equal((await check(a)).verified, false);
+  assert.equal((await verify(a, attempt)).status, 200);
+});
+
+test('PostgreSQL C09 C12 legal holds survive concurrent archival and do not starve proof cleanup', config, async t => {
+  const { a, seller, buyer, req, get, verify, requestCode } = await setup(t);
+  assert.equal((await verify(a, await requestCode(a, fixturePhone(18)))).status, 200);
+  const item = await prisma.listing.create({ data: {
+    sellerId: seller.id, title: 'original', category: 'other', status: 'published',
+  } });
+  const snapshot = { title: item.title };
+  const [proof, removal] = await Promise.all([
+    prisma.$transaction(async tx => {
+      await lockUserEvidenceEntities(tx, seller.id);
+      return tx.evidenceCase.create({ data: {
+        sourceId: seller.id, sourceType: 'otp-test', participantIds: [seller.id],
+        listingId: item.id, conversationIds: [], snapshot, snapshotHash: 'synthetic', legalHold: true,
+      } });
+    }),
+    remove(req(a, '/api/account/profile', undefined, 'DELETE')),
+  ]);
+  assert.equal(removal.status, 200);
+  assert.ok((await get()).archiveUntil);
+  assert.equal((await prisma.listing.findUniqueOrThrow({ where: { id: item.id } })).status, 'deleted');
+  const seed = await prisma.phoneVerification.findFirstOrThrow({ where: { userId: seller.id } });
+  await prisma.phoneVerification.createMany({ data: Array.from({ length: 11 }, (_, i) => ({
+    userId: i < 10 ? seller.id : buyer.id, maskedPhone: seed.maskedPhone, sealedPhone: seed.sealedPhone,
+    verifiedAt: new Date(0), retireAt: new Date(i),
+  })) });
+  await Promise.all([cleanupPhoneVerification(), cleanupPhoneVerification()]);
+  assert.equal(await prisma.phoneVerification.count({ where: { userId: buyer.id } }), 0);
+  assert.equal(await prisma.phoneVerification.count({ where: { userId: seller.id } }), 11);
+  const evidence = await prisma.evidenceCase.findUniqueOrThrow({ where: { id: proof.id } });
+  assert.equal(evidence.legalHold, true);
+  assert.deepEqual(evidence.snapshot, snapshot);
+});
+
+test('PostgreSQL C13 replay after a lost save or publish reply preserves one operation and checks current session', config, async t => {
+  const { a, seller, req, requestCode, verify } = await setup(t);
+  assert.equal((await verify(a, await requestCode(a, fixturePhone(19)))).status, 200);
+  for (const action of ['save_draft', 'publish']) {
+    const key = randomUUID();
+    const run = () => {
+      const request = req(a, postPath, { ...data, action });
+      request.headers.set('idempotency-key', key);
+      return create(request);
+    };
+    const first = await run(); // Response is deliberately not used to construct the retry.
+    assert.equal(first.status, 201);
+    const second = await run();
+    assert.equal(second.status, 201);
+    assert.deepEqual(await second.json(), await first.json());
+    if (action === 'publish') {
+      assert.equal((await remove(req(a, '/api/account/profile', undefined, 'DELETE'))).status, 200);
+      assert.ok([401, 403].includes((await run()).status));
+    }
+  }
+  assert.equal(await prisma.listing.count({ where: { sellerId: seller.id } }), 2);
+});
+
+test('PostgreSQL C14 Google and Apple callbacks cannot inherit archived proof or silently merge accounts', config, async t => {
+  const { a, seller, buyer, req, requestCode, verify, get } = await setup(t);
+  assert.equal((await verify(a, await requestCode(a, fixturePhone(20)))).status, 200);
+  assert.equal((await remove(req(a, '/api/account/profile', undefined, 'DELETE'))).status, 200);
+  const request = req(a, '/');
+  const apple = { ...buyer, email: seller.email };
+  // A provider that already has an active identity must not gain a second
+  // account by presenting the email of a different, archived identity.
+  await assert.rejects(persistUserRegistration(request, apple), /ACCOUNT_IDENTITY_UNAVAILABLE/);
+  const freshApple = { ...buyer, id: 'apple:' + seller.id };
+  t.after(async () => {
+    await prisma.user.deleteMany({ where: { id: { startsWith: freshApple.id + ':r:' } } });
+  });
+  const results = await Promise.allSettled([seller, freshApple].map(u => persistUserRegistration(request, u)));
+  assert.equal(results.filter(res => res.status === 'fulfilled').length, 1);
+  const current = await prisma.user.findUniqueOrThrow({ where: { email: seller.email } });
+  assert.notEqual(current.id, seller.id);
+  assert.equal(current.phoneVerifiedAt, null);
+  assert.equal(current.verifiedPhoneHash, null);
+  assert.ok((await get()).deletedAt);
+});
+
+test('PostgreSQL OTP rejects invalid payloads and ambiguous provider replies without disclosing input', config, async t => {
+  const { a, b, req, requestCode, calls, transport, post, verify, check } = await setup(t);
+  const destination = fixturePhone(21);
+  const payload = { action: 'send', phone: destination };
+  assert.equal((await post('', payload)).status, 401);
+  const invalid = req(a, phonePath, payload);
+  invalid.headers.set('content-type', 'text/plain');
+  assert.equal((await phone(invalid)).status, 400);
+  assert.equal((await post(a, { ...payload, payload: 'x'.repeat(1200) })).status, 413);
+  assert.equal(calls.length, 0);
+  transport.accepted = false;
+  assert.equal((await post(a, payload)).status, 503);
+  assert.equal((await check(a)).verified, false);
+  transport.accepted = true;
+  const attempt = await requestCode(b, fixturePhone(22));
+  transport.status = 500;
+  const result = await verify(b, attempt);
+  assert.equal(result.status, 503);
+  assert.match(result.headers.get('cache-control')!, /no-store/);
+  const text = await result.text();
+  for (const input of [attempt, otp, fixturePhone(22)]) assert.ok(!text.includes(input));
+  transport.status = 200;
+  assert.equal((await verify(b, attempt)).status, 422);
+  assert.equal((await check(b)).verified, false);
+  assert.equal(calls.length, 3);
 });
