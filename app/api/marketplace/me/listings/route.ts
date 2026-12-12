@@ -50,6 +50,7 @@ export async function GET(request: Request) {
   return Response.json({
     listings: listingsPage.items,
     pagination: listingsPage.pagination,
+    reviewStatuses: listingsPage.reviewStatuses,
   }, {
     headers: noStoreHeaders,
   });

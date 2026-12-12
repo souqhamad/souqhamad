@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { createListingImageDeliveryUrls } from '@/agent/marketplace/listing-image-delivery';
 import { getPublishedListingVideo } from '@/agent/marketplace/listing-video';
 import { hasVerifiedAdminAccess, hasVerifiedModeratorAccess } from '@/lib/auth/authorization';
+import { adminListingStatusOptions } from '@/lib/admin/listing-status';
 import { getAuthSession } from '@/lib/auth/session';
 import { prisma } from '@/lib/db/prisma';
 import { noStoreHeaders } from '@/lib/api/no-store';
@@ -142,7 +143,8 @@ export async function GET(request: Request) {
     }, { headers: noStoreHeaders });
   }
   const query = url.searchParams.get('query')?.trim();
-  const status = url.searchParams.get('status')?.trim();
+  const requestedStatus = url.searchParams.get('status')?.trim() || 'all';
+  const status = adminListingStatusOptions.find(option => option.value === requestedStatus)?.value;
   const sellerId = url.searchParams.get('sellerId')?.trim();
   const category = url.searchParams.get('category')?.trim();
   const categoryOption = url.searchParams.get('categoryOption')?.trim();
@@ -157,7 +159,7 @@ export async function GET(request: Request) {
   if ((url.searchParams.has('from') && !from) || (url.searchParams.has('to') && !to) ||
     (from && to && from >= to) || (url.searchParams.has('minPrice') && minPrice === null) ||
     (url.searchParams.has('maxPrice') && maxPrice === null) || (minPrice !== null && maxPrice !== null && minPrice > maxPrice) ||
-    !Object.hasOwn(listingSort, sort)) {
+    !status || !Object.hasOwn(listingSort, sort)) {
     return Response.json({ error: 'invalid_listing_filters' }, { status: 400, headers: noStoreHeaders });
   }
   if ((category && !isMarketplaceCategory(category)) || (categoryOption && (!category || !getMarketplaceCategoryOption(category, categoryOption)))) {
@@ -183,7 +185,7 @@ export async function GET(request: Request) {
     ] } } } : {}),
     ...(from || to ? { createdAt: { gte: from ?? undefined, lt: to ?? undefined } } : {}),
     ...(minPrice !== null || maxPrice !== null ? { price: { gte: minPrice ?? undefined, lte: maxPrice ?? undefined } } : {}),
-    ...(status && status !== 'all' ? { status: status as never } : {}),
+    ...(status !== 'all' ? { status } : {}),
     ...(query && !listingId
       ? {
           OR: [

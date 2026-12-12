@@ -85,7 +85,7 @@ for (const action of ['reject_listing', 'delete_listing'] as const) {
         return route.fallback();
       });
       await page.goto('/admin/moderation');
-      await page.getByRole('button', { name: action === 'delete_listing' ? 'حذف الإعلان' : 'إيقاف الإعلان', exact: true }).click();
+      await page.getByRole('button', { name: action === 'delete_listing' ? 'حذف الإعلان' : 'رفض الإعلان', exact: true }).click();
       await page.getByRole('dialog', { name: 'تأكيد إجراء البلاغ', exact: true })
         .getByRole('button', { name: 'تنفيذ الإجراء', exact: true }).click();
       await expect.poll(() => writes.length).toBe(1);

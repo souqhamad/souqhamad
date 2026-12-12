@@ -4,6 +4,8 @@ import test, { type TestContext } from 'node:test';
 import { GET as getListings } from '@/app/api/admin/listings/route';
 import { GET as getAuditLog } from '@/app/api/admin/audit-log/route';
 import { GET as getCommissions } from '@/app/api/admin/commissions/route';
+import { adminListingStatusOptions } from '@/lib/admin/listing-status';
+import { ListingStatus } from '@prisma/client';
 import { createSignedSession } from '@/lib/auth/session';
 import { prisma } from '@/lib/db/prisma';
 import { mockDatabaseMethod } from './helpers/mock-database-method';
@@ -61,6 +63,22 @@ test('admin listing pages return exactly their limit without repeating the looka
     assert.equal(ids.length, total);
     assert.equal(new Set(ids).size, total);
   }
+});
+
+test('every admin status filters the list and total by the corresponding database state', async t => {
+  const request = environment(t);
+  assert.deepEqual(adminListingStatusOptions.map(option => option.value).sort(), ['all', ...Object.values(ListingStatus)].sort());
+  const reads: unknown[] = [];
+  mockDatabaseMethod(t, prisma.listing, 'findMany', async ({ where }: { where: unknown }) => { reads.push(where); return []; });
+  mockDatabaseMethod(t, prisma.listing, 'count', async ({ where }: { where: unknown }) => { reads.push(where); return 0; });
+  for (const { value } of adminListingStatusOptions) {
+    const result = await getListings(request('/api/admin/listings?status=' + value));
+    assert.equal(result.status, 200);
+    const expected = value === 'all' ? {} : { status: value };
+    assert.deepEqual(reads.splice(0), [expected, expected]);
+  }
+  assert.equal((await getListings(request('/api/admin/listings?status=unknown'))).status, 400);
+  assert.deepEqual(reads, []);
 });
 
 test('admin listing filters constrain both results and totals before pagination', async t => {
