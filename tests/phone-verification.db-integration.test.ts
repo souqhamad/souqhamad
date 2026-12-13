@@ -47,6 +47,8 @@ async function setup(t: TestContext) {
     PHONE_INDEX_KEY: randomBytes(32).toString('hex'), PHONE_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
   });
   delete process.env.SMARTSTORE_ACCOUNT_RETENTION_DAYS;
+  delete process.env.SMARTSTORE_OTP_TRUST_CLOUDFLARE_IP;
+  delete process.env.SMARTSTORE_OTP_TRUSTED_PROXY_HOPS;
   delete process.env.UPSTASH_REDIS_REST_URL;
   delete process.env.UPSTASH_REDIS_REST_TOKEN;
   // Each fixture owns only counters derived from its random PHONE_INDEX_KEY.
@@ -54,6 +56,9 @@ async function setup(t: TestContext) {
   function trackScope(scope: string, value: string) {
     for (const action of ['send', 'verify']) {
       bucketKeys.add('phone_' + action + '_' + scope + ':' + phoneDigest(scope, value));
+    }
+    if (scope === 'user' || scope === 'phone') {
+      bucketKeys.add('phone_send_' + scope + '_daily:' + phoneDigest(scope, value));
     }
   }
   for (const id of ids) trackScope('user', id);
@@ -111,7 +116,7 @@ async function setup(t: TestContext) {
   const check = async (token: string) => (await status(req(token, phonePath))).json();
   const get = () => prisma.user.findUniqueOrThrow({ where: { id: seller.id } });
   const ctx = { params: Promise.resolve({ userId: seller.id }) };
-  return { admin, a, b, buyer, seller, calls, check, transport, req, post, requestCode, verify, get, ctx };
+  return { admin, a, b, buyer, seller, calls, check, transport, req, post, requestCode, verify, get, ctx, trackScope };
 }
 const config = { skip: !enabled, timeout: 45000 };
 test.after(async () => { if (enabled) await prisma.$disconnect(); });
@@ -373,21 +378,106 @@ test('PostgreSQL shares the OTP destination limit across accounts independently 
   const attempt = await requestCode(a, destination);
   const results = await Promise.all([a, a, a, b, b, b].map(token =>
     post(token, { action: 'send', phone: destination })));
-  assert.equal(results.filter(r => r.status === 409).length, 3);
+  assert.equal(results.filter(r => r.status === 409).length, 2);
   const denied = results.filter(r => r.status === 429);
-  assert.equal(denied.length, 3);
+  assert.equal(denied.length, 4);
   for (const response of denied) {
     const retry = Number(response.headers.get('retry-after'));
     assert.ok(retry >= 1 && retry <= 3600);
   }
   assert.equal(calls.length, 1);
   const active = await prisma.rateLimitBucket.findFirstOrThrow({ where: { key } });
-  assert.equal(active.count, 4);
-  await prisma.rateLimitBucket.create({ data: { key, count: 4, expiresAt: new Date(0) } });
+  assert.equal(active.count, 3);
+  await prisma.rateLimitBucket.create({ data: { key, count: 3, expiresAt: new Date(0) } });
   await cleanupPhoneVerification();
   assert.deepEqual(await prisma.rateLimitBucket.findMany({ where: { key } }), [active]);
   assert.equal((await verify(a, attempt)).status, 200);
   assert.deepEqual(calls.map(call => call.operation), ['send', 'verify']);
+});
+
+test('PostgreSQL enforces three hourly and five daily OTP requests per account across destinations', config, async t => {
+  const { a, b, seller, post, calls } = await setup(t);
+  const user = 'phone_send_user:' + phoneDigest('user', seller.id);
+  const daily = 'phone_send_user_daily:' + phoneDigest('user', seller.id);
+  const sendTo = (n: number) => post(a, { action: 'send', phone: fixturePhone(n) });
+  for (const n of [51, 52, 53]) {
+    assert.equal((await sendTo(n)).status, 200);
+    await prisma.phoneChallenge.deleteMany({ where: { userId: seller.id } });
+  }
+  assert.equal((await sendTo(54)).status, 429);
+  const today = await prisma.rateLimitBucket.findFirstOrThrow({ where: { key: daily } });
+  assert.equal(today.count, 3);
+  assert.equal(today.expiresAt.toISOString().slice(11), '21:00:00.000Z'); // Riyadh midnight
+  assert.ok(today.expiresAt.getTime() > Date.now() && today.expiresAt.getTime() <= Date.now() + 86_400_000);
+
+  // Simulate the next hour without resetting this account's daily counter.
+  await prisma.rateLimitBucket.deleteMany({ where: { key: user } });
+  assert.equal((await sendTo(54)).status, 200);
+  await prisma.phoneChallenge.deleteMany({ where: { userId: seller.id } });
+  const last = await Promise.all([55, 56, 57].map(sendTo));
+  assert.equal(last.filter(response => response.status === 200).length, 1);
+  assert.equal(last.filter(response => response.status === 429).length, 2);
+  assert.equal(calls.length, 5);
+  assert.equal((await prisma.rateLimitBucket.findFirstOrThrow({ where: { key: daily } })).count, 5);
+  assert.equal((await prisma.rateLimitBucket.findFirstOrThrow({ where: { key: user } })).count, 2);
+  const denied = await sendTo(58);
+  assert.equal(denied.status, 429);
+  const retry = Number(denied.headers.get('retry-after'));
+  assert.ok(retry > 0 && Math.abs(Date.now() + retry * 1000 - today.expiresAt.getTime()) < 5000);
+  assert.equal((await denied.json()).error, 'rate_limited');
+  assert.equal(calls.length, 5);
+  assert.equal((await post(b, { action: 'send', phone: fixturePhone(58) })).status, 200);
+});
+
+test('PostgreSQL shares five daily sends per normalized number and preserves other quotas on refusal', config, async t => {
+  const { a, b, post, calls, seller, buyer, verify } = await setup(t);
+  const destination = fixturePhone(59);
+  const digest = phoneDigest('phone', phoneDigest('destination', destination));
+  const daily = 'phone_send_phone_daily:' + digest;
+  const user = 'phone_send_user:' + phoneDigest('user', buyer.id);
+  const sendTo = (session: string) => post(session, { action: 'send',
+    phone: session === a ? destination : '٠٥٠٠٠٠٠٠٥٩' });
+  for (const token of [a, b, a, b]) {
+    if (calls.length === 3) {
+      await prisma.rateLimitBucket.deleteMany({ where: { key: 'phone_send_phone:' + digest } });
+    }
+    assert.equal((await sendTo(token)).status, 200);
+    await prisma.phoneChallenge.deleteMany({ where: { userId: { in: [seller.id, buyer.id] } } });
+  }
+  const last = await sendTo(a);
+  assert.equal(last.status, 200);
+  assert.equal((await sendTo(b)).status, 429);
+  assert.equal(calls.length, 5);
+  const readCount = async (key: string) => (await prisma.rateLimitBucket.findFirstOrThrow({ where: { key } })).count;
+  assert.equal(await readCount(daily), 5);
+  assert.equal(await readCount(user), 2);
+  assert.equal(await readCount('phone_send_ip:' + phoneDigest('ip', 'shared')), 5);
+  assert.equal(await readCount('phone_send_provider:' + phoneDigest('provider', 'all')), 5);
+  assert.equal((await verify(a, (await last.json()).attemptId)).status, 200);
+  assert.equal((await post(b, { action: 'send', phone: fixturePhone(60) })).status, 200);
+});
+
+test('PostgreSQL distinguishes trusted client IPs and keeps the service ceiling across clients', config, async t => {
+  const { a, b, admin, req, trackScope, calls } = await setup(t);
+  process.env.SMARTSTORE_OTP_TRUST_CLOUDFLARE_IP = 'true';
+  const sendFrom = (token: string, ip: string, number: string) => {
+    trackScope('ip', ip);
+    trackScope('phone', phoneDigest('destination', number));
+    const request = req(token, phonePath, { action: 'send', phone: number });
+    request.headers.set('cf-connecting-ip', ip);
+    request.headers.set('x-forwarded-for', '192.0.2.2');
+    return phone(request);
+  };
+  const firstIp = '203.0.113.10';
+  assert.equal((await sendFrom(a, firstIp, fixturePhone(61))).status, 200);
+  const ipKey = 'phone_send_ip:' + phoneDigest('ip', firstIp);
+  await prisma.rateLimitBucket.updateMany({ where: { key: ipKey }, data: { count: 30 } });
+  assert.equal((await sendFrom(b, firstIp, fixturePhone(62))).status, 429);
+  assert.equal((await sendFrom(b, '203.0.113.11', fixturePhone(62))).status, 200);
+  const provider = 'phone_send_provider:' + phoneDigest('provider', 'all');
+  await prisma.rateLimitBucket.updateMany({ where: { key: provider }, data: { count: 200 } });
+  assert.equal((await sendFrom(admin, '203.0.113.12', fixturePhone(63))).status, 429);
+  assert.equal(calls.length, 2);
 });
 
 test('PostgreSQL counter failure prevents OTP delivery and verification without a memory fallback', config, async t => {

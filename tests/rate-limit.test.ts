@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { getApiRateLimitClientId } from '@/lib/api/rate-limit';
+import { getApiRateLimitClientId, getTrustedOtpClientIp } from '@/lib/api/rate-limit';
 import { checkRateLimit } from '@/lib/rate-limit';
 
 function readProjectFile(...segments: string[]) {
@@ -56,6 +56,47 @@ test('api rate limit falls back to the first forwarded IP outside Cloudflare', (
   });
 
   assert.equal(getApiRateLimitClientId(request), '198.51.100.99');
+});
+
+test('OTP uses only the explicitly trusted source and rejects missing, ambiguous or invalid addresses', t => {
+  const cf = 'SMARTSTORE_OTP_TRUST_CLOUDFLARE_IP';
+  const hops = 'SMARTSTORE_OTP_TRUSTED_PROXY_HOPS';
+  for (const key of [cf, hops]) {
+    const before = process.env[key];
+    t.after(() => {
+      if (before === undefined) delete process.env[key];
+      else process.env[key] = before;
+    });
+    delete process.env[key];
+  }
+  const headers = new Headers({
+    'x-real-ip': '192.0.2.9', 'x-forwarded-for': '192.0.2.3, 203.0.113.8, 198.51.100.3',
+    'cf-connecting-ip': '203.0.113.9',
+  });
+  const read = () => getTrustedOtpClientIp(headers);
+  assert.equal(read(), 'shared');
+  process.env[hops] = '2';
+  assert.equal(read(), '203.0.113.8');
+  for (const bad of ['0', '2.0', '-2', '4', '1e0']) {
+    process.env[hops] = bad;
+    assert.equal(read(), 'shared');
+  }
+  process.env[hops] = '1';
+  assert.equal(read(), '198.51.100.3');
+  process.env[cf] = 'true';
+  assert.equal(read(), 'shared');
+  delete process.env[hops];
+  assert.equal(read(), '203.0.113.9');
+  headers.delete('cf-connecting-ip');
+  assert.equal(read(), 'shared');
+  for (const bad of ['unknown', '203.0.113.9, 192.0.2.10', 'fe80::1%eth0', '203.0.113.9:80']) {
+    headers.set('cf-connecting-ip', bad);
+    assert.equal(read(), 'shared');
+  }
+  headers.set('cf-connecting-ip', '2001:DB8:0:0:0:0:0:1');
+  assert.equal(read(), '2001:db8::1');
+  headers.set('cf-connecting-ip', '::ffff:203.0.113.9');
+  assert.equal(read(), '203.0.113.9');
 });
 
 test('falls back to memory rate limiting when redis stalls', async () => {
