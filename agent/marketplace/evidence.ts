@@ -2,6 +2,7 @@ import { disposalReason } from '@/lib/admin/report-retention';
 import { retentionDays } from '@/lib/platform/policies';
 import { retentionDeadline } from '@/lib/platform/retention';
 import { assertStaffMutationAccess } from '@/lib/auth/staff-mutation';
+import { verifiedContact } from '@/lib/auth/phone-verification';
 import { createHash } from 'node:crypto';
 import { after } from 'next/server';
 import type { Prisma } from '@prisma/client';
@@ -14,10 +15,11 @@ import { createAdminAuditLog } from '@/lib/admin/audit';
 import { redactEvidenceCredentials } from '@/lib/security/evidence-redaction';
 import { deleteEvidenceObject, readEvidenceObject, readEvidenceSource, storeEvidenceObject } from './object-storage';
 import { enqueueEvidenceObjectCleanup } from './image-object-cleanup';
+import { loadEvidencePrint, printSchema } from './evidence-print';
 
 export type EvidenceSource = 'Report' | 'UserReport';
 const activeCases = { status: { not: 'disposed' } };
-const evidenceActions = new Set(['evidence_retry', 'evidence_extend', 'evidence_hold', 'evidence_release', 'evidence_dispose']);
+const evidenceActions = new Set(['evidence_print', 'evidence_retry', 'evidence_extend', 'evidence_hold', 'evidence_release', 'evidence_dispose']);
 
 function evidenceEnabled() {
   return process.env.SMARTSTORE_MARKETPLACE_STORE === 'database';
@@ -25,6 +27,23 @@ function evidenceEnabled() {
 
 export function evidenceHash(data: Buffer) {
   return createHash('sha256').update(data).digest('hex');
+}
+
+// Bind the normal phone check to the exact rows seen by the capture trigger.
+// Only a boolean and row version travel back, scoped to this transaction.
+export async function prepareEvidencePhones(tx: Prisma.TransactionClient, reporter: string, target: string) {
+  const rows = await tx.$queryRaw<Array<{
+    id: string; version: string; deletedAt: Date | null; phoneNumber: string | null;
+    phoneVerifiedAt: Date | null; verifiedPhoneHash: string | null;
+  }>>`SELECT id, xmin::text AS version, "deletedAt", "phoneNumber", "phoneVerifiedAt", "verifiedPhoneHash"
+    FROM "User" WHERE id IN (${reporter}, ${target}) AND "phoneVerifiedAt" IS NOT NULL`;
+  const results = Object.fromEntries(rows.map(row => {
+    let verified: boolean | null = null;
+    try { verified = Boolean(verifiedContact(row)); }
+    catch { /* Unavailable proof must not turn into a positive or negative assertion. */ }
+    return [row.id, { version: row.version, verified }];
+  }));
+  await tx.$executeRaw`SELECT set_config('souqhamad.evidence_phones', ${JSON.stringify(results)}, true)`;
 }
 
 async function lockEvidenceWrites(tx: Prisma.TransactionClient) {
@@ -196,7 +215,27 @@ export async function actOnCaseEvidence(sourceType: EvidenceSource, sourceId: st
   if (!evidenceEnabled()) return Response.json({ error: 'database_evidence_required' }, { status: 503 });
   const action = payload.action;
   if (action === 'evidence_dispose' && !isPlatformOwner(session)) return Response.json({ error: 'owner_required' }, { status: 403, headers: noStoreHeaders });
-  if (action !== 'evidence_retry' && !(await hasVerifiedAdminAccess(session))) return Response.json({ error: 'owner_required' }, { status: 403 });
+  if (action !== 'evidence_retry' && !(await hasVerifiedAdminAccess(session))) {
+    return Response.json({ error: action === 'evidence_print' ? 'admin_required' : 'owner_required' }, { status: 403, headers: noStoreHeaders });
+  }
+  if (action === 'evidence_print') {
+    const parsed = printSchema.safeParse(payload);
+    if (!parsed.success) return Response.json({ error: 'invalid_print_request' }, { status: 400, headers: noStoreHeaders });
+    const { authority, reference, purpose, sections } = parsed.data;
+    const request = { authority, reference, purpose, sections };
+    // One consistent cut across all pages. Never fetch media under a DB lock.
+    const result = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "EvidenceCase" WHERE "sourceType" = ${sourceType} AND "sourceId" = ${sourceId} FOR SHARE`;
+      await assertStaffMutationAccess(tx, session, 'admin');
+      const data = await loadEvidencePrint(tx, sourceType, sourceId, request);
+      if (!data.error) await caseEvent(tx, data.caseId, session.user.id, 'case.print_prepared', request);
+      return data;
+    }, { isolationLevel: 'RepeatableRead' });
+    if (result.error) return Response.json({ error: result.error }, {
+      status: result.error.endsWith('_not_found') ? 404 : 409, headers: noStoreHeaders,
+    });
+    return new Response(result.json, { headers: { ...noStoreHeaders, 'Content-Type': 'application/json; charset=utf-8' } });
+  }
   const reason = 'reason' in payload && typeof payload.reason === 'string' ? payload.reason.trim().slice(0, 500) : '';
   const days = action === 'evidence_extend' && 'days' in payload ? Number(payload.days) : 0;
   if (action !== 'evidence_retry' && reason.length < 5) return Response.json({ error: 'reason_required' }, { status: 400 });

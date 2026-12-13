@@ -1,4 +1,5 @@
 import { Fragment } from 'react';
+import { accountLabels } from '@/lib/admin/account-status';
 import { userReportReasonLabels } from '@/lib/admin/report-kind';
 import { formatMarketplaceCategory } from '@/lib/marketplace/categories';
 import { SaudiRiyalAmount } from '@/components/saudi-riyal-amount';
@@ -13,6 +14,13 @@ const labels: Record<string, string> = {
   name: 'الاسم',
   email: 'البريد الإلكتروني',
   phoneNumber: 'رقم التواصل',
+  phoneVerified: 'حالة توثيق الجوال',
+  phoneVerifiedAt: 'تاريخ توثيق الجوال',
+  accountCreatedAt: 'تاريخ إنشاء الحساب',
+  accountStatus: 'حالة الحساب وقت البلاغ',
+  authority: 'الجهة الطالبة',
+  reference: 'مرجع الطلب',
+  purpose: 'غرض الطلب',
   reason: 'السبب',
   details: 'تفاصيل البلاغ',
   resolution: 'نتيجة المراجعة',
@@ -86,10 +94,17 @@ const values: Record<string, string> = {
   spam: 'محتوى مزعج',
 };
 
+export function recordLabel(key: string) {
+  return Object.hasOwn(labels, key) ? labels[key] : key;
+}
+
 export function displayValue(value: unknown, field?: string): string {
   if (value == null || value === '') return 'غير مسجل';
+  if (field === 'phoneVerified' && typeof value === 'boolean') return value ? 'موثّق' : 'غير موثّق';
   if (typeof value === 'boolean') return value ? 'نعم' : 'لا';
   if (typeof value === 'string') {
+    if (field === 'accountStatus' && Object.hasOwn(accountLabels, value))
+      return accountLabels[value as keyof typeof accountLabels];
     if (
       (field?.endsWith('At') || field === 'retainUntil') &&
       /^\d{4}-\d{2}-\d{2}T/.test(value) &&
@@ -212,6 +227,7 @@ export function evidenceEventLabel(action: string) {
     'notification.viewed': 'الاطلاع على إشعار البلاغ للجميع',
     'case.opened': 'فتح القضية',
     'case.viewed': 'عرض القضية',
+    'case.print_prepared': 'إعداد نسخة للطباعة لطلب رسمي',
     'case.owner_disposal_authorized': 'اعتماد المالك إتلاف الأدلة',
     'case.disposed': 'إتلاف الأدلة',
     'asset.viewed': 'عرض صورة محفوظة',
@@ -222,8 +238,18 @@ export function evidenceEventLabel(action: string) {
     evidence_hold: 'تعليق الإتلاف',
     evidence_release: 'رفع تعليق الإتلاف',
     evidence_dispose: 'طلب إتلاف الأدلة',
-    'UserReport.update': 'تحديث بلاغ محادثة',
+    'UserReport.update': 'تحديث بلاغ حساب أو محادثة',
     'Report.update': 'تحديث بلاغ إعلان',
+    'User.update': 'تحديث بيانات أحد الأطراف',
+    'Listing.update': 'تحديث الإعلان',
+    'ListingImage.insert': 'إضافة صورة إلى الإعلان',
+    'ListingImage.delete': 'حذف صورة من الإعلان',
+    'ListingImage.update': 'تحديث صورة الإعلان',
+    'Conversation.update': 'تحديث المحادثة',
+    'ConversationMessage.insert': 'رسالة جديدة بعد حفظ البلاغ',
+    'ConversationMessage.update': 'تحديث رسالة',
+    'ConversationMessage.delete': 'حذف رسالة',
+    'Commission.update': 'تحديث الرسوم',
   };
   return Object.hasOwn(actions, action)
     ? actions[action]

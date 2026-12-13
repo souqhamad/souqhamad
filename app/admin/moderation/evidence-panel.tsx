@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@ui/button';
 import { useAdminAccess } from '@/app/admin/use-admin-access';
+import { EvidencePrint } from './evidence-print';
 import {
   RecordDetails,
   TechnicalDetails,
@@ -165,6 +166,9 @@ export function EvidencePanel({
       )}
       {data && current && (
         <>
+          {canManage && ['open', 'closed'].includes(current.status) && (
+            <EvidencePrint key={endpoint} endpoint={endpoint} />
+          )}
           {data.events.some(
             (event) =>
               event.action === 'case.opened' &&

@@ -406,7 +406,7 @@ function ListingReportsSection({
                   )}
                 </div>
               )}
-              <EvidencePanel key={report.status} onChange={navigation.onEvidenceChange} reportId={report.id} sourceType="Report" canManage={canManageEvidence} />
+              <EvidencePanel key={report.id + ':' + report.status} onChange={navigation.onEvidenceChange} reportId={report.id} sourceType="Report" canManage={canManageEvidence} />
             </article>
           );
         })}
@@ -477,7 +477,7 @@ function UserReportsSection({
                 {report.details}
               </p>
             )}
-            <EvidencePanel key={report.status} onChange={navigation.onEvidenceChange} reportId={report.id} sourceType="UserReport" canManage={canViewAccounts} />
+            <EvidencePanel key={report.id + ':' + report.status} onChange={navigation.onEvidenceChange} reportId={report.id} sourceType="UserReport" canManage={canViewAccounts} />
             <div className="grid gap-2 sm:grid-cols-2">
               <div className="min-w-0 border-s-2 ps-3 text-xs leading-6">
                 <div className="font-bold">المبلّغ</div>

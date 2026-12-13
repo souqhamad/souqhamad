@@ -19,6 +19,11 @@ test('administrative records translate known fields without changing free text',
   );
   assert.equal(displayValue('admin', 'reason'), 'admin');
   assert.equal(displayValue(false), 'لا');
+  assert.equal(displayValue(true, 'phoneVerified'), 'موثّق');
+  assert.equal(displayValue(false, 'phoneVerified'), 'غير موثّق');
+  assert.equal(displayValue('disabled', 'accountStatus'), 'معطّل إداريًا');
+  assert.equal(displayValue('self', 'accountStatus'), 'محذوف ذاتيًا');
+  assert.equal(displayValue('disabled', 'description'), 'disabled');
   assert.equal(displayValue(null), 'غير مسجل');
   const html = renderToStaticMarkup(
     createElement(RecordDetails, {
