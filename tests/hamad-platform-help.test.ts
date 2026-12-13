@@ -243,6 +243,8 @@ const phoneExamples = [["كيف أوثق بعد Google؟","الدخول عبر G
 for (const [index, [question, fact, reply, related]] of phoneExamples.entries()) {
   const id = 'H' + String(index + 1).padStart(2, '0');
   test(id + ' Hamad phone guidance uses documented sources without execution', async t => {
+    // The full stream is checked for leaked codes. A random message UUID can contain 4829 or 6789.
+    t.mock.method(globalThis.crypto, 'randomUUID', () => 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee');
     const previous = process.env.SMARTSTORE_PHONE_VERIFICATION;
     process.env.SMARTSTORE_PHONE_VERIFICATION = 'true';
     t.after(() => {
