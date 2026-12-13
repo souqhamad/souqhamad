@@ -1,4 +1,5 @@
 import { Fragment } from 'react';
+import { userReportReasonLabels } from '@/lib/admin/report-kind';
 import { formatMarketplaceCategory } from '@/lib/marketplace/categories';
 import { SaudiRiyalAmount } from '@/components/saudi-riyal-amount';
 
@@ -80,7 +81,7 @@ const values: Record<string, string> = {
   owner: 'مالك المنصة',
   moderator: 'مشرف',
   review: 'توثيق المراجعة',
-  conversation_report: 'بلاغ محادثة',
+  ...userReportReasonLabels,
   fraud: 'احتيال',
   spam: 'محتوى مزعج',
 };
@@ -103,7 +104,7 @@ export function displayValue(value: unknown, field?: string): string {
     if (field === 'category') return formatMarketplaceCategory(value);
     if (
       field === 'reason' &&
-      !['conversation_report', 'fraud', 'spam'].includes(value)
+      !Object.hasOwn(userReportReasonLabels, value) && !['fraud', 'spam'].includes(value)
     )
       return value;
     return field &&
@@ -216,7 +217,7 @@ export function evidenceEventLabel(action: string) {
     'asset.viewed': 'عرض صورة محفوظة',
     'asset.stored': 'حفظ صورة',
     'asset.failed': 'تعذّر حفظ صورة',
-    evidence_retry: 'إعادة محاولة حفظ الصور',
+    evidence_retry: 'إعادة محاولة حفظ الوسائط',
     evidence_extend: 'تمديد مدة الاحتفاظ',
     evidence_hold: 'تعليق الإتلاف',
     evidence_release: 'رفع تعليق الإتلاف',

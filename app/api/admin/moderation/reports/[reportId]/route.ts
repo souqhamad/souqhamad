@@ -1,3 +1,4 @@
+import { reportDeletionReason } from '@/lib/admin/report-retention';
 import { assertStaffMutationAccess, withStaffMutationProtection } from '@/lib/auth/staff-mutation';
 import { z } from 'zod';
 import { actOnCaseEvidence, readCaseEvidence, withEvidenceProtection } from '@/agent/marketplace/evidence';
@@ -142,7 +143,7 @@ async function deleteReport(request: Request, context: RouteContext) {
   const { reportId } = await context.params;
   const report = await prisma.report.findUnique({
     where: { id: reportId },
-    select: { id: true, status: true },
+    select: { id: true, updatedAt: true, status: true },
   });
 
   if (!report) {
@@ -153,9 +154,16 @@ async function deleteReport(request: Request, context: RouteContext) {
     return Response.json({ error: 'report_must_be_closed' }, { status: 409 });
   }
 
-  await prisma.$transaction(async tx => {
+  const blocked = await prisma.$transaction(async tx => {
     await assertStaffMutationAccess(tx, session, 'moderator');
-    await tx.report.delete({ where: { id: reportId } });
+    const evidence = await tx.evidenceCase.findUnique({
+      where: { sourceType_sourceId: { sourceType: 'Report', sourceId: reportId } },
+      select: { status: true, legalHold: true, retainUntil: true },
+    });
+    const message = reportDeletionReason(report, evidence);
+    if (message) return message;
+    const removed = await tx.report.deleteMany({ where: { id: reportId, status: report.status, updatedAt: report.updatedAt } });
+    if (!removed.count) return "تغير البلاغ. حدّث الصفحة قبل إعادة المحاولة.";
     await tx.adminAuditLog.create({
       data: {
         adminId: session.user.id,
@@ -168,7 +176,9 @@ async function deleteReport(request: Request, context: RouteContext) {
         },
       },
     });
+    return null;
   });
+  if (blocked) return Response.json({ error: 'retention_active', message: blocked }, { status: 409 });
 
   return Response.json({ status: 'deleted', reportId });
 }

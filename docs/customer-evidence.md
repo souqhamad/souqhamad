@@ -43,11 +43,11 @@ Snapshot and image-copy jobs are committed together with the report. A short,
 transaction-scoped advisory lock per listing/user coordinates capture and relevant writes;
 unrelated listings are not globally serialized. Network IO never runs while that lock is held. Assess contention under the site's
 expected write workload in staging. Original snapshots are immutable. Subsequent
-changes are append-only case events. DB guards cover direct/bulk/admin deletes,
+changes are append-only case events while the case is open. Closure stops the collection of subsequent customer activity. DB guards cover direct/bulk/admin deletes,
 not just buttons. Database owners can override database protections and must have
 separately controlled access.
 
-Image jobs run after the response, recover on opening evidence, and can be retried
+Media jobs run after the response, recover on opening evidence, and can be retried
 by a moderator. Pending/failed jobs keep original image records and storage
 objects protected. Each copy is read back and SHA-256 verified before being marked
 stored. Untrusted arbitrary remote image URLs are not fetched; failure is explicit
@@ -66,7 +66,11 @@ The [standard retention period](database-production.md#data-retention) is
 increments or place and release an explicit hold with a reason. Ordinary
 cleanup protects undisposed cases even after the deadline. The platform
 owner's separate disposal action requires a reason and exact confirmation.
-It can override the deadline and holds, and records their prior values.
+The owner must wait for closure, expiry, release of holds, complete media
+capture, resolution of linked active cases and settlement of outstanding fees.
+Deleting a closed report also requires completed disposal of any attached case
+and expiry of the report retention period. The same listing protections apply
+to individual permanent removal and bulk maintenance.
 Account deletion does not trigger evidence disposal.
 Files are deleted first, then the snapshot, asset metadata and event payloads are
 erased transactionally. Partial storage failure remains `disposing` and can be
@@ -76,6 +80,18 @@ implicitly erased by evidence disposal.
 Backup expiry and disposal-marker reconciliation during restore are operational
 requirements: application deletion cannot erase historic database/R2 backups.
 Keep independent disposal records and reconcile restored data before serving it.
+
+## Conversation and video retention
+
+The existing internal image-upload cleanup job retries incomplete evidence
+copies. A hide removes a thread only from that participant's inbox. A new
+sent message or shared contact restores visibility. The scheduled job never
+purges chat history on the basis of one or both visibility markers.
+
+Approved videos use private evidence copies with checksum verification. A
+retired source remains protected until its outstanding copies are stored.
+Existing open cases can capture currently available approved videos only.
+Previously deleted media cannot be reconstructed.
 
 ## Verification
 

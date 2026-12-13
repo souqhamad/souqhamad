@@ -1,3 +1,4 @@
+import { phoneDenial } from '@/lib/auth/phone-verification';
 import { z } from 'zod';
 import { evidenceMutationResponse, withEvidenceProtection } from '@/agent/marketplace/evidence';
 
@@ -35,6 +36,8 @@ export async function PATCH(request: Request, context: RouteContext) {
       { status: 401 },
     );
   }
+  const denial = await phoneDenial(session.user);
+  if (denial) return denial;
 
   const rateLimitResponse = await enforceApiRateLimit(request, {
     namespace: 'listing_image_update',
@@ -120,6 +123,8 @@ async function deleteImage(request: Request, context: RouteContext) {
       { status: 401 },
     );
   }
+  const denial = await phoneDenial(session.user);
+  if (denial) return denial;
 
   const rateLimitResponse = await enforceApiRateLimit(request, {
     namespace: 'listing_image_delete',

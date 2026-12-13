@@ -263,7 +263,7 @@ function loadStore() {
       if (conversation.id) {
         conversations.set(conversation.id, {
           ...conversation,
-          messages: normalizeConversationMessages(conversation.messages),
+          messages: conversation.messages ?? [],
         });
       }
     }
@@ -1147,7 +1147,8 @@ export function getConversationBlockStatus(
 
   return {
     blocked: true,
-    blockedByMe: Boolean(ownBlock),
+    blockedByMe: Boolean(ownBlock) && ownBlock?.reason !== 'admin_moderation',
+    administrative: [ownBlock, otherBlock].some(item => item?.reason === 'admin_moderation'),
     blockerId: block.blockerId,
     blockedUserId: block.blockedId,
   };
@@ -1179,21 +1180,21 @@ export function reportConversationUser(
     };
   }
 
-  const existingOpenReport = [...userReports.values()].find(
-    (candidate) =>
-      candidate.reporterId === reporterId &&
-      candidate.targetUserId === targetUserId &&
-      candidate.conversationId === conversationId &&
-      candidate.status === 'open',
-  );
+  return { ...reportUser(reporterId, targetUserId, input, conversationId), conversation };
+}
 
-  if (existingOpenReport) {
-    return {
-      status: 'already_reported' as const,
-      report: existingOpenReport,
-      conversation,
-    };
-  }
+export function reportUser(
+  reporterId: string,
+  targetUserId: string,
+  input: { reason: string; details?: string },
+  conversationId?: string,
+) {
+  loadStore();
+  const existingOpenReport = [...userReports.values()].find(
+    candidate => candidate.reporterId === reporterId && candidate.targetUserId === targetUserId &&
+      candidate.conversationId === conversationId && candidate.status === 'open',
+  );
+  if (existingOpenReport) return { status: 'already_reported' as const, report: existingOpenReport };
 
   const timestamp = nowIso();
   const report: UserReportRecord = {
@@ -1214,7 +1215,6 @@ export function reportConversationUser(
   return {
     status: 'reported' as const,
     report,
-    conversation,
   };
 }
 
@@ -1501,7 +1501,7 @@ export function addConversationMessage(
     createdAt: timestamp,
   };
 
-  conversation.messages = [...(conversation.messages ?? []), message];
+  conversation.messages = [...(conversation.messages ?? []).filter(item => item.type !== 'conversation_hidden'), message];
   conversation.updatedAt = timestamp;
   conversations.set(conversation.id, conversation);
   persistStore();
@@ -1577,7 +1577,7 @@ export function shareSellerContact(
     createdAt: timestamp,
   };
 
-  conversation.messages = [...(conversation.messages ?? []), message];
+  conversation.messages = [...(conversation.messages ?? []).filter(item => item.type !== 'conversation_hidden'), message];
   conversation.updatedAt = timestamp;
   conversations.set(conversation.id, conversation);
   persistStore();
@@ -1650,7 +1650,7 @@ export function toggleFavoriteListing(listingId: string, userId: string) {
 export function getListingReport(listingId: string, reporterId: string) {
   loadStore();
   return [...reports.values()].find(
-    (report) => report.listingId === listingId && report.reporterId === reporterId,
+    (report) => report.listingId === listingId && report.reporterId === reporterId && report.status === 'open',
   ) ?? null;
 }
 
@@ -1670,6 +1670,9 @@ export function reportListing(
     };
   }
 
+  if (listing.sellerId === reporterId) {
+    return { status: 'self_report_blocked' as const, report: null, listing: null };
+  }
   const existingReport = getListingReport(listingId, reporterId);
   if (existingReport) {
     return { status: 'reported' as const, report: existingReport, listing, alreadyReported: true };
@@ -1743,6 +1746,12 @@ export function setUserReportModerationStatus(
     return { status: 'already_resolved' as const, report };
   }
 
+  const shouldCloseConversation =
+    resolution === 'close_conversation' || resolution === 'restrict';
+  if (shouldCloseConversation && (!report.conversationId || !conversations.has(report.conversationId))) {
+    return { status: 'not_found' as const, report: null };
+  }
+
   const status: UserReportStatus =
     resolution === 'review'
       ? 'open'
@@ -1756,9 +1765,6 @@ export function setUserReportModerationStatus(
   report.resolvedAt = resolution === 'review' ? undefined : nowIso();
   report.updatedAt = nowIso();
   userReports.set(report.id, report);
-
-  const shouldCloseConversation =
-    resolution === 'close_conversation' || resolution === 'restrict';
 
   if (shouldCloseConversation && report.conversationId) {
     const conversation = conversations.get(report.conversationId);

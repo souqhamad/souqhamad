@@ -1,3 +1,4 @@
+import { phoneDenial } from '@/lib/auth/phone-verification';
 import { createDirectImageUpload, directImageUploadInput, getOwnedActiveDirectImageUploads, resumeDirectImageUpload } from '@/agent/marketplace/direct-image-uploads';
 import { DirectImageUploadError } from '@/agent/marketplace/direct-image-upload-policy';
 import { directImageRoute, readDirectImageJson } from '@/lib/api/direct-image-upload-route';
@@ -17,6 +18,8 @@ export async function GET(request: Request, context: { params: Promise<{ listing
 export async function POST(request: Request, context: { params: Promise<{ listingId: string }> }) {
   const session = getAuthSession(request);
   if (!session) return Response.json({ error: 'auth_required' }, { status: 401, headers: noStoreHeaders });
+  const denial = await phoneDenial(session.user);
+  if (denial) return denial;
   // Bound metadata reads and signing for replays as well as new reservations.
   const limited = await enforceApiRateLimit(request, { namespace: 'image_upload_request', actorId: session.user.id, maxRequests: 120, windowMs: 60_000 });
   if (limited) return limited;

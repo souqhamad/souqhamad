@@ -1,3 +1,8 @@
+import { POST as listingReport } from '@/app/api/marketplace/listings/[listingId]/reports/route';
+import { POST as profileReport } from '@/app/api/marketplace/users/[userId]/reports/route';
+import { DELETE as hideChat } from '@/app/api/marketplace/conversations/[conversationId]/route';
+import { listUserConversationsPage } from '@/agent/marketplace/repository';
+import { readdirSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
@@ -598,4 +603,118 @@ test('PostgreSQL OTP rejects invalid payloads and ambiguous provider replies wit
   assert.equal((await verify(b, attempt)).status, 422);
   assert.equal((await check(b)).verified, false);
   assert.equal(calls.length, 3);
+});
+
+// Discover all account-bound write handlers, including new HTTP verbs on an existing route.
+// Exceptions are limited to sign-in, OTP, telemetry, erasure, reset and push opt-out.
+test('local access matrix checks every protected HTTP write before parsing or reserving work', config, async t => {
+  const { a, b, admin, req, requestCode, verify, calls } = await setup(t);
+  const routes = readdirSync('app/api', { recursive: true, encoding: 'utf8' })
+    .map(file => file.replaceAll('\\', '/'))
+    .filter(file => /^(marketplace|account|notifications|push|mobile)\//.test(file) &&
+      file.endsWith('/route.ts') && !['account/phone/route.ts', 'chat/reset/route.ts'].includes(file));
+  const violations: string[] = [];
+  const handlers: { key: string; run: (token: string) => Promise<Response> }[] = [];
+  for (const file of routes.sort()) {
+    const routeModule = await import('../app/api/' + file);
+    for (const verb of ['POST', 'PATCH', 'PUT', 'DELETE', 'GET']) {
+      if (verb === 'GET' && !file.endsWith('/contact/route.ts')) continue;
+      if (verb === 'DELETE' && /^(account\/profile\/route|push|mobile)/.test(file)) continue;
+      const handler = routeModule[verb];
+      if (typeof handler !== 'function') continue;
+      const path = '/api/' + file.slice(0, -9);
+      const params = Object.fromEntries([...path.matchAll(/\[(\w+)\]/g)].map(([, name]) => [name, 'missing']));
+      handlers.push({ key: verb + ' ' + path, run: token => handler(
+        req(token, path.replace(/\[\w+\]/g, 'missing'), verb === 'GET' ? undefined : {}, verb),
+        { params: Promise.resolve(params) },
+      ) });
+    }
+  }
+  assert.ok(handlers.length >= 25);
+  const counts = () => Promise.all([prisma.userReport.count(), prisma.report.count(), prisma.conversationMessage.count(),
+    prisma.apiIdempotencyKey.count(), prisma.notificationDeliveryJob.count(), prisma.listing.count(), prisma.evidenceCase.count()]);
+  const before = await counts();
+  for (const { key, run } of handlers) {
+    const guest = await run('');
+    const rejected = await run(a);
+    const error = await rejected.json().catch(() => null);
+    if (guest.status !== 401) violations.push(key + ' guest ' + guest.status);
+    if (rejected.status !== 403 || error?.error !== 'phone_verification_required' ||
+        error?.code !== 'PHONE_VERIFICATION_REQUIRED' || !error.verificationRequired) violations.push(key + ' unverified ' + rejected.status);
+  }
+  assert.deepEqual(await counts(), before);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(violations, []);
+  for (const [token, suffix] of [[b, 72], [admin, 73]] as const) {
+    assert.equal((await verify(token, await requestCode(token, fixturePhone(suffix)))).status, 200);
+  }
+  for (const { key, run } of handlers) {
+    const codes: number[] = [];
+    for (const token of [b, admin]) {
+      const response = await run(token);
+      codes.push(response.status);
+      const data = await response.json().catch(() => null);
+      assert.notEqual(data?.error, 'phone_verification_required', key);
+    }
+    t.diagnostic('guard ' + key + ' verified-invalid-fixture ' + codes.join('/'));
+  }
+});
+
+test('report targets, self reports, duplicate submission and two-sided inbox visibility after OTP', config, async t => {
+  const { a, b, admin, req, seller, buyer, requestCode, verify } = await setup(t);
+  const listing = await prisma.listing.create({ data: { sellerId: seller.id, title: 'Fixture', category: 'other', status: 'published' } });
+  const thread = await prisma.conversation.create({ data: { listingId: listing.id, buyerId: buyer.id, sellerId: seller.id } });
+  const original = await prisma.conversationMessage.create({ data: { conversationId: thread.id, senderId: seller.id, body: 'fixture' } });
+  const ctx = { params: Promise.resolve({ listingId: listing.id }) };
+  const chat = { params: Promise.resolve({ conversationId: thread.id }) };
+  const report = (token: string) => listingReport(req(token, postPath + '/' + listing.id + '/reports', { reason: 'fraud' }), ctx);
+  const direct = (token: string, userId = seller.id) => profileReport(
+    req(token, '/api/marketplace/users/' + encodeURIComponent(userId) + '/reports', { reason: 'profile_report' }),
+    { params: Promise.resolve({ userId: encodeURIComponent(userId) }) });
+  const path = startPath + '/' + thread.id;
+  const viaChat = (token: string) => send(req(token, path, { action: 'report_user', details: 'تجربة 🔍' }), chat);
+  const hide = (token: string) => hideChat(req(token, path, undefined, 'DELETE'), chat);
+  const visible = async (id: string) => (await listUserConversationsPage(id)).items.some(row => row.id === thread.id);
+  const where = { participantIds: { has: buyer.id } };
+  try {
+    for (const action of [report, direct, viaChat, hide]) {
+      assert.equal((await action('')).status, 401);
+      assert.equal((await action(b)).status, 403);
+    }
+    assert.equal(await prisma.evidenceCase.count({ where }), 0);
+    assert.equal(await prisma.conversationMessage.count({ where: { conversationId: thread.id } }), 1);
+    for (const [token, suffix] of [[a, 41], [b, 42], [admin, 43]] as const) {
+      assert.equal((await verify(token, await requestCode(token, fixturePhone(suffix)))).status, 200);
+    }
+    assert.equal((await report(a)).status, 409);
+    assert.equal((await direct(a)).status, 409);
+    assert.equal((await direct(b, 'absent')).status, 404);
+    assert.equal((await viaChat(admin)).status, 404);
+    assert.equal((await hide(admin)).status, 404);
+    for (const action of [report, direct, viaChat]) {
+      assert.equal((await action(b)).status, 201);
+      assert.equal((await action(b)).status, 409);
+    }
+    assert.equal(await prisma.report.count({ where: { reporterId: buyer.id, listingId: listing.id } }), 1);
+    assert.equal(await prisma.userReport.count({ where: { reporterId: buyer.id, targetUserId: seller.id } }), 2);
+    assert.equal((await hide(b)).status, 200);
+    assert.equal(await visible(buyer.id), false);
+    assert.equal(await visible(seller.id), true);
+    assert.equal((await hide(a)).status, 200);
+    assert.equal(await visible(seller.id), false);
+    assert.ok(await prisma.conversationMessage.findUnique({ where: { id: original.id } }));
+    assert.equal(await prisma.evidenceCase.count({ where }), 3);
+    await prisma.conversationMessage.create({ data: { conversationId: thread.id, senderId: seller.id, body: 'new message' } });
+    assert.equal(await visible(buyer.id), true);
+    assert.equal(await visible(seller.id), true);
+  } finally {
+    const ids = (await prisma.evidenceCase.findMany({ where, select: { id: true } })).map(row => row.id);
+    await prisma.evidenceCase.updateMany({ where, data: { status: 'disposing' } });
+    await prisma.evidenceEvent.deleteMany({ where: { caseId: { in: ids } } });
+    await prisma.evidenceAsset.deleteMany({ where: { caseId: { in: ids } } });
+    await prisma.evidenceCase.updateMany({ where, data: {
+      status: 'disposed', snapshot: {}, snapshotHash: '', participantIds: [], conversationIds: [], listingId: null,
+    } });
+    await prisma.evidenceCase.deleteMany({ where: { id: { in: ids } } });
+  }
 });

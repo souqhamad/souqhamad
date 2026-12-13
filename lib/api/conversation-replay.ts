@@ -12,6 +12,7 @@ export async function completeConversationResponse(reservation: Reservation | nu
   if (reservation && object(body)) {
     const receipt = { ...body };
     if (object(receipt.conversation)) receipt.conversation = { id: receipt.conversation.id };
+    if (object(receipt.report)) receipt.report = { id: receipt.report.id };
     if (object(receipt.message)) receipt.message = { id: receipt.message.id };
     await reservation.complete(receipt, status);
   }

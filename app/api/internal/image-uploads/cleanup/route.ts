@@ -1,3 +1,4 @@
+import { retryPendingEvidence } from '@/agent/marketplace/evidence';
 import { cleanupPhoneVerification } from '@/lib/auth/phone-verification';
 import { drainNotificationDeliveries } from '@/lib/push/delivery-jobs';
 import { cleanupExpiredDirectImageUploads } from '@/agent/marketplace/direct-image-uploads';
@@ -13,7 +14,9 @@ export async function POST(request: Request) {
   if (!imageUploadWorkerAuthorized(request)) return Response.json({ error: 'worker_auth_required' }, { status: 401, headers: noStoreHeaders });
   return directImageRoute(async () => {
     await cleanupPhoneVerification();
-    return ({ ...await cleanupExpiredDirectImageUploads(),
+    await retryPendingEvidence().catch(() => console.warn('[evidence] retry_failed'));
+    // Inbox visibility is not permission to purge conversation history.
+    return ({ conversations: 0, ...await cleanupExpiredDirectImageUploads(),
     objects: await cleanupPendingImageObjects(), notifications: await drainNotificationDeliveries(10),
     videos: await cleanupListingVideos() });
   });

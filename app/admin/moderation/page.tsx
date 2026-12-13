@@ -3,10 +3,11 @@
 import { adminSignInHref } from '@/lib/auth/admin-sign-in';
 
 import { AdminPageHeading } from '@/components/admin/page-heading';
-import { TechnicalDetails } from '@/components/admin/record-details';
+import { displayValue, TechnicalDetails } from '@/components/admin/record-details';
+import { userReportKind } from '@/lib/admin/report-kind';
 
 import { RecordFilters, dateFields, linkedFilters, type Filters } from '@/components/admin/record-filters';
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -66,6 +67,7 @@ type UserReportRecord = {
   id: string;
   reporterId: string;
   targetUserId: string;
+  conversationId?: string;
   reason: string;
   details?: string;
   status: 'open' | 'reviewed' | 'dismissed';
@@ -88,6 +90,7 @@ type UserReportRecord = {
 };
 
 type ModerationQueue = {
+  deletionBlocked?: string | null;
   totals?: { pending: number; open: number; reports: number };
   listings: ListingRecord[];
   reports: ReportRecord[];
@@ -146,20 +149,16 @@ function formatListingReportReason(reason: string) {
   return labels[reason] ?? reason;
 }
 
-function formatConversationReportReason(reason: string) {
-  const labels: Record<string, string> = {
-    conversation_report: 'بلاغ من المحادثة',
-    conversation_block: 'حجب من المحادثة',
-  };
-
-  return labels[reason] ?? reason;
-}
+const userReportSections = [
+  { kind: 'Conversation', id: 'conversation-reports', title: 'بلاغات المحادثات', empty: 'لا توجد بلاغات محادثات.' },
+  { kind: 'Profile', id: 'profile-reports', title: 'بلاغات المعلنين', empty: 'لا توجد بلاغات على المعلنين.' },
+] as const;
 
 function getUserReportConfirmationMessage(action: UserReportResolution) {
   const messages: Partial<Record<UserReportResolution, string>> = {
     close_conversation:
       'سيتم إغلاق المحادثة ومنع استمرار التواصل بين الطرفين. هل تريد المتابعة؟',
-    restrict: 'سيتم منع التواصل بين الطرفين وإغلاق البلاغ. هل تريد المتابعة؟',
+    restrict: 'سيتم إغلاق المحادثة والبلاغ ومنع التواصل بين الطرفين عبر جميع الإعلانات. هل تريد المتابعة؟',
     warn: 'سيتم تسجيل تحذير على الحساب المبلّغ عنه وإغلاق البلاغ. هل تريد المتابعة؟',
   };
 
@@ -272,22 +271,51 @@ function SensitiveListingsSection({
   );
 }
 
+type ReportNavigation = {
+  detail: boolean;
+  onOpen: () => void;
+  onEvidenceChange: () => void;
+};
+
+function ReportSummary({ report, title, onOpen }: {
+  report: ReportRecord | UserReportRecord;
+  title: string;
+  onOpen: () => void;
+}) {
+  const listing = 'listingId' in report;
+  const query = new URLSearchParams({
+    reportId: report.id, sourceType: listing ? 'Report' : 'UserReport', source: 'list',
+  });
+  return (
+    <Link prefetch={false} href={`/admin/moderation?${query}`} onNavigate={onOpen}
+      className="flex min-w-0 items-center gap-3 rounded-md border px-3 py-2 text-sm hover:bg-muted focus-visible:ring-2">
+      <div className="min-w-0 flex-1">
+        <h2 className="truncate font-bold">{title}</h2>
+        <p className="truncate text-xs text-muted-foreground">
+          {listing ? formatListingReportReason(report.reason) : displayValue(report.reason, 'reason')}
+          {' · '}<time dateTime={report.createdAt}>{new Date(report.createdAt).toLocaleString('ar-SA')}</time>
+        </p>
+      </div>
+      <span data-admin-status={report.status} className="rounded-md px-2 py-1 text-xs">{formatReportStatus(report.status)}</span>
+      <span className="text-xs font-semibold text-primary">عرض التفاصيل</span>
+    </Link>
+  );
+}
+
 function ListingReportsSection({
   reports,
   isLoading,
   processingTargetId,
-  canDeleteReports,
+  navigation,
   canManageEvidence,
   onResolve,
-  onDelete,
 }: Readonly<{
   reports: ReportRecord[];
   isLoading: boolean;
   processingTargetId: string | null;
-  canDeleteReports: boolean;
+  navigation: ReportNavigation;
   canManageEvidence: boolean;
   onResolve: (report: ReportRecord, action: ListingReportAction) => void;
-  onDelete: (reportId: string) => void;
 }>) {
   let content;
 
@@ -307,6 +335,8 @@ function ListingReportsSection({
     content = (
       <div className="grid gap-3">
         {reports.map((report) => {
+          if (!navigation.detail) return <ReportSummary key={report.id} report={report}
+            title={report.listing?.title || 'إعلان غير متاح'} onOpen={navigation.onOpen} />;
           const hasActiveListing =
             Boolean(report.listing) && report.listing?.status !== 'deleted';
 
@@ -322,7 +352,7 @@ function ListingReportsSection({
                   </span>
                 </div>
                 <p className="mt-2 text-sm leading-7 text-muted-foreground">
-                  السبب: {formatListingReportReason(report.reason)}
+                  السبب: {formatListingReportReason(report.reason)} · {new Date(report.createdAt).toLocaleString('ar-SA')}
                 </p>
                 {report.details && (
                   <p className="mt-1 rounded-md bg-background p-2 text-sm leading-7 text-muted-foreground">
@@ -376,20 +406,7 @@ function ListingReportsSection({
                   )}
                 </div>
               )}
-              {canDeleteReports && report.status !== 'open' && (
-                <div className="flex justify-end">
-                  <Button
-                    variant="outline"
-                    className="rounded-md text-destructive hover:bg-(--admin-danger-background)"
-                    disabled={Boolean(processingTargetId)}
-                    onClick={() => onDelete(report.id)}
-                  >
-                    <Trash2 className="size-4" />
-                    حذف البلاغ
-                  </Button>
-                </div>
-              )}
-              <EvidencePanel reportId={report.id} sourceType="Report" canManage={canManageEvidence} />
+              <EvidencePanel key={report.status} onChange={navigation.onEvidenceChange} reportId={report.id} sourceType="Report" canManage={canManageEvidence} />
             </article>
           );
         })}
@@ -409,45 +426,45 @@ function ListingReportsSection({
 }
 
 function UserReportsSection({
+  section,
   userReports,
   processingTargetId,
   canViewAccounts,
-  canDeleteReports,
+  navigation,
   onModerate,
-  onDelete,
 }: Readonly<{
+  section: (typeof userReportSections)[number];
   userReports: UserReportRecord[];
   processingTargetId: string | null;
   canViewAccounts: boolean;
-  canDeleteReports: boolean;
+  navigation: ReportNavigation;
   onModerate: (reportId: string, action: UserReportResolution) => void;
-  onDelete: (reportId: string) => void;
 }>) {
-  const [expandedReportId, setExpandedReportId] = useState<string | null>(null);
   let content;
 
   if (userReports.length === 0) {
     content = (
       <div className="grid min-h-32 place-items-center rounded-md border border-dashed text-sm text-muted-foreground">
-        لا توجد بلاغات محادثات.
+        {section.empty}
       </div>
     );
   } else {
     content = (
       <div className="grid gap-3">
         {userReports.map((report) => {
-          const isExpanded = expandedReportId === report.id;
-          const messagePreview = report.conversation?.messages.at(0);
-
+          const title = section.kind === 'Profile'
+            ? report.targetUser?.name || 'حساب المعلن'
+            : report.conversation?.listing?.title || 'محادثة دون إعلان متاح';
+          if (!navigation.detail) return <ReportSummary key={report.id} report={report} title={title} onOpen={navigation.onOpen} />;
           return (
           <article key={report.id} className="admin-record">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h2 className="font-bold">
-                  {report.conversation?.listing.title ?? 'محادثة دون إعلان متاح'}
+                  {title}
                 </h2>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  السبب: {formatConversationReportReason(report.reason)} · {new Date(report.createdAt).toLocaleString('ar-SA')}
+                  السبب: {displayValue(report.reason, 'reason')} · {new Date(report.createdAt).toLocaleString('ar-SA')}
                 </p>
               </div>
               <span data-admin-status={report.status} className="rounded-md px-2 py-1 text-[11px] font-semibold">
@@ -460,44 +477,7 @@ function UserReportsSection({
                 {report.details}
               </p>
             )}
-            {messagePreview && !isExpanded && (
-              <p className="line-clamp-2 text-xs leading-6 text-muted-foreground">
-                <span className="font-semibold text-foreground">معاينة: </span>
-                {messagePreview.body}
-              </p>
-            )}
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="rounded-md"
-                onClick={() =>
-                  setExpandedReportId((currentId) =>
-                    currentId === report.id ? null : report.id,
-                  )
-                }
-              >
-                <MessageCircle className="size-3.5" />
-                {isExpanded ? 'إخفاء التفاصيل' : 'عرض التفاصيل'}
-              </Button>
-              {canDeleteReports && report.status !== 'open' && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="rounded-md text-destructive hover:bg-(--admin-danger-background)"
-                  disabled={Boolean(processingTargetId)}
-                  onClick={() => onDelete(report.id)}
-                >
-                  <Trash2 className="size-3.5" />
-                  حذف البلاغ
-                </Button>
-              )}
-            </div>
-            {isExpanded && (
-              <>
-            <EvidencePanel reportId={report.id} sourceType="UserReport" canManage={canViewAccounts} />
+            <EvidencePanel key={report.status} onChange={navigation.onEvidenceChange} reportId={report.id} sourceType="UserReport" canManage={canViewAccounts} />
             <div className="grid gap-2 sm:grid-cols-2">
               <div className="min-w-0 border-s-2 ps-3 text-xs leading-6">
                 <div className="font-bold">المبلّغ</div>
@@ -541,8 +521,6 @@ function UserReportsSection({
                 ))}
               </div>
             ) : null}
-              </>
-            )}
             {report.status === 'open' && (
               <div className="admin-actions">
                 <Button
@@ -572,24 +550,15 @@ function UserReportsSection({
                   <Flag className="size-4" />
                   تسجيل تحذير إداري
                 </Button>
-                <Button
+                {report.conversation && <Button
                   variant="outline"
                   className="rounded-md text-destructive hover:bg-(--admin-danger-background)"
-                  disabled={Boolean(processingTargetId) || !report.conversation}
+                  disabled={Boolean(processingTargetId)}
                   onClick={() => onModerate(report.id, 'restrict')}
                 >
                   <Ban className="size-4" />
-                  تقييد التواصل
-                </Button>
-                <Button
-                  variant="outline"
-                  className="rounded-md text-destructive hover:bg-(--admin-danger-background)"
-                  disabled={Boolean(processingTargetId) || !report.conversation}
-                  onClick={() => onModerate(report.id, 'close_conversation')}
-                >
-                  <Ban className="size-4" />
-                  إغلاق ومنع التواصل
-                </Button>
+                  تقييد التواصل وإغلاق المحادثة
+                </Button>}
               </div>
             )}
           </article>
@@ -600,10 +569,10 @@ function UserReportsSection({
   }
 
   return (
-    <section id="conversation-reports" className="admin-section">
+    <section id={section.id} className="admin-section">
       <div className="mb-4 flex items-center gap-2 text-sm font-bold">
-        <MessageCircle className="size-4 text-primary" />
-        بلاغات المحادثات
+        {section.kind === 'Profile' ? <Users className="size-4 text-primary" /> : <MessageCircle className="size-4 text-primary" />}
+        {section.title}
       </div>
       {content}
     </section>
@@ -614,11 +583,11 @@ function AdminModerationPageContent() {
   const params = useSearchParams();
   const focusedReportId = params.get('reportId') ?? '';
   const focusedSource = params.get('sourceType') ?? '';
-  const [filters, setFilters] = useState<Filters>(() => linkedFilters(params, ['status', 'listingId', 'reporterId', 'targetUserId']));
+  const [filters, setFilters] = useState<Filters>(() => linkedFilters(params, ['type', 'status', 'listingId', 'reporterId', 'targetUserId']));
   const search = new URLSearchParams(filters).toString();
   const reportsOnly = Boolean(focusedReportId || search);
-  const showConversationReports = (focusedReportId ? focusedSource : filters.type) !== 'Report';
-  const showListingReports = (focusedReportId ? focusedSource : filters.type) !== 'UserReport';
+  const selectedType = focusedReportId ? focusedSource : filters.type;
+  const showListingReports = !selectedType || selectedType === 'Report';
   const router = useRouter();
   const {
     adminAccessRole,
@@ -632,6 +601,15 @@ function AdminModerationPageContent() {
     userReports: [],
   });
   const showPending = !reportsOnly || queue.listings.length > 0;
+  const returnToList = useRef<{ pages: number; top: number; search: string } | null>(null);
+  const userSections = useMemo(() => {
+    if (selectedType === 'Report') return [];
+    const groups: Record<ReturnType<typeof userReportKind>, UserReportRecord[]> = { Conversation: [], Profile: [] };
+    for (const report of queue.userReports) groups[userReportKind(report)].push(report);
+    return userReportSections.filter(({ kind }) =>
+      selectedType === kind || ((!selectedType || selectedType === 'UserReport') && groups[kind].length > 0)
+    ).map(section => ({ section, rows: groups[section.kind] }));
+  }, [queue.userReports, selectedType]);
   const [nextPage, setNextPage] = useState(1);
   const [notice, setNotice] = useState('');
   const [isLoading, setIsLoading] = useState(true);
@@ -717,6 +695,7 @@ function AdminModerationPageContent() {
             },
       );
       setNextPage(page + 1);
+      return true;
     } catch {
       if (request.isCurrent()) setNotice('تعذر الاتصال لتحميل البلاغات. حاول مجددًا.');
     } finally {
@@ -736,13 +715,26 @@ function AdminModerationPageContent() {
       // Only a change of scope clears the list. Background updates keep open evidence intact.
       setQueue({ listings: [], reports: [], userReports: [] });
       setNextPage(1);
-      if (isAdminAccessAllowed) void refreshQueue();
+      if (!isAdminAccessAllowed) {
+        returnToList.current = null;
+        return;
+      }
+      const restore = focusedReportId ? null : returnToList.current;
+      if (!focusedReportId) returnToList.current = null;
+      void (async () => {
+        if (!await refreshQueue()) return;
+        if (cancelled || !restore || restore.search !== search) return;
+        for (let page = 2; page <= restore.pages && !cancelled; page++) {
+          if (!await refreshQueue(page)) break;
+        }
+        requestAnimationFrame(() => { if (!cancelled) window.scrollTo(0, restore.top); });
+      })();
     });
 
     return () => {
       cancelled = true;
     };
-  }, [isAdminAccessAllowed, refreshQueue]);
+  }, [isAdminAccessAllowed, refreshQueue, focusedReportId, search]);
 
   useSmartstoreRealtime({
     enabled: isAdminAccessAllowed,
@@ -762,7 +754,7 @@ function AdminModerationPageContent() {
         return;
       }
 
-      return refreshQueue(1);
+      return refreshQueue(1).then(() => undefined);
     },
   });
 
@@ -884,15 +876,15 @@ function AdminModerationPageContent() {
           if (response.status === 409 || response.status === 404) {
             await refreshQueue(1);
             if (request.isCurrent()) setNotice(response.status === 409
-              ? 'عولج بلاغ المحادثة مسبقًا. لم يُنفذ إجراء جديد.'
-              : 'بلاغ المحادثة لم يعد متاحًا. حُدّثت القائمة.');
+              ? 'عولج البلاغ مسبقًا. لم يُنفذ إجراء جديد.'
+              : 'البلاغ لم يعد متاحًا. حُدّثت القائمة.');
           } else {
-            setNotice('تعذر تنفيذ إجراء بلاغ المحادثة. حاول مجددًا.');
+            setNotice('تعذر تنفيذ إجراء البلاغ. حاول مجددًا.');
           }
           return;
         }
         await refreshQueue(1);
-        if (request.isCurrent()) setNotice('تم تنفيذ إجراء بلاغ المحادثة.');
+        if (request.isCurrent()) setNotice('تم تنفيذ إجراء البلاغ.');
       } catch {
         if (request.isCurrent()) setNotice('تعذر تأكيد نتيجة الإجراء. حدّث القائمة للتحقق قبل المحاولة مجددًا.');
       } finally {
@@ -997,6 +989,15 @@ function AdminModerationPageContent() {
     [moderateReport],
   );
 
+  const selected = (focusedSource === 'Report' ? queue.reports : queue.userReports)
+    .find(row => row.id === focusedReportId);
+  const navigation: ReportNavigation = {
+    detail: Boolean(focusedReportId),
+    onOpen: () => {
+      returnToList.current = { pages: Math.max(1, nextPage - 1), top: window.scrollY, search };
+    },
+    onEvidenceChange: () => void refreshQueue(1),
+  };
   return (
     <main className="min-h-screen smartstore-stable-page bg-background text-foreground" dir="rtl">
       <FloatingActionNotice
@@ -1018,8 +1019,19 @@ function AdminModerationPageContent() {
         tone={pendingModerationConfirm?.tone ?? 'default'}
       />
       <div className="admin-page smartstore-stable-content">
-        <AdminPageHeading title="البلاغات والأدلة" />
-        {focusedReportId && <div className="admin-notice flex flex-wrap justify-between gap-3"><span>{params.get('source') === 'calendar' ? 'البلاغ المحدد من التقويم' : 'البلاغ المحدد من الإشعارات'}</span><Link href="/admin/moderation" prefetch={false} className="text-primary underline">عرض كل البلاغات</Link></div>}
+        <AdminPageHeading title={focusedReportId ? 'تفاصيل البلاغ' : 'البلاغات والأدلة'} />
+        {focusedReportId && (
+          <div className="admin-notice flex flex-wrap justify-between gap-3">
+            <span>{params.get('source') === 'calendar' ? 'البلاغ المحدد من التقويم'
+              : params.get('source') === 'list' ? 'البلاغ المحدد' : 'البلاغ المحدد من الإشعارات'}</span>
+            {params.get('source') === 'list' ?
+              <Link href="/admin/moderation" prefetch={false} className="text-primary underline"
+                onNavigate={event => { if (returnToList.current) { event.preventDefault(); router.back(); } }}>
+                العودة إلى البلاغات
+              </Link> :
+              <Link href="/admin/moderation" prefetch={false} className="text-primary underline">عرض كل البلاغات</Link>}
+          </div>
+        )}
 
         {(adminAccessNotice || notice) && (
           <div className="rounded-md border bg-card px-4 py-3 text-sm text-muted-foreground shadow-sm">
@@ -1027,11 +1039,15 @@ function AdminModerationPageContent() {
           </div>
         )}
 
-        {!focusedReportId && <RecordFilters label="تصفية البلاغات" values={filters} onApply={setFilters}
+        {!focusedReportId && <RecordFilters label="تصفية البلاغات" values={filters} onApply={setFilters} instant={['type']}
           primary={[
             { name: 'query', label: 'بحث في البلاغات', type: 'search', placeholder: 'معرّف أو سبب أو تفاصيل البلاغ' },
             { name: 'status', label: 'حالة البلاغ', options: { '': 'كل الحالات', ...reportLabels } },
-            { name: 'type', label: 'نوع البلاغ', options: { '': 'كل الأنواع', Report: 'بلاغات الإعلانات', UserReport: 'بلاغات المحادثات' } },
+            { name: 'type', label: 'نوع البلاغ', options: {
+              '': 'كل الأنواع', Report: 'بلاغات الإعلانات',
+              ...Object.fromEntries(userReportSections.map(section => [section.kind, section.title])),
+              ...(filters.type === 'UserReport' ? { UserReport: 'بلاغات المحادثات والمعلنين' } : {}),
+            } },
             { name: 'sort', label: 'الترتيب داخل كل قسم', options: { '': 'الترتيب المعتاد', newest: 'الأحدث إنشاءً', oldest: 'الأقدم إنشاءً', updated: 'آخر تحديث' } },
           ]}
           extra={[
@@ -1040,6 +1056,7 @@ function AdminModerationPageContent() {
             { name: 'reporterId', label: 'معرّف مقدّم البلاغ' }, { name: 'targetUserId', label: 'معرّف المبلّغ عنه أو صاحب الإعلان' },
           ]} dateHint="تاريخ تقديم البلاغ" />}
         {isAdminAccessAllowed && !reportsOnly && <ListingVideosPanel />}
+        {!focusedReportId && <>
         <section className="admin-statistics sm:grid-cols-3">
           {showPending && <div>
             <div className="text-xs text-muted-foreground">إعلانات تنتظر المراجعة</div>
@@ -1059,42 +1076,51 @@ function AdminModerationPageContent() {
 
         <nav className="admin-section-nav" aria-label="أقسام المراجعة">
           {showListingReports && <a href="#listing-reports">بلاغات الإعلانات</a>}
-          {showConversationReports && <a href="#conversation-reports">بلاغات المحادثات</a>}
+          {userSections.map(({ section }) => <a key={section.id} href={`#${section.id}`}>{section.title}</a>)}
           {showPending && <a href="#pending-listings">إعلانات تحتاج مراجعة</a>}
         </nav>
         {!queue.totals && <p className="text-xs text-muted-foreground">الإحصاءات للسجلات المحمّلة في هذه الصفحة.</p>}
+        </>}
         {showListingReports && <div className="grid gap-6">
           <ListingReportsSection
             reports={queue.reports}
             isLoading={isLoading}
             processingTargetId={processingTargetId}
-            canDeleteReports={canDeleteReports}
+            navigation={navigation}
             canManageEvidence={adminAccessRole === 'owner' || adminAccessRole === 'admin'}
             onResolve={(report, action) => void resolveReport(report, action)}
-            onDelete={(reportId) =>
-              void deleteClosedReport(reportId, 'listing')
-            }
           />
         </div>}
-        {showConversationReports && <UserReportsSection
-          userReports={queue.userReports}
+        {focusedReportId && focusedSource === 'UserReport' && !isLoading && !notice && !userSections.length && (
+          <p className="admin-notice">البلاغ المحدد غير متاح.</p>
+        )}
+        {userSections.map(({ section, rows }) => <UserReportsSection
+          key={section.id}
+          section={section}
+          userReports={rows}
           processingTargetId={processingTargetId}
           canViewAccounts={
             adminAccessRole === 'owner' || adminAccessRole === 'admin'
           }
-          canDeleteReports={canDeleteReports}
+          navigation={navigation}
           onModerate={(reportId, action) => void moderateUserReport(reportId, action)}
-          onDelete={(reportId) =>
-            void deleteClosedReport(reportId, 'conversation')
-          }
-        />}
+        />)}
+        {selected && selected.status !== 'open' && canDeleteReports && (
+          <div className="admin-section flex flex-wrap items-center justify-between gap-3">
+            {queue.deletionBlocked && <p className="text-sm text-muted-foreground">{queue.deletionBlocked}</p>}
+            <Button variant="outline" className="text-destructive" disabled={Boolean(processingTargetId || queue.deletionBlocked || isLoading)}
+              onClick={() => void deleteClosedReport(selected.id, focusedSource === 'Report' ? 'listing' : 'conversation')}>
+              <Trash2 className="size-4" /> حذف البلاغ
+            </Button>
+          </div>
+        )}
         {showPending && <SensitiveListingsSection
           listings={queue.listings}
           isLoading={isLoading}
           isProcessing={Boolean(processingTargetId)}
           onModerate={(listingId, action) => void moderateListing(listingId, action)}
         />}
-        {hasMoreQueue && (
+        {!focusedReportId && hasMoreQueue && (
           <div>
             <div
               ref={queueLoadMoreRef}

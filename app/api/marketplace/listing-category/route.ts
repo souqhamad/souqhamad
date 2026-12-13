@@ -1,3 +1,4 @@
+import { phoneDenial } from '@/lib/auth/phone-verification';
 import { listingCategoryClassifier, listingCategoryTextSchema } from '@/agent/marketplace/listing-category-model';
 import { getAuthSession } from '@/lib/auth/session';
 import { enforceApiRateLimit } from '@/lib/api/rate-limit';
@@ -7,6 +8,8 @@ import { noStoreHeaders } from '@/lib/api/no-store';
 export async function POST(request: Request) {
   const session = getAuthSession(request);
   if (!session) return Response.json({ error: 'auth_required' }, { status: 401, headers: noStoreHeaders });
+  const denial = await phoneDenial(session.user);
+  if (denial) return denial;
   const limited = await enforceApiRateLimit(request, {
     namespace: 'listing_category', actorId: session.user.id, maxRequests: 20, windowMs: 60_000,
   });

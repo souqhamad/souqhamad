@@ -16,7 +16,11 @@ test('the committed schema and applied PostgreSQL migrations pass the extended c
   assert.deepEqual(result.schema.mismatchedRelations, []);
   assert.deepEqual(result.schema.mismatchedEnums, []);
   assert.deepEqual(result.schema.unsupportedTypes, []);
-  assert.equal(result.databaseObjects.expectedTriggers.length, 33);
+  assert.equal(result.databaseObjects.expectedTriggers.length, 37);
+  for (const name of ['ConversationMessage.conversation_restore', 'ListingVideo.evidence_00_lock',
+    'ListingVideo.evidence_new_video', 'EvidenceCase.evidence_initial_video']) {
+    assert.ok(result.databaseObjects.expectedTriggers.includes(name), name);
+  }
   assert.ok(result.databaseObjects.expectedTriggers.includes('User.smartstore_revoke_deactivated_sessions'));
   assert.ok(result.databaseObjects.expectedTriggers.includes('Listing.evidence_00_lock'));
   assert.ok(result.databaseObjects.expectedTriggers.includes('User.evidence_guard'));

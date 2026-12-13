@@ -1,3 +1,4 @@
+import { phoneDenial } from '@/lib/auth/phone-verification';
 import { marketplaceAmountSchema } from '@/lib/marketplace/amounts';
 import { z } from 'zod';
 
@@ -31,6 +32,8 @@ export async function PATCH(request: Request, context: RouteContext) {
       { status: 401 },
     );
   }
+  const denial = await phoneDenial(session.user);
+  if (denial) return denial;
 
   const rateLimitResponse = await enforceApiRateLimit(request, {
     namespace: 'commission_update',

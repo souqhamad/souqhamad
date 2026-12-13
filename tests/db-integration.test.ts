@@ -664,6 +664,12 @@ test('database listing reports remain unique under concurrent requests', async (
     assert.equal(new Set(results.map(result => result.report?.id)).size, 1);
     assert.equal(await prisma.report.count({ where: { listingId, reporterId: buyer } }), 1);
     assert.equal(await repository.hasReportedListing(listing.id, buyer), true);
+    await prisma.report.updateMany({ where: { listingId, reporterId: buyer }, data: { status: 'dismissed' } });
+    assert.equal(await repository.hasReportedListing(listing.id, buyer), false);
+    const followup = await repository.reportListing(listing.id, buyer, 'fraud');
+    assert.equal(followup.alreadyReported, false);
+    assert.notEqual(followup.report?.id, results[0].report?.id);
+    assert.equal(await prisma.report.count({ where: { listingId, reporterId: buyer, status: 'open' } }), 1);
   } finally {
     if (listingId) {
       const cases = await prisma.evidenceCase.findMany({ where: { listingId }, select: { id: true } });

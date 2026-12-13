@@ -1,3 +1,4 @@
+import { phoneDenial } from '@/lib/auth/phone-verification';
 import {
   listUserConversationsPage,
   markConversationsDeliveredForUser,
@@ -25,10 +26,12 @@ export async function GET(request: Request) {
     session.user.id,
     parsePaginationFromRequest(request, { defaultLimit: 20, maxLimit: 48 }),
   );
-  await markConversationsDeliveredForUser(
-    conversationsPage.items.map((conversation) => conversation.id),
-    session.user.id,
-  );
+  if (!await phoneDenial(session.user)) {
+    await markConversationsDeliveredForUser(
+      conversationsPage.items.map((conversation) => conversation.id),
+      session.user.id,
+    );
+  }
 
   return Response.json({
     conversations: conversationsPage.items,

@@ -1,3 +1,4 @@
+import { phoneDenial, phoneGateEnabled } from '@/lib/auth/phone-verification';
 import { z } from 'zod';
 
 import {
@@ -43,6 +44,10 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const session = getAuthSession(request);
+  if (!session && phoneGateEnabled()) return Response.json({ error: 'auth_required' }, { status: 401 });
+  const denial = session && await phoneDenial(session.user);
+  if (denial) return denial;
   const rateLimitResponse = await enforceApiRateLimit(request, {
     namespace: 'push_subscribe',
     maxRequests: 30,
@@ -93,7 +98,6 @@ export async function POST(request: Request) {
     );
   }
 
-  const session = getAuthSession(request);
   const id = await savePushSubscription({
     userId: session?.user.id ?? null,
     endpoint: parsed.data.endpoint,

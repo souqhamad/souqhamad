@@ -299,6 +299,9 @@ export async function cleanupListingVideos(listingId?: string) {
   const deadline = Date.now() + 8_000;
   const cleanup = await Promise.allSettled(videos.map(async video => {
     if (video.status !== 'approved') {
+      if (video.status === 'retired' && await prisma.evidenceAsset.findFirst({
+        where: { sourceUrl: videoKey(video), status: { not: 'stored' } }, select: { id: true },
+      })) return false;
       const urls = [videoKey(video), posterKey(video)].map(key => buildPublicUrl(config.destination, key));
       if (!await deleteListingObject({ imageId: video.id, urls, deadline, requireCachePurge: Boolean(process.env.CLOUDFLARE_ZONE_ID && process.env.CLOUDFLARE_API_TOKEN) }))
         return false;

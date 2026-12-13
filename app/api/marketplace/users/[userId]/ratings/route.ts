@@ -1,3 +1,4 @@
+import { phoneDenial } from '@/lib/auth/phone-verification';
 import { z } from 'zod';
 
 import {
@@ -55,6 +56,8 @@ export async function POST(request: Request, context: RouteContext) {
   if (!session) {
     return Response.json({ error: 'auth_required' }, { status: 401 });
   }
+  const denial = await phoneDenial(session.user);
+  if (denial) return denial;
 
   const { userId: rawUserId } = await context.params;
   const userId = decodeURIComponent(rawUserId);

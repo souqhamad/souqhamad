@@ -1,3 +1,4 @@
+import { permanentListingBlocker } from '@/lib/admin/maintenance';
 import { phoneGateEnabled } from '@/lib/auth/phone-verification';
 import { assertStaffMutationAccess, withStaffMutationProtection } from '@/lib/auth/staff-mutation';
 import type { Listing, ListingImage } from '@prisma/client';
@@ -396,6 +397,8 @@ async function deleteListing(request: Request, context: RouteContext) {
     if (ifMatch !== null && ifMatch !== `"${existing.updatedAt.toISOString()}"`) {
       return { response: Response.json({ error: 'listing_changed' }, { status: 412 }) };
     }
+    const message = await permanentListingBlocker(tx, listingId);
+    if (message) return { response: Response.json({ error: 'retention_active', message }, { status: 409 }) };
     for (const image of existing.images) await enqueueImageObjectCleanup(tx, {
       imageId: image.id, urls: [image.originalUrl, image.displayUrl, image.thumbnailUrl], preserveForRecovery: true,
     });

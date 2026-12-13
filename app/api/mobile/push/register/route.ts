@@ -1,3 +1,4 @@
+import { phoneDenial } from '@/lib/auth/phone-verification';
 import { z } from 'zod';
 
 import {
@@ -36,6 +37,8 @@ export async function POST(request: Request) {
       { status: 401, headers: noStoreHeaders },
     );
   }
+  const denial = await phoneDenial(session.user);
+  if (denial) return denial;
 
   const rateLimitResponse = await enforceApiRateLimit(request, {
     namespace: 'mobile_push_register',

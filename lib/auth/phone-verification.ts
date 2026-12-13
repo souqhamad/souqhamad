@@ -79,7 +79,7 @@ export function phoneErrorResponse(error: unknown) {
   if (!(error instanceof PhoneGateError)) return null;
   const status = error.status;
   return Response.json(status === 403 ? {
-    error: 'phone_verification_required', verificationRequired: true,
+    error: 'phone_verification_required', code: 'PHONE_VERIFICATION_REQUIRED', verificationRequired: true,
     message: 'يرجى توثيق رقم جوالك أولاً. إذا لم تظهر نافذة التوثيق، حدّث التطبيق.',
   } : status === 401 ? { error: 'auth_required' } : {
     error: 'verification_unavailable', message: 'تعذّر التحقق الآن. حاول لاحقًا.',

@@ -1,3 +1,4 @@
+import { phoneDenial } from '@/lib/auth/phone-verification';
 import {
   deleteAccountFollowNotification,
   deleteAccountFollowNotifications,
@@ -34,6 +35,8 @@ export async function PATCH(request: Request) {
   if (!session) {
     return Response.json({ error: 'auth_required' }, { status: 401 });
   }
+  const denial = await phoneDenial(session.user);
+  if (denial) return denial;
 
   const rateLimitResponse = await enforceApiRateLimit(request, {
     namespace: 'notifications_update',
@@ -55,6 +58,8 @@ export async function DELETE(request: Request) {
   if (!session) {
     return Response.json({ error: 'auth_required' }, { status: 401 });
   }
+  const denial = await phoneDenial(session.user);
+  if (denial) return denial;
 
   const rateLimitResponse = await enforceApiRateLimit(request, {
     namespace: 'notifications_delete',

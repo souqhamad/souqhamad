@@ -10,7 +10,7 @@ import { prisma } from '@/lib/db/prisma';
 import { listModerationQueuePage } from '@/agent/marketplace/repository';
 import { GET as getListings } from '@/app/api/admin/listings/route';
 
-test('notification inbox is bounded and excludes shared viewed events and non-conversation user reports', async () => {
+test('notification inbox is bounded and includes profile reports but excludes shared viewed events', async () => {
   let sql = '';
   let parameters: unknown[] = [];
   const rows = Array.from({ length: 3 }, (_, index) => ({
@@ -30,7 +30,8 @@ test('notification inbox is bounded and excludes shared viewed events and non-co
   assert.deepEqual(parameters, [3, 2]);
   assert.match(sql, /NOT EXISTS/);
   assert.match(sql, /notification\.viewed/);
-  assert.match(sql, /conversationId.*IS NOT NULL/);
+  assert.doesNotMatch(sql, /conversationId.*IS NOT NULL/);
+  assert.match(sql, /target.name/);
   assert.match(sql, /r\.status = 'open' OR u\.status = 'open'/);
   assert.doesNotMatch(sql, /UPDATE|DELETE|snapshot/);
 });
@@ -148,7 +149,7 @@ test('conversation notifications use the existing conversation report source', a
     true,
   );
   assert.deepEqual(source, {
-    where: { id: 'conversation-report', conversationId: { not: null } },
+    where: { id: 'conversation-report' },
     select: { id: true },
   });
   assert.equal(

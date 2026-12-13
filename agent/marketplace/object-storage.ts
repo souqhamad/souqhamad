@@ -451,8 +451,9 @@ export async function readEvidenceSource(sourceUrl: string) {
     return { data, mediaType: header.slice(5, -7) };
   }
   const config = getS3ObjectStorageConfig();
-  const key = getStoredObjectKeyFromUrl(config, sourceUrl);
-  if (!key || !key.startsWith('listings/') || key.split('/').some(part => part === '..')) {
+  const video = /^listing-videos\/v1\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.mp4$/.test(sourceUrl);
+  const key = video ? sourceUrl : getStoredObjectKeyFromUrl(config, sourceUrl);
+  if (!key || (!video && !key.startsWith('listings/')) || key.split('/').some(part => part === '..')) {
     throw new Error('untrusted_evidence_source');
   }
   // Read through authenticated storage, never fetch an arbitrary URL from a report.
@@ -460,7 +461,8 @@ export async function readEvidenceSource(sourceUrl: string) {
   const response = await fetch(request.uploadUrl, { redirect: 'error', signal: AbortSignal.timeout(getObjectStorageTimeoutMs()) });
   if (!response.ok) throw new Error(`evidence_source_http_${response.status}`);
   const mediaType = response.headers.get('content-type')?.split(';')[0] ?? '';
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(mediaType)) throw new Error('invalid_evidence_image');
+  if (video ? mediaType !== 'video/mp4' : !['image/jpeg', 'image/png', 'image/webp'].includes(mediaType))
+    throw new Error('invalid_evidence_media');
   return { data: await readEvidenceBody(response), mediaType };
 }
 

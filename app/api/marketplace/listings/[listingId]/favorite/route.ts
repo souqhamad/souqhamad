@@ -1,3 +1,4 @@
+import { phoneDenial } from '@/lib/auth/phone-verification';
 import {
   getListingFavoriteState,
   toggleFavoriteListing,
@@ -62,6 +63,8 @@ export async function POST(request: Request, context: RouteContext) {
       { status: 401 },
     );
   }
+  const denial = await phoneDenial(session.user);
+  if (denial) return denial;
 
   const rateLimitResponse = await enforceApiRateLimit(request, {
     namespace: 'favorite',

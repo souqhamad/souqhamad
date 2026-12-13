@@ -845,7 +845,7 @@ function AdminListingsPageContent() {
             const response = permanent
               ? await requestPermanentListingDelete(listing.id, listing.updatedAt)
               : await requestListingDelete(listing.id, listing);
-            if (response.status === 409 || response.status === 412) error = 'تغيّرت بيانات الإعلان. حدّث القائمة وراجعه.';
+            if (response.status === 409 || response.status === 412) error = (await response.json().catch(() => null))?.message ?? 'تغيّرت بيانات الإعلان. حدّث القائمة وراجعه.';
             else if (response.status === 404) error = 'الإعلان لم يعد متاحًا.';
             else if (response.status === 429) stopReason = error = 'تم بلوغ حد الطلبات. أعد المحاولة لاحقًا.';
             else if (response.status === 401 || response.status === 403) stopReason = error = 'تعذر التحقق من صلاحية الحذف.';

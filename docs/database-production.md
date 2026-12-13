@@ -253,3 +253,5 @@ UPSTASH_REDIS_REST_TOKEN=...
 Without Redis credentials, the app still rate-limits chat requests in memory, which is acceptable for local development and single-instance testing.
 `SMARTSTORE_RATE_LIMIT_REDIS_TIMEOUT_MS` keeps Redis failures from delaying
 customer requests for longer than the configured guardrail.
+
+Inbox hiding is per participant. Even two hides do not authorize scheduled deletion of messages.

@@ -46,6 +46,7 @@ export async function POST(request: Request) {
   }
   const session = getAuthSession(request);
   if (!session) return textResponse(async () => getAuthRequiredResponse('ar'));
+  // Read-only help. Action-shaped fields are ignored, never forwarded to tools.
   if (!hasAiSharingConsent(request)) return aiConsentRequiredResponse();
 
   const retryAfterSeconds = await checkChatRateLimit(`user:${session.user.id}`);

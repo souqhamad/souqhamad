@@ -26,6 +26,8 @@ export async function POST(request: Request) {
       { status: 401 },
     );
   }
+  const denial = await phoneDenial(session.user);
+  if (denial) return denial;
 
   const rateLimitResponse = await enforceApiRateLimit(request, {
     namespace: 'conversation_create',
@@ -64,8 +66,6 @@ export async function POST(request: Request) {
     );
   }
 
-  const denial = await phoneDenial(session.user);
-  if (denial) return denial;
   const idempotency = await reserveIdempotencyKey(request, {
     namespace: 'conversation_create',
     actorKey: `${session.user.id}:${parsed.data.listingId}`,

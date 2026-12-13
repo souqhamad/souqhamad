@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import type { CommissionRecord, ReportRecord, UserReportRecord } from '@/agent/marketplace/types';
 import { period, type CommissionFilters, type ReportFilters } from './record-filters';
+import { conversationReportReasons, userReportKind } from './report-kind';
 
 // Prisma maps contains to ILIKE. Treat literal wildcards in IDs and titles as text.
 export function containsText(text: string) {
@@ -70,14 +71,19 @@ export function reportWhere(f: ReportFilters) {
   };
   const search = f.query && containsText(f.query);
   const base = search ? [{ id: search }, { reporterId: search }, { reason: search }, { details: search }] : [];
-  const reports: Prisma.ReportWhereInput = f.type === 'UserReport' ? { id: { in: [] } } : {
+  const reports: Prisma.ReportWhereInput = f.type && f.type !== 'Report' ? { id: { in: [] } } : {
     ...common,
     ...(f.targetUserId && { listing: { sellerId: f.targetUserId } }),
     ...(f.listingId && { listingId: f.listingId }),
     ...(search && { OR: [...base, { listingId: search }, { listing: { title: search } }] }),
   };
+  const fromConversation: Prisma.UserReportWhereInput = {
+    OR: [{ conversationId: { not: null } }, { reason: { in: conversationReportReasons } }],
+  };
   const userReports: Prisma.UserReportWhereInput = f.type === 'Report' ? { id: { in: [] } } : {
     ...common,
+    ...(f.type === 'Conversation' && { AND: fromConversation }),
+    ...(f.type === 'Profile' && { NOT: fromConversation }),
     ...(f.targetUserId && { targetUserId: f.targetUserId }),
     ...(f.listingId && { conversation: { listingId: f.listingId } }),
     ...(search && { OR: [...base, { targetUserId: search }, { conversationId: search },
@@ -95,7 +101,8 @@ export function filterReports<T extends MemoryReport>(rows: T[], f: ReportFilter
     const listing = 'listing' in row;
     const target = listing ? row.listing?.sellerId : row.targetUserId;
     const listingId = listing ? row.listingId : row.conversation?.listingId;
-    return (!f.type || f.type === (listing ? 'Report' : 'UserReport')) &&
+    const kind = listing ? 'Report' : userReportKind(row);
+    return (!f.type || f.type === kind || (!listing && f.type === 'UserReport')) &&
       (!f.targetUserId || target === f.targetUserId) && (!f.listingId || listingId === f.listingId) &&
       (!f.status || row.status === f.status) && (!f.reporterId || row.reporterId === f.reporterId) &&
       withinRange(row.createdAt, range) && matches(f.reason, row.reason) &&

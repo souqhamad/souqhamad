@@ -17,6 +17,7 @@ import {
   DropdownMenuItem,
 } from '@ui/dropdown-menu';
 import { useSmartstoreRealtime } from '@/lib/realtime/use-smartstore-realtime';
+import { userReportKind } from '@/lib/admin/report-kind';
 import type { ReportNotification } from '@/lib/admin/report-notifications';
 import { EvidencePanel } from '@/app/admin/moderation/evidence-panel';
 import { AdminRecordPreview } from './record-preview';
@@ -199,7 +200,7 @@ export function AdminReportNotifications({
                     <strong className="text-sm">
                       {item.sourceType === 'Report'
                         ? 'بلاغ إعلان'
-                        : 'بلاغ محادثة'}
+                        : userReportKind(item) === 'Profile' ? 'بلاغ معلن' : 'بلاغ محادثة'}
                       {item.title ? ` · ${item.title}` : ''}
                     </strong>
                     <span className="text-xs text-muted-foreground">
@@ -256,7 +257,7 @@ export function AdminReportNotifications({
         <AdminRecordPreview
           open
           title={
-            selected.sourceType === 'Report' ? 'بلاغ إعلان' : 'بلاغ محادثة'
+            selected.sourceType === 'Report' ? 'بلاغ إعلان' : userReportKind(selected) === 'Profile' ? 'بلاغ معلن' : 'بلاغ محادثة'
           }
           dirty={false}
           busy={false}

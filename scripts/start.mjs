@@ -120,7 +120,7 @@ const stopNotificationPump = startNotificationDeliveryPump({
 });
 const child = spawn(
   process.execPath,
-  ['node_modules/next/dist/bin/next', 'start', '-H', '0.0.0.0', '-p', port],
+  ['node_modules/next/dist/bin/next', 'start', '-H', process.env.LOCAL_ONLY_TESTS === '1' ? '127.0.0.1' : '0.0.0.0', '-p', port],
   {
     env: { ...process.env, SMARTSTORE_NOTIFICATION_PUMP_TOKEN: notificationToken },
     stdio: 'inherit',

@@ -1,3 +1,4 @@
+import { reportDeletionReason } from '@/lib/admin/report-retention';
 import { filterCommissions, commissionWhere, commissionOrder, reportWhere, filterReports } from '@/lib/admin/record-queries';
 import type { CommissionFilters, ReportFilters } from '@/lib/admin/record-filters';
 import { phoneGateEnabled, requirePhone, verifiedContact } from '@/lib/auth/phone-verification';
@@ -1855,6 +1856,7 @@ export async function toggleSimilarListingFollow(
   actor: Actor,
 ) {
   const userId = getActorId(actor);
+  await requirePhone(actor);
   const listing = await getListing(listingId);
 
   if (!listing || listing.status !== 'published') {
@@ -1898,6 +1900,7 @@ export async function toggleSimilarListingFollow(
   await ensureActorUser(actor);
 
   return prisma.$transaction(async tx => {
+    await requirePhone(actor, tx);
     const key = JSON.stringify(['similar-follow', userId, listing.id]);
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(771208, hashtext(${key}))`;
     const where = { userId_listingId: { userId, listingId: listing.id } };
@@ -1916,6 +1919,7 @@ export async function toggleSimilarListingFollow(
 
 export async function toggleSellerFollow(sellerId: string, follower: Actor) {
   const followerId = getActorId(follower);
+  await requirePhone(follower);
 
   if (followerId === sellerId) {
     return {
@@ -1968,6 +1972,7 @@ export async function toggleSellerFollow(sellerId: string, follower: Actor) {
   await ensureActorUser(follower);
 
   return prisma.$transaction(async tx => {
+    await requirePhone(follower, tx);
     const key = JSON.stringify(['seller-follow', followerId, sellerId]);
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(771208, hashtext(${key}))`;
     const existingFollow = await tx.sellerFollow.findUnique({
@@ -2054,6 +2059,7 @@ export async function rateSeller(
   input: { rating: number; comment?: string },
 ) {
   const raterId = getActorId(rater);
+  await requirePhone(rater);
   const rating = Math.trunc(input.rating);
   const comment = input.comment?.trim() || undefined;
 
@@ -2115,23 +2121,26 @@ export async function rateSeller(
 
   await ensureActorUser(rater);
 
-  const savedRating = await prisma.sellerRating.upsert({
-    where: {
-      raterId_sellerId: {
+  const savedRating = await prisma.$transaction(async tx => {
+    await requirePhone(rater, tx);
+    return tx.sellerRating.upsert({
+      where: {
+        raterId_sellerId: {
+          raterId,
+          sellerId,
+        },
+      },
+      create: {
         raterId,
         sellerId,
+        rating,
+        comment,
       },
-    },
-    create: {
-      raterId,
-      sellerId,
-      rating,
-      comment,
-    },
-    update: {
-      rating,
-      comment,
-    },
+      update: {
+        rating,
+        comment,
+      },
+    });
   });
   const aggregate = await prisma.sellerRating.aggregate({
     where: { sellerId },
@@ -2159,6 +2168,7 @@ export async function reportUserDirect(
   input: { reason: string; details?: string },
 ) {
   const reporterId = getActorId(reporter);
+  await requirePhone(reporter);
 
   if (reporterId === targetUserId) {
     return {
@@ -2168,19 +2178,7 @@ export async function reportUserDirect(
   }
 
   if (!shouldUseDatabaseStore()) {
-    return {
-      status: 'reported' as const,
-      report: {
-        id: `user-report:${reporterId}:${targetUserId}`,
-        reporterId,
-        targetUserId,
-        reason: input.reason,
-        details: input.details,
-        status: 'open' as const,
-        createdAt: nowIso(),
-        updatedAt: nowIso(),
-      },
-    };
+    return memoryStore.reportUser(reporterId, targetUserId, input);
   }
 
   const targetUser = await prisma.user.findFirst({
@@ -2222,7 +2220,9 @@ export async function reportUserDirect(
 
   await ensureActorUser(reporter);
 
+  let duplicate = false;
   const report = await prisma.$transaction(async tx => {
+    await requirePhone(reporter, tx);
     const created = await tx.userReport.create({
       data: {
         reporterId,
@@ -2243,6 +2243,7 @@ export async function reportUserDirect(
         throw error;
       }
 
+      duplicate = true;
       return prisma.userReport.findFirstOrThrow({
         where: {
           reporterId,
@@ -2253,10 +2254,16 @@ export async function reportUserDirect(
       });
     });
 
-  scheduleEvidenceCopy('UserReport', report.id);
+  if (!duplicate) {
+    scheduleEvidenceCopy('UserReport', report.id);
+    safelyPublishRealtimeEvent({
+      type: 'moderation_updated', payload: { entity: 'report', entityId: report.id, status: report.status },
+      visibility: { includeAdmins: true },
+    });
+  }
 
   return {
-    status: 'reported' as const,
+    status: duplicate ? 'already_reported' as const : 'reported' as const,
     report: {
       id: report.id,
       reporterId: report.reporterId,
@@ -2561,7 +2568,7 @@ export async function updateListingForSeller(
       include: { images: true },
     });
     if (!record || record.sellerId !== sellerId || ['deleted', 'submitting'].includes(record.status)) return null;
-    if (record.status === 'draft') await requirePhone(actor?.id === sellerId ? actor : sellerId, tx);
+    await requirePhone(actor?.id === sellerId ? actor : sellerId, tx);
     const existing = toListingRecord(record);
 
     const category = updates.category ?? existing.category;
@@ -2732,9 +2739,9 @@ export async function setListingStatusForSeller(
       await tx.listingImage.count({ where: { listingId, status: 'approved' } }) < (existing.submissionImageCount ?? 0)) {
       throw new DirectImageUploadError('image_uploads_pending', 409);
     }
+    await requirePhone(actor?.id === sellerId ? actor : sellerId, tx);
     let trackLegacyDraft = false;
     if (status === 'published' && isNewListingPublication(existing)) {
-      await requirePhone(actor?.id === sellerId ? actor : sellerId, tx);
       const current = await tx.listing.findUnique({ where: { id: listingId },
         select: { status: true, firstPublishedAt: true, firstPublicationTracked: true } });
       if (!current || current.status !== existing.status) return null;
@@ -3804,7 +3811,8 @@ export async function getConversationBlockStatus(
 
   return {
     blocked: true,
-    blockedByMe: Boolean(ownBlock),
+    blockedByMe: Boolean(ownBlock) && ownBlock?.reason !== 'admin_moderation',
+    administrative: [ownBlock, otherBlock].some(item => item?.reason === 'admin_moderation'),
     blockerId: block.blockerId,
     blockedUserId: block.blockedId,
   };
@@ -4025,6 +4033,7 @@ export async function reportConversationUser(
   input: { reason: string; details?: string },
 ) {
   const reporterId = getActorId(reporter);
+  await requirePhone(reporter);
 
   if (!shouldUseDatabaseStore()) {
     return memoryStore.reportConversationUser(conversationId, reporterId, input);
@@ -4079,7 +4088,9 @@ export async function reportConversationUser(
 
   await ensureActorUser(reporter);
 
+  let duplicate = false;
   const report = await prisma.$transaction(async tx => {
+    await requirePhone(reporter, tx);
     const created = await tx.userReport.create({
       data: {
         reporterId,
@@ -4101,6 +4112,7 @@ export async function reportConversationUser(
         throw error;
       }
 
+      duplicate = true;
       return prisma.userReport.findFirstOrThrow({
         where: {
           reporterId,
@@ -4111,25 +4123,30 @@ export async function reportConversationUser(
       });
     });
 
-  scheduleEvidenceCopy('UserReport', report.id);
-
-  safelyPublishRealtimeEvent({
-    type: 'conversation_updated',
-    payload: {
-      conversationId: conversation.id,
-      listingId: conversation.listingId,
-      sellerId: conversation.sellerId,
-      buyerId: conversation.buyerId,
-      status: conversation.status,
-    },
-    visibility: {
-      includeAdmins: true,
-      userIds: [conversation.sellerId, conversation.buyerId],
-    },
-  });
+  if (!duplicate) {
+    scheduleEvidenceCopy('UserReport', report.id);
+    safelyPublishRealtimeEvent({
+      type: 'moderation_updated', payload: { entity: 'report', entityId: report.id, status: report.status },
+      visibility: { includeAdmins: true },
+    });
+    safelyPublishRealtimeEvent({
+      type: 'conversation_updated',
+      payload: {
+        conversationId: conversation.id,
+        listingId: conversation.listingId,
+        sellerId: conversation.sellerId,
+        buyerId: conversation.buyerId,
+        status: conversation.status,
+      },
+      visibility: {
+        includeAdmins: true,
+        userIds: [conversation.sellerId, conversation.buyerId],
+      },
+    });
+  }
 
   return {
-    status: 'reported' as const,
+    status: duplicate ? 'already_reported' as const : 'reported' as const,
     report: {
       id: report.id,
       reporterId: report.reporterId,
@@ -4458,7 +4475,7 @@ export async function addConversationMessage(
       { blockerId: conversation.sellerId, blockedId: conversation.buyerId },
     ] } });
     if (block) return { status: 'conversation_blocked' as const, blockStatus: {
-      blocked: true as const, blockedByMe: block.blockerId === senderId,
+      blocked: true as const, blockedByMe: block.blockerId === senderId && block.reason !== 'admin_moderation', administrative: block.reason === 'admin_moderation',
       blockerId: block.blockerId, blockedUserId: block.blockedId,
     } };
 
@@ -4605,7 +4622,7 @@ export async function shareSellerContact(conversationId: string, actor: Actor) {
       { blockerId: conversation.sellerId, blockedId: conversation.buyerId },
     ] } });
     if (block) return { status: 'conversation_blocked' as const, blockStatus: {
-      blocked: true, blockedByMe: block.blockerId === actorId,
+      blocked: true, blockedByMe: block.blockerId === actorId && block.reason !== 'admin_moderation', administrative: block.reason === 'admin_moderation',
       blockerId: block.blockerId, blockedUserId: block.blockedId,
     } };
     const profile = await tx.user.findUnique({ where: { id: actorId }, select: { phoneNumber: true } });
@@ -4770,6 +4787,7 @@ export async function getListingFavoriteState(listingId: string, actor: Actor) {
 
 export async function toggleFavoriteListing(listingId: string, actor: Actor) {
   const userId = getActorId(actor);
+  await requirePhone(actor);
 
   if (!shouldUseDatabaseStore()) {
     const result = memoryStore.toggleFavoriteListing(listingId, userId);
@@ -4831,6 +4849,7 @@ export async function toggleFavoriteListing(listingId: string, actor: Actor) {
     try {
       result = await prisma.$transaction(
         async (tx) => {
+          await requirePhone(actor, tx);
           const existingFavorite = await tx.favorite.findUnique({
             where: {
               listingId_userId: {
@@ -4940,7 +4959,7 @@ export async function hasReportedListing(listingId: string, actor: Actor) {
     return Boolean(memoryStore.getListingReport(listingId, reporterId));
   }
   return Boolean(await prisma.report.findFirst({
-    where: { listingId, reporterId },
+    where: { listingId, reporterId, status: 'open' },
     select: { id: true },
   }));
 }
@@ -4952,6 +4971,7 @@ export async function reportListing(
   details?: string,
 ) {
   const reporterId = getActorId(actor);
+  await requirePhone(actor);
 
   if (!shouldUseDatabaseStore()) {
     const result = memoryStore.reportListing(listingId, reporterId, reason, details);
@@ -4985,14 +5005,19 @@ export async function reportListing(
     };
   }
 
+  if (listing.sellerId === reporterId) {
+    return { status: 'self_report_blocked' as const, report: null, listing: null };
+  }
+
   await ensureActorUser(actor);
 
   let result: { report: Prisma.ReportGetPayload<object>; alreadyReported: boolean } | null = null;
   for (let attempt = 0; attempt < maxSerializableWriteAttempts; attempt += 1) {
     try {
       result = await prisma.$transaction(async (tx) => {
+        await requirePhone(actor, tx);
         const existingReport = await tx.report.findFirst({
-          where: { listingId, reporterId },
+          where: { listingId, reporterId, status: 'open' },
           orderBy: { createdAt: 'asc' },
         });
         if (existingReport) return { report: existingReport, alreadyReported: true };
@@ -5012,9 +5037,8 @@ export async function reportListing(
   }
   if (!result) throw new Error('Listing report transaction did not return a result.');
   const { report, alreadyReported } = result;
-  scheduleEvidenceCopy('Report', report.id);
-
   if (!alreadyReported) {
+    scheduleEvidenceCopy('Report', report.id);
     safelyPublishRealtimeEvent({
       type: 'ad_updated',
       payload: {
@@ -5096,6 +5120,13 @@ export async function listModerationQueuePage(
 
   if (!shouldUseDatabaseStore()) {
     const queue = memoryStore.listModerationQueue();
+    queue.userReports = queue.userReports.map(row => ({
+      ...row,
+      conversation: row.conversation ? {
+        ...row.conversation,
+        messages: focus ? row.conversation.messages.filter(m => m.type !== 'conversation_hidden').slice(-20) : [],
+      } : null,
+    }));
     if (criteria && !focus) {
       queue.reports = filterReports(queue.reports, criteria);
       queue.userReports = filterReports(queue.userReports, criteria);
@@ -5176,14 +5207,15 @@ export async function listModerationQueuePage(
     prisma.userReport.findMany({
       ...(focus || criteria ? { where: where.userReports } : {}),
       include: {
-        reporter: { select: { id: true, email: true, name: true } },
-        targetUser: { select: { id: true, email: true, name: true } },
+        reporter: { select: { id: true, email: Boolean(focus), name: true } },
+        targetUser: { select: { id: true, email: Boolean(focus), name: true } },
         conversation: {
           include: {
             listing: { select: { id: true, title: true } },
             messages: {
-              orderBy: { createdAt: 'desc' },
-              take: 20,
+              where: { type: { not: 'conversation_hidden' } },
+              orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+              take: focus ? 20 : 0,
               select: { id: true, senderId: true, body: true, status: true, createdAt: true },
             },
           },
@@ -5227,8 +5259,16 @@ export async function listModerationQueuePage(
         : null,
     }));
   const userReportPage = toPaginatedResponse(mappedUserReports, pagination);
+  const selected = focus?.sourceType === 'Report' ? reports[0] : userReports[0];
+  const deletionBlocked = focus && selected && selected.status !== 'open'
+    ? reportDeletionReason(selected, await prisma.evidenceCase.findUnique({
+        where: { sourceType_sourceId: { sourceType: focus.sourceType, sourceId: focus.reportId } },
+        select: { status: true, legalHold: true, retainUntil: true },
+      }))
+    : null;
 
   return {
+    deletionBlocked,
     totals,
     listings: listingPage.items,
     reports: reportPage.items,
@@ -5278,6 +5318,7 @@ export async function setUserReportModerationStatus(
     if (!existing) return null;
     if (existing.status !== 'open') return 'already_resolved' as const;
 
+    if (shouldCloseConversation && !existing.conversationId) return 'conversation_unavailable' as const;
     // Sends and customer block actions hold this pair key through commit. Take
     // it before the report update's evidence locks, in the same lock order.
     if (shouldCloseConversation && existing.conversationId) {
@@ -5337,7 +5378,7 @@ export async function setUserReportModerationStatus(
     return tx.userReport.findUniqueOrThrow({ where: { id: reportId } });
   });
 
-  if (!report) return { status: 'not_found' as const, report: null };
+  if (!report || report === 'conversation_unavailable') return { status: 'not_found' as const, report: null };
   if (report === 'already_resolved') {
     return { status: 'already_resolved' as const, report: null };
   }
@@ -5600,7 +5641,7 @@ export async function setReportModerationStatus(
     const currentListing = listingStatus ? await tx.listing.findUnique({
       where: { id: existing.listingId }, include: { images: true },
     }) : null;
-    if (listingStatus && !currentListing) return 'listing_not_found' as const;
+    if (listingStatus && (!currentListing || currentListing.status === 'deleted')) return 'listing_not_found' as const;
     await beforeMutation?.(tx);
     const claimed = await tx.report.updateMany({
       where: { id: reportId, status: 'open' },
