@@ -14,6 +14,9 @@ import { persistUserRegistration, selfAccountDeletionOperation } from '@/lib/aut
 import { acknowledgeReportNotification, listReportNotifications } from '@/lib/admin/report-notifications';
 import { processImageObjectCleanup } from '@/agent/marketplace/image-object-cleanup';
 import { mergeAppleAuthorization } from '@/lib/auth/apple-authorization';
+import { phoneDigest } from '@/lib/auth/phone-verification';
+import { reportListing, reportConversationUser, reportUserDirect } from '@/agent/marketplace/repository';
+import { sectionKeys } from '@/lib/admin/evidence-print';
 
 const enabled = process.env.SMARTSTORE_DB_INTEGRATION === '1' && Boolean(process.env.DATABASE_URL);
 
@@ -58,7 +61,7 @@ async function fixture() {
 }
 
 async function cleanup(f: Awaited<ReturnType<typeof fixture>>, extraUsers: string[] = []) {
-  const cases = await prisma.evidenceCase.findMany({ where: { OR: [{ listingId: f.listing.id }, { sourceId: { in: (await prisma.report.findMany({ where: { listingId: f.listing.id }, select: { id: true } })).map(r => r.id) } }] }, select: { id: true } });
+  const cases = await prisma.evidenceCase.findMany({ where: { OR: [{ listingId: f.listing.id }, { participantIds: { has: f.buyer.id } }, { sourceId: { in: (await prisma.report.findMany({ where: { listingId: f.listing.id }, select: { id: true } })).map(r => r.id) } }] }, select: { id: true } });
   const ids = cases.map(c => c.id);
   // Dedicated integration database only: fixture cleanup is not a product operation.
   await prisma.evidenceCase.updateMany({ where: { id: { in: ids } }, data: { status: 'disposing' } });
@@ -67,9 +70,118 @@ async function cleanup(f: Awaited<ReturnType<typeof fixture>>, extraUsers: strin
   await prisma.evidenceCase.updateMany({ where: { id: { in: ids } }, data: { status: 'disposed', snapshot: {}, snapshotHash: '', participantIds: [], conversationIds: [], listingId: null } });
   await prisma.evidenceCase.deleteMany({ where: { id: { in: ids } } });
   const userIds = [f.seller.id, f.buyer.id, f.other.id, ...extraUsers];
+  await prisma.adminAuditLog.deleteMany({ where: { targetType: 'evidence_case', targetId: { in: ids } } });
   await prisma.adminAuditLog.deleteMany({ where: { targetType: 'user', targetId: { in: userIds } } });
   await prisma.user.deleteMany({ where: { id: { in: userIds } } });
 }
+
+test('report paths freeze both parties, verify the actual contact and never export phone credentials', { skip: !enabled }, async t => {
+  const saved = process.env.PHONE_INDEX_KEY;
+  process.env.PHONE_INDEX_KEY = 'ab'.repeat(32);
+  t.after(() => {
+    if (saved === undefined) delete process.env.PHONE_INDEX_KEY;
+    else process.env.PHONE_INDEX_KEY = saved;
+  });
+  const f = await fixture();
+  try {
+    const phoneNumber = '+966500000000';
+    const verifiedPhoneHash = phoneDigest('destination', phoneNumber);
+    const phoneVerifiedAt = new Date('2026-01-09T08:12:34.567Z');
+    await prisma.user.update({ where: { id: f.buyer.id }, data: { phoneNumber, phoneVerifiedAt, verifiedPhoneHash } });
+    await prisma.user.update({ where: { id: f.seller.id }, data: { phoneNumber: '+966500000001' } });
+    const listingReport = await reportListing(f.listing.id, f.buyer.id, 'fraud');
+    const chatReport = await reportConversationUser(f.conversation.id, f.buyer.id, { reason: 'conversation_report' });
+    const profileReport = await reportUserDirect(f.seller.id, f.buyer.id, { reason: 'profile_report' });
+    assert.ok(listingReport.report && chatReport.report && profileReport.report);
+    const cases = await prisma.evidenceCase.findMany({ where: { participantIds: { has: f.buyer.id } } });
+    assert.equal(cases.length, 3);
+    await prisma.user.update({ where: { id: f.buyer.id }, data: { phoneNumber: '+966500000002' } });
+    await prisma.user.update({ where: { id: f.seller.id }, data: { deletedAt: new Date(), closedBy: 'admin' } });
+    for (const evidence of cases) {
+      const { participants } = evidence.snapshot as { participants: Array<Record<string, unknown>> };
+      assert.equal(participants.length, 2);
+      assert.equal(participants[0].id, f.buyer.id);
+      assert.equal(participants[0].phoneVerified, true);
+      assert.equal(participants[0].phoneNumber, phoneNumber);
+      assert.equal(Date.parse(String(participants[0].phoneVerifiedAt)), phoneVerifiedAt.getTime());
+      assert.equal(Date.parse(String(participants[0].accountCreatedAt)), f.buyer.createdAt.getTime());
+      assert.equal(participants[1].id, f.seller.id);
+      assert.equal(participants[1].phoneVerified, false);
+      assert.equal(participants[1].phoneVerifiedAt, null);
+      assert.equal(participants[1].accountStatus, 'active');
+      const current = await prisma.evidenceCase.findUniqueOrThrow({ where: { id: evidence.id }, include: { events: true } });
+      assert.deepEqual(current.snapshot, evidence.snapshot);
+      assert.equal(current.snapshotHash, evidence.snapshotHash);
+      assert.ok(!JSON.stringify(current).includes(verifiedPhoneHash));
+      assert.ok(!JSON.stringify(current).includes('verifiedPhoneHash'));
+    }
+    const direct = await prisma.userReport.create({ data: { reporterId: f.buyer.id, targetUserId: f.seller.id, reason: 'profile_report', status: 'dismissed' } });
+    const extra = await prisma.evidenceCase.findUniqueOrThrow({ where: { id: 'UserReport:' + direct.id } });
+    const parties = (extra.snapshot as { participants: Array<Record<string, unknown>> }).participants;
+    assert.equal(parties[1].accountStatus, 'disabled');
+    assert.equal(parties[0].phoneVerified, null, 'proof does not escape the report transaction');
+  } finally { await cleanup(f); }
+});
+
+test('official print requests enforce access and scope, return all pages and audit preparation without copying messages', { skip: !enabled }, async () => {
+  const f = await fixture();
+  const session = { user: { id: f.other.id, email: f.other.email }, issuedAt: Date.now(), expiresAt: Date.now() + 60_000 };
+  const request = { action: 'evidence_print', authority: 'جهة اختبار', reference: 'TEST-024', purpose: 'اختبار معزول', sections: sectionKeys };
+  try {
+    await prisma.conversationMessage.create({ data: {
+      conversationId: f.conversation.id, senderId: f.seller.id, type: 'contact_share',
+      body: 'official_contact_share', metadata: { phoneNumber: '+966500000003' },
+    } });
+    const { id } = await prisma.report.create({ data: { reporterId: f.buyer.id, listingId: f.listing.id, reason: 'fraud' } });
+    const caseId = 'Report:' + id;
+    const prepare = (overrides = {}) => actOnCaseEvidence('Report', id, session, { ...request, ...overrides });
+    await prisma.user.update({ where: { id: f.other.id }, data: { role: 'moderator' } });
+    assert.equal((await prepare())?.status, 403);
+    await prisma.user.update({ where: { id: f.other.id }, data: { role: 'admin' } });
+    assert.equal((await prepare({ reference: '  ' }))?.status, 400);
+    assert.equal((await prepare({ sections: ['unknown'] }))?.status, 400);
+    assert.equal(await prisma.evidenceEvent.count({ where: { caseId, action: 'case.print_prepared' } }), 0);
+    await prisma.evidenceEvent.createMany({ data: Array.from({ length: 59 }, (_, i) => ({
+      caseId, action: 'ConversationMessage.insert', payload: { body: 'fixture-event-' + i, verifiedPhoneHash: 'do-not-copy' },
+    })) });
+    await prisma.user.update({ where: { id: f.seller.id }, data: { name: 'private-account-change' } });
+    await prisma.report.update({ where: { id }, data: { status: 'dismissed' } });
+    const count = await prisma.evidenceEvent.count({ where: { caseId } });
+    const response = await prepare();
+    assert.equal(response?.status, 200);
+    assert.match(response!.headers.get('Cache-Control')!, /no-store/);
+    const full = await response!.json();
+    assert.equal(full.report.status, 'dismissed');
+    assert.equal(full.original.status, 'open');
+    assert.equal(full.messages.length, 66);
+    assert.match(JSON.stringify(full.messages), /966500000003/);
+    assert.equal(full.events.length, count);
+    assert.equal(full.participants.length, 2);
+    assert.match(JSON.stringify(full), /fixture-event-58/);
+    assert.doesNotMatch(JSON.stringify(full), /do-not-copy|verifiedPhoneHash|unrelated private message/);
+    const partial = await (await prepare({ sections: ['history'] }))!.json();
+    assert.equal(partial.messages, undefined);
+    assert.equal(partial.participants, undefined);
+    assert.doesNotMatch(JSON.stringify(partial), /fixture-event|private-account-change|evidence-buyer-|evidence-seller-/);
+    const audit = await prisma.adminAuditLog.findMany({ where: { targetId: caseId, action: 'manage_evidence' } });
+    assert.equal(audit.length, 2);
+    assert.match(JSON.stringify(audit), /case.print_prepared/);
+    assert.doesNotMatch(JSON.stringify(audit), /fixture-event-|original-0/);
+    const chatOnly = await (await prepare({ sections: ['history', 'messages'] }))!.json();
+    assert.match(JSON.stringify(chatOnly), /official_contact_share/);
+    assert.match(JSON.stringify(chatOnly), /fixture-event-58/);
+    assert.doesNotMatch(JSON.stringify(chatOnly), /966500000003|evidence-buyer-|evidence-seller-/);
+    await prisma.evidenceCase.update({ where: { id: caseId }, data: { captureStatus: 'incomplete' } });
+    assert.equal((await prepare())?.status, 409);
+    const profile = await prisma.userReport.create({ data: { reporterId: f.buyer.id, targetUserId: f.seller.id, reason: 'profile_report' } });
+    const profilePacket = await (await actOnCaseEvidence('UserReport', profile.id, session, request))!.json();
+    assert.equal(profilePacket.kind, 'بلاغ حساب');
+    assert.deepEqual(profilePacket.messages, []);
+    assert.equal(profilePacket.listing, null);
+    await prisma.evidenceCase.update({ where: { id: caseId }, data: { status: 'disposing' } });
+    assert.equal((await prepare({ sections: [] }))?.status, 409);
+  } finally { await cleanup(f); }
+});
 
 test('database evidence retains account changes but never captures or returns Apple authorization credentials', { skip: !enabled }, async t => {
   const f = await fixture();

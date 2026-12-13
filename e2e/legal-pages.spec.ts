@@ -22,6 +22,10 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.locator('html')).toHaveClass(theme === 'dark' ? /dark/ : /^(?!.*\bdark\b)/);
       await expect(page.locator('main')).toHaveAttribute('dir', 'rtl');
       await expect(page.getByRole('heading', { level: 1, name: policy.label, exact: true })).toBeVisible();
+      if (['/terms', '/privacy', '/listing-policy'].includes(policy.href)) {
+        const escalation = page.getByRole('article').locator('li').filter({ hasText: /فأبلغ الجهة المختصة مباشرة/ });
+        await expect(escalation.getByRole('link')).toHaveAttribute('href', 'mailto:' + platformSupportEmail);
+      }
       await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `https://souqhamad.com${policy.href}`);
 
       if (policy.href === '/privacy' || policy.href === '/delete-account') {

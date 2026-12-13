@@ -1,4 +1,4 @@
-import { platformPolicies, retentionDays } from '@/lib/platform/policies';
+import { officialRequests, platformPolicies, retentionDays, securityReportDetails, securityReportGuidance } from '@/lib/platform/policies';
 import { marketplaceCategoryDefinitions } from '@/lib/marketplace/categories';
 import { marketplaceCategoryOptionGroups } from '@/lib/marketplace/category-options';
 import { getMaxListingsPerSeller, listingPublicationWindowMessage } from '@/agent/marketplace/listing-limits';
@@ -59,7 +59,7 @@ const workflows: Partial<Record<HelpTopic, Workflow>> = {
   search: { path: '/', title: 'البحث في السوق', steps: ['من الصفحة الرئيسية، اكتب اسم المنتج أو رقم الإعلان في خانة «ابحث عن إعلان».', 'استخدم تصفية الإعلانات لاختيار المدينة أو التصنيف أو الحالة أو نطاق السعر حسب الفئة، ثم افتح الإعلان من النتائج.', 'من التفاصيل تقدر تستعرض الصور وتشارك الإعلان أو تنسخ رقمه من الخيار الظاهر.'] },
   conversations: { path: '/conversations', title: 'محادثاتي', steps: ['افتح تفاصيل الإعلان ثم استخدم زر التواصل المتاح للتواصل مع المعلن بنفسك.', 'تابع المحادثات من محادثاتي. حمد لا يفتح محادثة ولا يرسل رسائل نيابةً عنك.', 'سوق حمد لا يحتفظ بأموال البيع بين الأطراف ولا يضمن التحويلات المباشرة.'] },
   favorites: { path: '/favorites', title: 'المفضلة', steps: ['استخدم زر المفضلة المتاح للإعلان بنفسك، ثم افتح المفضلة لمراجعة الإعلانات المحفوظة.', 'حمد يشرح الخطوات فقط ولا يضيف أو يزيل المفضلة.'] },
-  reports: { path: '/listing-policy', title: 'البلاغات', steps: ['استخدم خيار الإبلاغ المتاح في صفحة الإعلان أو المحادثة أو المستخدم، وحدد السبب وأرسل البلاغ بنفسك.', 'تراجع الإدارة البلاغات وفق صلاحياتها والسياسات. حمد لا يقدم بلاغًا ولا يقرر نتيجته ولا يضمن وقتًا للرد.'] },
+  reports: { path: '/listing-policy', title: 'البلاغات', steps: ['استخدم خيار الإبلاغ المتاح في صفحة الإعلان أو المحادثة أو المستخدم، وحدد السبب وأرسل البلاغ بنفسك.', 'تراجع الإدارة البلاغات وفق صلاحياتها والسياسات. حمد لا يقدم بلاغًا ولا يقرر نتيجته ولا يضمن وقتًا للرد.', securityReportGuidance, securityReportDetails, officialRequests] },
   notifications: { path: '/notifications', title: 'الإشعارات', steps: ['افتح حسابي ثم الإشعارات للاطلاع على سجل إشعارات حسابك.', 'افتح الإشعار المطلوب أو استخدم خيارات الحذف المتاحة بنفسك. لا يستطيع حمد قراءة إشعاراتك أو حذفها.'] },
   follows: { path: '/account/follows', title: 'قائمة المتابعة', steps: ['افتح حسابي ثم قائمة المتابعة للاطلاع على المتابعين ومن تتابعهم ومتابعة الإعلانات المشابهة.', 'تغييرات المتابعة والتقييمات والبلاغات تتم من الخيارات المتاحة في واجهة المستخدم، وليس عن طريق حمد.'] },
   support: { path: '/privacy', title: 'الدعم والمعلومات غير المتاحة', steps: ['راجع وسائل التواصل المنشورة في سياسة الخصوصية. لا يطلع حمد على حالة طلب دعم أو بلاغ أو قرار إدارة خاص بحسابك.', 'إذا لم توجد إجابة موثقة فلا تخمّن السبب أو السياسة أو النتيجة، ولا تعد العميل بتعويض أو استثناء أو موعد.'] },

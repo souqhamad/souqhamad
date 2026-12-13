@@ -1,0 +1,69 @@
+.preview {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--background, #eff3f2);
+}
+.toolbar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .6rem;
+  padding: .8rem;
+  background: var(--background, white);
+  border-bottom: 1px solid var(--border, #ccc);
+}
+.paper, .warning {
+  width: min(100%, 210mm);
+  margin: 1rem auto;
+  padding: clamp(1rem, 4vw, 14mm);
+  color: #152722;
+  background: white;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.7;
+  color-scheme: light;
+}
+.paper header { border-bottom: 3px solid #24594a; padding-bottom: 1em; }
+.paper h1 { font-size: 1.7em; font-weight: 800; }
+.paper h2, .paper footer {
+  margin-top: 1.5em;
+  padding: .4em 0;
+  border-top: 1px solid #80968f;
+  font-size: 1.15em;
+  font-weight: 700;
+  break-after: avoid;
+}
+.paper h3 { font-weight: 700; color: #24594a; }
+.paper footer { font-size: .9em; font-weight: normal; }
+.paper article { padding-block: .6em; border-bottom: 1px solid #ccd8d4; }
+.paper article, .paper footer, .paper img { break-inside: avoid; }
+.paper dl { margin-block: .5em; }
+.paper dt { float: right; clear: right; width: 30%; color: #425951; font-weight: 600; }
+.paper dd { margin-inline-start: 32%; min-height: 1.8em; white-space: pre-wrap; }
+.paper dd:has(> dl) { clear: both; margin: 0; padding-inline-start: 1em; border-inline-start: 2px solid #ccd8d4; }
+.paper dl::after { content: ''; display: block; clear: both; }
+.paper pre { white-space: pre-wrap; font: inherit; font-size: .92em; }
+.paper img { width: 100%; height: auto; max-height: 120mm; object-fit: contain; }
+.warning { padding: .75rem; color: #83291b; background: #fff5ef; }
+@media print {
+  body:has(> .preview) > :not(.preview), .toolbar, .preview[data-ready="false"] .paper {
+    display: none !important;
+  }
+  html:has(.preview), body:has(> .preview), .preview, .paper {
+    display: block !important;
+    position: static !important;
+    background: white !important;
+    color: black !important;
+    height: auto !important;
+    width: auto !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .paper { font-size: 10pt; }
+}

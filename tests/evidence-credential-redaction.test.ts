@@ -8,7 +8,7 @@ import { mockDatabaseMethod } from './helpers/mock-database-method';
 test('evidence credential redaction preserves evidence data and removes nested credentials without mutation', () => {
   const payload = { before: { id: 'account', name: 'Before', appleAuthorizationTokens: [{ ciphertext: 'private-before' }] },
     after: { id: 'account', name: 'After', appleAuthorizationTokens: [{ ciphertext: 'private-after' }],
-      records: [null, 1, true, { appleAuthorizationTokens: [], retained: 'value' }] } };
+      records: [null, 1, true, { appleAuthorizationTokens: [], verifiedPhoneHash: 'private-hash', retained: 'value' }] } };
   const original = structuredClone(payload);
   assert.deepEqual(redactEvidenceCredentials(payload), {
     before: { id: 'account', name: 'Before' },

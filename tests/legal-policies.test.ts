@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { getPlatformHelp } from '@/agent/platform-guide';
+import { appConfig } from '@/app/app-config';
 import { isPublicLegalPath, publicLegalLinks } from '@/lib/platform/legal-routes';
 import { platformPolicies, platformSupportEmail } from '@/lib/platform/policies';
 
@@ -25,6 +26,24 @@ test('registration agreement explicitly accepts platform policies', () => {
       new RegExp(`href="${href.replace(/\//g, '\\/')}"[\\s\\S]{0,160}prefetch=\\{false\\}`),
     );
   }
+});
+
+test('customers and Hamad share the official escalation channel and the scope of protected evidence', () => {
+  assert.ok(appConfig.metadata.title.startsWith('سوق حمد |'));
+  assert.ok(appConfig.metadata.description.includes('سوق حمد'));
+  assert.equal(appConfig.metadata.keywords[0], 'سوق حمد');
+  for (const source of [platformPolicies.terms, platformPolicies.listings, platformPolicies.privacy, getPlatformHelp('reports').source]) {
+    const body = JSON.stringify(source);
+    assert.ok(body.includes(platformSupportEmail));
+    assert.match(body, /فأبلغ الجهة المختصة مباشرة ولا تنتظر ردنا/);
+    assert.match(body, /لا ترسل رموز التحقق/);
+    assert.match(body, /وراسل سوق حمد على support@souqhamad\.com/);
+  }
+  const privacy = JSON.stringify(platformPolicies.privacy);
+  assert.match(privacy, /حالة توثيق الجوال وتاريخه وتاريخ إنشاء كل حساب وحالته/);
+  assert.match(privacy, /طبوعة أو إلكترونية محدّدة النطاق/);
+  assert.match(privacy, /لا يمنح تقديم بلاغ صاحبه حق الحصول على بيانات الطرف الآخر/);
+  assert.match(JSON.stringify(platformPolicies.listings), /الممارسات الممنوعة/);
 });
 
 test('privacy distinguishes automatic title suggestions from consent to Hamad messages', () => {

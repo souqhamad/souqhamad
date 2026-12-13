@@ -14,6 +14,23 @@ for (const role of ['owner', 'admin', 'moderator']) {
       if (url.pathname === '/api/admin/moderation') {
         return route.fulfill({ json: { listings: [], reports: [report], userReports: [] } });
       }
+      if (url.searchParams.has('asset')) {
+        if (role === 'owner') return route.fulfill({ status: 404 });
+        return route.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aFv8AAAAASUVORK5CYII=', 'base64') });
+      }
+      if (route.request().method() === 'PATCH') {
+        const request = route.request().postDataJSON();
+        expect(request.action).toBe('evidence_print');
+        expect(request.sections.length).toBe(6);
+        return route.fulfill({ json: {
+          caseId: 'Report:evidence-report', kind: 'بلاغ إعلان', request, original: report, report,
+          preparedAt: report.createdAt, capturedAt: report.createdAt, caseInfo: { status: 'open' },
+          participants: [{ id: 'buyer', name: 'اسم المبلّغ المحفوظ', phoneVerified: true, accountStatus: 'active' }],
+          messages: Array.from({ length: 65 }, (_, i) => ({ body: 'saved-message-' + i })),
+          events: [{ action: 'case.opened', payload: { legacy: false } }], snapshotHash: 'e'.repeat(64),
+          assets: [{ id: 'test-image', mediaType: 'image/png' }, { id: 'test-video', mediaType: 'video/mp4' }],
+        } });
+      }
       return route.fulfill({ json: {
         disposalBlocked: 'يجب إغلاق القضية أولًا.',
         evidenceCase: { id: 'case', status: 'open', captureStatus: 'complete', snapshotHash: 'a'.repeat(64), retainUntil: null, legalHold: false, snapshot: { listing: { ...listing, description: 'الوصف الأصلي وقت البلاغ', price: 100 }, report, participants: [{ id: 'buyer', name: 'المبلّغ' }], messages: [{ id: 'message', senderId: 'seller', body: 'نص محفوظ من المحادثة', createdAt: new Date().toISOString() }] } },
@@ -29,6 +46,40 @@ for (const role of ['owner', 'admin', 'moderator']) {
     await page.getByText('المحادثة المحفوظة', { exact: true }).click();
     await expect(page.getByText('نص محفوظ من المحادثة', { exact: true })).toBeVisible();
     if (role === 'admin' || role === 'owner') {
+      await page.getByText('طباعة ملف البلاغ لجهة مختصة').click();
+      const prepare = page.getByRole('button', { name: 'معاينة قبل الطباعة' });
+      await expect(prepare).toBeDisabled();
+      await page.getByLabel('الجهة الطالبة').fill('جهة اختبار');
+      await page.getByLabel('مرجع الطلب الرسمي').fill('TEST-123');
+      await page.getByLabel('غرض الطلب').fill('اختبار محلي');
+      await page.getByLabel('تحديد جميع الأدلة والبيانات').check();
+      await page.getByLabel(/تحقّقت من الجهة/).check();
+      await prepare.click();
+      const preview = page.getByRole('dialog', { name: 'معاينة ملف البلاغ' });
+      await expect(preview).toContainText('saved-message-64');
+      await expect(preview).toContainText('موثّق');
+      await expect(preview).toContainText('بياناته وبصمته فقط');
+      const print = preview.getByRole('button', { name: 'طباعة أو حفظ PDF' });
+      if (role === 'owner') {
+        await expect(preview.getByRole('alert')).toContainText('تعذّر تحميل صورة');
+        await expect(print).toBeDisabled();
+      } else {
+        await expect(print).toBeEnabled();
+        await page.evaluate(() => { window.print = () => { document.title = 'print-dialog-requested'; }; });
+        await print.click();
+        await expect(page).toHaveTitle('print-dialog-requested');
+        await page.emulateMedia({ media: 'print' });
+        await expect(preview.getByText('saved-message-64')).toBeVisible();
+        await expect(print).toBeHidden();
+        await expect(prepare).toBeHidden();
+        if (!testInfo.project.name.startsWith('mobile')) {
+          const pdf = await page.pdf({ format: 'A4' });
+          expect(pdf.length).toBeGreaterThan(5000);
+        }
+        await page.emulateMedia({ media: 'screen' });
+      }
+      await preview.getByText('إغلاق المعاينة').click();
+      await expect(preview).toHaveCount(0);
       await page.getByText('إدارة الاحتفاظ والإتلاف', { exact: true }).click();
       const dispose = page.getByRole('button', { name: 'إتلاف الأدلة', exact: true });
       if (role === 'owner') await expect(dispose).toBeDisabled();
@@ -42,6 +93,7 @@ for (const role of ['owner', 'admin', 'moderator']) {
         await expect(page.getByText('يجب إغلاق القضية أولًا.')).toBeVisible();
       } else await expect(dispose).toHaveCount(0);
     } else {
+      await expect(page.getByText('طباعة ملف البلاغ لجهة مختصة')).toHaveCount(0);
       await expect(page.getByText('إدارة الاحتفاظ والإتلاف', { exact: true })).toHaveCount(0);
     }
     await expect(page.getByRole('button', { name: 'رفض البلاغ', exact: true })).toBeVisible();

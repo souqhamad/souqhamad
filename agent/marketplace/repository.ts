@@ -77,7 +77,7 @@ import { ensureDatabaseSaleCommission } from './listing-commission';
 import { enqueueImageObjectCleanup, processImageObjectCleanup } from './image-object-cleanup';
 import { sealPreparedListingImageDelivery } from './prepared-image-delivery';
 import { runOptionalTask } from '@/lib/optional-task';
-import { scheduleEvidenceCopy, scheduleListingEvidenceCopy } from './evidence';
+import { prepareEvidencePhones, scheduleEvidenceCopy, scheduleListingEvidenceCopy } from './evidence';
 import { activeImageUploadStatuses, directImageUploadsEnabled, DirectImageUploadError, retryDirectImageTransaction } from './direct-image-upload-policy';
 
 type DatabaseListingRecord = {
@@ -2223,6 +2223,7 @@ export async function reportUserDirect(
   let duplicate = false;
   const report = await prisma.$transaction(async tx => {
     await requirePhone(reporter, tx);
+    await prepareEvidencePhones(tx, reporterId, targetUserId);
     const created = await tx.userReport.create({
       data: {
         reporterId,
@@ -4091,6 +4092,7 @@ export async function reportConversationUser(
   let duplicate = false;
   const report = await prisma.$transaction(async tx => {
     await requirePhone(reporter, tx);
+    await prepareEvidencePhones(tx, reporterId, targetUserId);
     const created = await tx.userReport.create({
       data: {
         reporterId,
@@ -5021,6 +5023,7 @@ export async function reportListing(
           orderBy: { createdAt: 'asc' },
         });
         if (existingReport) return { report: existingReport, alreadyReported: true };
+        await prepareEvidencePhones(tx, reporterId, listing.sellerId);
         const report = await tx.report.create({
           data: { listingId, reporterId, reason, details },
         });

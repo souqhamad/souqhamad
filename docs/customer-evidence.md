@@ -18,6 +18,40 @@ Existing reports are backfilled from surviving data during the additive
 migration. Their opening event is marked `legacy`; these snapshots must not be
 represented as the original state at the historical report time.
 
+### Participant status at capture
+
+New listing, conversation and profile reports retain the account creation time,
+account state and contact verification status and date for both parties. The
+server checks the current contact using the same verifier as the phone gate.
+The insert transaction passes only the outcome and the participant row version
+to the trigger. A missing or stale proof for an otherwise verified record gives
+an unknown result. No phone keys or verification digests go into the snapshot.
+The migration does not rewrite older snapshots, events or hashes. Apply it
+before deploying the server that supplies the transaction-local results.
+
+### Official requests
+
+From the report details, open **الأدلة المحفوظة** then **طباعة ملف البلاغ لجهة مختصة**.
+The platform owner or an administrator must independently authenticate the
+request, record the authority, reference and purpose, then select only the
+requested sections. The base packet includes the report text and outcome.
+Select history as well as the relevant sections for subsequent changes. Review
+free text and media for unrelated personal information before any disclosure.
+Use the complete selection only for a request covering the entire case.
+
+The existing report PATCH prepares a consistent record across all pages and
+records preparation in the case timeline and admin audit. A preparation record
+does not certify printing, delivery or receipt. No email is sent. Record any
+actual disclosure separately with its date, purpose, method and scope. Support
+email coordinates requests and is not an automatic destination for evidence.
+
+The SHA-256 digest identifies the stored source snapshot, not the rendered
+document. The browser loads archived images through authenticated, checksum-
+verified reads. Videos appear as inventory entries with their file hashes.
+An incomplete media archive blocks a packet that includes media. For a failed
+image load, resolve the problem and reopen the preview. A hold does not prevent
+authorized review. Disposal in progress or completed blocks preparation.
+
 ## Deployment order
 
 1. Take and validate a database backup. Test the migration against a staging copy.
