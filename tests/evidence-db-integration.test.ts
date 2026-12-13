@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { cleanupHiddenConversations } from '@/agent/marketplace/conversation-retention';
+import { permanentListingBlocker } from '@/lib/admin/maintenance';
 import { prisma } from '@/lib/db/prisma';
 import { actOnCaseEvidence, copyEvidenceAssets, evidenceHash, hasProtectedUserEvidence, readCaseEvidence } from '@/agent/marketplace/evidence';
 import { createSessionCookie } from '@/lib/auth/session';
@@ -475,7 +477,14 @@ test('owner disposal removes a late evidence upload even when an older cleanup f
       await putReady;
       const session = { user: { id: f.seller.id, email: f.seller.email }, issuedAt: Date.now(), expiresAt: Date.now() + 60_000 };
       const result = await actOnCaseEvidence('Report', report.id, session, { action: 'evidence_dispose', reason: 'Dispose while upload is in flight', confirmation: 'إتلاف الأدلة' });
-      assert.equal(result?.status, 200);
+      assert.equal(result?.status, 409);
+      // Simulate recovery by a newer writer before the abandoned PUT returns.
+      await prisma.report.update({ where: { id: report.id }, data: { status: 'reviewed' } });
+      const old = new Date(Date.now() - 31 * 86_400_000);
+      await prisma.evidenceAsset.update({ where: { id: asset.id }, data: { status: 'stored', sha256: evidenceHash(Buffer.alloc(1024, 9)) } });
+      await prisma.evidenceCase.update({ where: { id: evidence.id }, data: { closedAt: old, retainUntil: new Date(Date.now() - 1000), captureStatus: 'complete' } });
+      const eligible = await actOnCaseEvidence('Report', report.id, session, { action: 'evidence_dispose', reason: 'After recovery and expiry', confirmation: 'إتلاف الأدلة' });
+      assert.equal(eligible?.status, 200);
       assert.equal((await prisma.evidenceCase.findUniqueOrThrow({ where: { id: evidence.id } })).status, 'disposed');
       assert.equal(await prisma.evidenceAsset.count({ where: { caseId: evidence.id } }), 0);
       delayDeleteResponse = overlapCleanup;
@@ -509,7 +518,7 @@ test('owner disposal removes a late evidence upload even when an older cleanup f
   });
 });
 
-test('individual disposal requires the configured owner and confirmation but permits an open held case with outstanding fees', { skip: !enabled }, async () => {
+test('individual disposal requires the configured owner and confirmation and refuses open, held, incomplete, retained or unsettled cases', { skip: !enabled }, async () => {
   const f = await fixture();
   const previousStore = process.env.SMARTSTORE_MARKETPLACE_STORE;
   const previousOwners = process.env.SMARTSTORE_ADMIN_EMAILS;
@@ -526,6 +535,20 @@ test('individual disposal requires the configured owner and confirmation but per
     await prisma.evidenceCase.update({ where: { id: c.id }, data: { legalHold: true, captureStatus: 'incomplete', retainUntil: new Date(Date.now() + 30 * 86_400_000) } });
     const commission = await prisma.commission.create({ data: { listingId: f.listing.id, sellerId: f.seller.id } });
     assert.equal((await prisma.report.findUniqueOrThrow({ where: { id: report.id } })).status, 'open');
+    const blocked = async () => {
+      assert.equal((await actOnCaseEvidence('Report', report.id, session, action))?.status, 409);
+      assert.equal((await prisma.evidenceCase.findUniqueOrThrow({ where: { id: c.id } })).snapshotHash, c.snapshotHash);
+    };
+    await blocked();
+    await prisma.report.update({ where: { id: report.id }, data: { status: 'dismissed' } });
+    await blocked();
+    await prisma.evidenceCase.update({ where: { id: c.id }, data: { legalHold: false } });
+    await blocked();
+    await prisma.evidenceCase.update({ where: { id: c.id }, data: { closedAt: new Date(Date.now() - 31 * 86_400_000), retainUntil: new Date(Date.now() - 1), captureStatus: 'incomplete' } });
+    await blocked();
+    await prisma.evidenceCase.update({ where: { id: c.id }, data: { captureStatus: 'complete' } });
+    await blocked();
+    await prisma.commission.update({ where: { id: commission.id }, data: { status: 'waived' } });
     assert.equal((await actOnCaseEvidence('Report', report.id, session, action))?.status, 200);
     const disposed = await prisma.evidenceCase.findUniqueOrThrow({ where: { id: c.id } });
     assert.equal(disposed.status, 'disposed');
@@ -533,7 +556,7 @@ test('individual disposal requires the configured owner and confirmation but per
     assert.deepEqual(disposed.participantIds, []);
     assert.equal(await prisma.evidenceEvent.count({ where: { caseId: c.id } }), 1);
     assert.ok(await prisma.adminAuditLog.count({ where: { targetId: c.id, metadata: { path: ['operation'], equals: 'case.owner_disposal_authorized' } } }));
-    assert.equal((await prisma.commission.findUniqueOrThrow({ where: { id: commission.id } })).status, 'pending_amount');
+    assert.equal((await prisma.commission.findUniqueOrThrow({ where: { id: commission.id } })).status, 'waived');
     assert.equal((await prisma.listing.findUniqueOrThrow({ where: { id: f.listing.id } })).status, 'published');
     await prisma.report.delete({ where: { id: report.id } });
     await prisma.evidenceEvent.deleteMany({ where: { caseId: c.id } });
@@ -591,6 +614,99 @@ test('legacy backfill labels surviving data and does not rewrite marketplace rec
     const event = await prisma.evidenceEvent.findFirstOrThrow({ where: { caseId: c.id, action: 'case.opened' } });
     assert.deepEqual(event.payload, { legacy: true });
   } finally { await cleanup(f); }
+});
+
+test('new messages restore hidden threads, and both hides must age before unprotected cleanup', { skip: !enabled }, async () => {
+  const f = await fixture();
+  const conversationId = f.conversation.id;
+  const day = 86_400_000;
+  const now = Date.now();
+  const hide = (senderId: string, days: number) => prisma.conversationMessage.create({
+    data: { conversationId, senderId, status: 'blocked', type: 'conversation_hidden', body: 'conversation_hidden', createdAt: new Date(now + days * day) },
+  });
+  // Restrict the cleanup batch to this fixture even on a shared local test database.
+  const scoped = Object.create(prisma);
+  Object.defineProperty(scoped, '$queryRaw', { value: async (sql: Parameters<typeof prisma.$queryRaw>[0]) => {
+    const rows = await prisma.$queryRaw<Array<{ id: string }>>(sql);
+    return rows.filter(row => row.id === conversationId);
+  } });
+  Object.defineProperty(scoped, '$transaction', { value: prisma.$transaction.bind(prisma) });
+  const clean = (days: number) => cleanupHiddenConversations(new Date(now + days * day), scoped);
+  try {
+    await hide(f.buyer.id, 1);
+    assert.equal(await clean(40), 0);
+    await hide(f.seller.id, 10);
+    assert.equal(await clean(39), 0);
+    await prisma.conversationMessage.create({ data: { conversationId, senderId: f.seller.id, body: 'Reopen', createdAt: new Date(now + 11 * day) } });
+    assert.equal(await prisma.conversationMessage.count({ where: { conversationId, type: 'conversation_hidden' } }), 0);
+    assert.equal(await clean(45), 0);
+    await hide(f.buyer.id, 12);
+    await hide(f.seller.id, 13);
+    const fee = await prisma.commission.create({ data: { listingId: f.listing.id, sellerId: f.seller.id } });
+    assert.equal(await clean(43), 0);
+    await prisma.commission.update({ where: { id: fee.id }, data: { status: 'paid' } });
+    assert.equal(await clean(43), 1);
+    assert.equal(await prisma.conversationMessage.count({ where: { conversationId } }), 0);
+    assert.ok(await prisma.conversation.findUnique({ where: { id: f.unrelated.id } }));
+  } finally { await cleanup(f); }
+});
+
+test('approved video evidence is recorded once and closed reports stop collecting new activity', { skip: !enabled }, async t => {
+  const f = await fixture();
+  for (const [key, value] of Object.entries({
+    SMARTSTORE_OBJECT_STORAGE_ENDPOINT: 'https://example.r2.cloudflarestorage.com',
+    SMARTSTORE_OBJECT_STORAGE_BUCKET: 'public-listings',
+    SMARTSTORE_EVIDENCE_STORAGE_BUCKET: 'private-evidence',
+    SMARTSTORE_OBJECT_STORAGE_ACCESS_KEY_ID: 'test-only',
+    SMARTSTORE_OBJECT_STORAGE_SECRET_ACCESS_KEY: 'test-only',
+  })) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
+  const original = Buffer.alloc(32, 8);
+  const stored = new Map<string, Uint8Array>();
+  t.mock.method(globalThis, 'fetch', async (input: string | URL, init?: RequestInit) => {
+    const key = new URL(String(input)).pathname;
+    if (key.startsWith('/public-listings/listing-videos/v1/')) {
+      assert.ok(key.endsWith('.mp4'));
+      return new Response(original, { headers: { 'Content-Type': 'video/mp4' } });
+    }
+    assert.ok(key.startsWith('/private-evidence/cases/'));
+    if (init?.method === 'PUT') stored.set(key, new Uint8Array(init.body as Uint8Array));
+    return new Response(new Uint8Array(stored.get(key)!));
+  });
+  const listingId = f.listing.id;
+  const video = () => prisma.listingVideo.create({ data: { listingId, id: randomUUID(), publicKey: randomUUID(), status: 'approved', sizeBytes: 32, durationMs: 1000, expiresAt: new Date() } });
+  try {
+    const initial = await video();
+    const report = await prisma.report.create({ data: { listingId, reporterId: f.buyer.id, reason: 'fraud' } });
+    const c = await prisma.evidenceCase.findUniqueOrThrow({ where: { sourceType_sourceId: { sourceType: 'Report', sourceId: report.id } } });
+    const where = { caseId: c.id };
+    const first = await prisma.evidenceAsset.findFirstOrThrow({ where });
+    assert.equal(first.mediaType, 'video/mp4');
+    assert.equal(first.sourceUrl, 'listing-videos/v1/' + initial.publicKey + '.mp4');
+    await copyEvidenceAssets('Report', report.id);
+    assert.equal(stored.size, 1);
+    const assetRead = await readCaseEvidence('Report', report.id, f.seller.id, new Request('https://example.test/?asset=' + first.id));
+    assert.equal(assetRead.headers.get('Content-Type'), 'video/mp4');
+    assert.deepEqual(Buffer.from(await assetRead.arrayBuffer()), original);
+    await prisma.listingVideo.update({ where: { id: initial.id }, data: { status: 'retired' } });
+    const second = await video();
+    assert.equal(await prisma.evidenceAsset.count({ where }), 2);
+    await prisma.report.update({ where: { id: report.id }, data: { status: 'dismissed' } });
+    const before = await prisma.evidenceEvent.count({ where });
+    await prisma.listingVideo.update({ where: { id: second.id }, data: { status: 'retired' } });
+    await video();
+    await prisma.conversationMessage.create({ data: { conversationId: f.conversation.id, senderId: f.buyer.id, body: 'After closure' } });
+    await prisma.listing.update({ where: { id: listingId }, data: { status: 'deleted' } });
+    assert.equal(await prisma.evidenceAsset.count({ where }), 2);
+    assert.equal(await prisma.evidenceEvent.count({ where }), before);
+    assert.match((await permanentListingBlocker(prisma, listingId))!, /أدلة/);
+  } finally {
+    await prisma.listingVideo.deleteMany({ where: { listingId } });
+    await cleanup(f);
+  }
 });
 
 test.after(async () => { await prisma.$disconnect(); });

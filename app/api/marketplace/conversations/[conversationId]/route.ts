@@ -37,7 +37,7 @@ const reportUserSchema = z.object({
 });
 const blockUserSchema = z.object({
   action: z.literal('block_user'),
-  reason: z.string().trim().max(120).optional(),
+  reason: z.string().trim().max(120).refine(value => value !== 'admin_moderation').optional(),
 });
 const unblockUserSchema = z.object({
   action: z.literal('unblock_user'),
@@ -77,8 +77,10 @@ export async function GET(request: Request, context: RouteContext) {
   }
 
   const { conversationId } = await context.params;
-  await markConversationsDeliveredForUser([conversationId], session.user.id);
-  await markConversationReadForUser(conversationId, session.user.id);
+  if (!await phoneDenial(session.user)) {
+    await markConversationsDeliveredForUser([conversationId], session.user.id);
+    await markConversationReadForUser(conversationId, session.user.id);
+  }
   const conversation = await getConversationForUser(conversationId, session.user.id);
 
   if (!conversation) {
@@ -108,6 +110,8 @@ export async function DELETE(request: Request, context: RouteContext) {
       { status: 401 },
     );
   }
+  const denial = await phoneDenial(session.user);
+  if (denial) return denial;
 
   const { conversationId } = await context.params;
   const result = await deleteConversationForUser(conversationId, session.user.id);
@@ -137,6 +141,8 @@ export async function POST(request: Request, context: RouteContext) {
       { status: 401 },
     );
   }
+  const denial = await phoneDenial(session.user);
+  if (denial) return denial;
 
   const rateLimitResponse = await enforceApiRateLimit(request, {
     namespace: 'message',
@@ -179,10 +185,6 @@ export async function POST(request: Request, context: RouteContext) {
   const { conversationId } = await context.params;
   const action = 'action' in parsed.data ? parsed.data.action : 'send_message';
   const messageBody = 'body' in parsed.data ? parsed.data.body : '';
-  if (action === 'send_message' || action === 'share_contact') {
-    const denial = await phoneDenial(session.user);
-    if (denial) return denial;
-  }
   const idempotency = await reserveIdempotencyKey(request, {
     namespace:
       action === 'share_contact'
@@ -328,7 +330,8 @@ export async function POST(request: Request, context: RouteContext) {
       ...result,
       blockStatus: {
         blocked: true,
-        blockedByMe: true,
+        blockedByMe: result.block?.reason !== 'admin_moderation',
+        administrative: result.block?.reason === 'admin_moderation',
         blockerId: session.user.id,
         blockedUserId: result.block?.blockedId,
       },

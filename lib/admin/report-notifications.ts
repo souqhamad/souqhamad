@@ -7,6 +7,7 @@ export type ReportNotification = {
   sourceType: 'Report' | 'UserReport';
   sourceId: string;
   title: string | null;
+  conversationId: string | null;
   reason: string;
   details: string | null;
   createdAt: Date;
@@ -20,12 +21,13 @@ export async function listReportNotifications(
   database: PrismaClient = prisma,
 ) {
   const rows = await database.$queryRaw<ReportNotification[]>`
-    SELECT c.id, c."sourceType", c."sourceId", COALESCE(l.title, ul.title) AS title,
+    SELECT c.id, c."sourceType", c."sourceId", COALESCE(l.title, ul.title, target.name) AS title, u."conversationId",
       COALESCE(r.reason, u.reason) AS reason, COALESCE(r.details, u.details) AS details,
       COALESCE(r."createdAt", u."createdAt") AS "createdAt", c."listingId"
     FROM "EvidenceCase" c
     LEFT JOIN "Report" r ON c."sourceType" = 'Report' AND r.id = c."sourceId"
-    LEFT JOIN "UserReport" u ON c."sourceType" = 'UserReport' AND u.id = c."sourceId" AND u."conversationId" IS NOT NULL
+    LEFT JOIN "UserReport" u ON c."sourceType" = 'UserReport' AND u.id = c."sourceId"
+    LEFT JOIN "User" target ON target.id = u."targetUserId"
     LEFT JOIN "Listing" l ON l.id = r."listingId"
     LEFT JOIN "Listing" ul ON ul.id = c."listingId"
     WHERE c."disposedAt" IS NULL AND (r.status = 'open' OR u.status = 'open')
@@ -63,7 +65,6 @@ export async function acknowledgeReportNotification(
           ? await tx.userReport.findFirst({
               where: {
                 id: evidenceCase.sourceId,
-                conversationId: { not: null },
               },
               select: { id: true },
             })

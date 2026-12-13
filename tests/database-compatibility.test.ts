@@ -46,7 +46,11 @@ test('literal FOREACH trigger declarations include every evidence lock and guard
     assert.ok(triggers.has(`${table}.evidence_guard`), `missing source guard: ${table}`);
   }
   assert.ok(triggers.has('User.smartstore_revoke_deactivated_sessions'));
-  assert.equal(triggers.size, 33);
+  for (const trigger of [
+    'ListingVideo.evidence_00_lock', 'ListingVideo.evidence_new_video',
+    'EvidenceCase.evidence_initial_video', 'ConversationMessage.conversation_restore',
+  ]) assert.ok(triggers.has(trigger), 'Missing report lifecycle trigger ' + trigger);
+  assert.equal(triggers.size, 37);
 });
 
 test('dynamic literal trigger operations preserve later drops and migrations', () => {

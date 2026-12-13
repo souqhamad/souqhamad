@@ -66,6 +66,7 @@ function mockCustomerDatabase(t: TestContext, existing?: Account) {
     _avg: { rating: 5 }, _count: { rating: 1 },
   })) as never;
   const transaction = {
+    sellerRating: prisma.sellerRating,
     $executeRaw: async () => 1,
     user: prisma.user,
     sellerFollow: prisma.sellerFollow,

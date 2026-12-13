@@ -1,4 +1,4 @@
-import { phoneGateEnabled, retentionDeadline } from '@/lib/auth/phone-verification';
+import { phoneDenial, phoneGateEnabled, retentionDeadline } from '@/lib/auth/phone-verification';
 import { isSessionVersionCurrent } from '@/lib/auth/session';
 import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
@@ -84,6 +84,8 @@ export async function PATCH(request: Request) {
       { status: 401, headers: noStoreHeaders },
     );
   }
+  const denial = await phoneDenial(session.user);
+  if (denial) return denial;
 
   const rateLimitResponse = await enforceApiRateLimit(request, {
     namespace: 'account_profile_update',

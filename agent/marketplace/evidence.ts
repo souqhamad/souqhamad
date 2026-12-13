@@ -1,3 +1,4 @@
+import { disposalReason } from '@/lib/admin/report-retention';
 import { retentionDays } from '@/lib/platform/policies';
 import { retentionDeadline } from '@/lib/platform/retention';
 import { assertStaffMutationAccess } from '@/lib/auth/staff-mutation';
@@ -121,6 +122,18 @@ export async function copyEvidenceAssets(sourceType: EvidenceSource, sourceId: s
   });
 }
 
+export async function retryPendingEvidence() {
+  if (!evidenceEnabled()) return;
+  const pending = await prisma.evidenceAsset.findFirst({
+    where: { OR: [{ status: 'pending' }, { status: 'failed', attempts: { lt: 5 } },
+      { status: 'copying', leaseUntil: { lt: new Date() } }], evidenceCase: { status: { in: ['open', 'closed'] } } },
+    orderBy: [{ attempts: 'asc' }, { createdAt: 'asc' }],
+    select: { evidenceCase: { select: { sourceId: true, sourceType: true } } },
+  });
+  if (pending && (pending.evidenceCase.sourceType === 'Report' || pending.evidenceCase.sourceType === 'UserReport'))
+    await copyEvidenceAssets(pending.evidenceCase.sourceType, pending.evidenceCase.sourceId);
+}
+
 export function scheduleEvidenceCopy(sourceType: EvidenceSource, sourceId: string) {
   if (!evidenceEnabled()) return;
   try {
@@ -174,7 +187,8 @@ export async function readCaseEvidence(sourceType: EvidenceSource, sourceId: str
     prisma.evidenceEvent.findMany({ where: { caseId: evidenceCase.id }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], skip: (page - 1) * 50, take: 51 }),
   ]);
   await caseEvent(prisma, evidenceCase.id, actorId, 'case.viewed', { page });
-  return Response.json({ evidenceCase: { ...evidenceCase, snapshot: { ...snapshot, messages: messages.slice((page - 1) * 50, page * 50) } }, assets, events: events.slice(0, 50).map(event => ({ ...event, payload: redactEvidenceCredentials(event.payload) })), page, hasMore: messages.length > page * 50 || events.length > 50 }, { headers: noStoreHeaders });
+  const disposalBlocked = await disposalReason(prisma, evidenceCase);
+  return Response.json({ disposalBlocked, evidenceCase: { ...evidenceCase, snapshot: { ...snapshot, messages: messages.slice((page - 1) * 50, page * 50) } }, assets, events: events.slice(0, 50).map(event => ({ ...event, payload: redactEvidenceCredentials(event.payload) })), page, hasMore: messages.length > page * 50 || events.length > 50 }, { headers: noStoreHeaders });
 }
 
 export async function actOnCaseEvidence(sourceType: EvidenceSource, sourceId: string, session: AuthSession, payload: unknown) {
@@ -198,10 +212,8 @@ export async function actOnCaseEvidence(sourceType: EvidenceSource, sourceId: st
     if (current.status === 'disposing' && action !== 'evidence_dispose') return { error: 'evidence_disposal_in_progress', status: 409 };
     await assertStaffMutationAccess(tx, session, action === 'evidence_dispose' ? 'owner' : action === 'evidence_retry' ? 'moderator' : 'admin');
     if (action === 'evidence_dispose') {
-      // This action is restricted above to the configured platform owner and
-      // requires the existing reason and explicit destructive confirmation.
-      // Retention and source-record protection remain unchanged for all other
-      // actions and actors. Each object gets a restart-safe cleanup receipt.
+      const message = await disposalReason(tx, current);
+      if (message) return { error: 'evidence_retention_protected', message, status: 409 };
       const assets = await tx.evidenceAsset.findMany({ where: { caseId: current.id } });
       for (const asset of assets) await enqueueEvidenceObjectCleanup(tx, asset);
       await caseEvent(tx, current.id, session.user.id, 'case.owner_disposal_authorized', {
@@ -218,7 +230,7 @@ export async function actOnCaseEvidence(sourceType: EvidenceSource, sourceId: st
     await caseEvent(tx, current.id, session.user.id, action, { reason, days });
     return { caseId: current.id };
   });
-  if ('error' in result) return Response.json({ error: result.error }, { status: result.status, headers: noStoreHeaders });
+  if ('error' in result) return Response.json({ error: result.error, message: result.message }, { status: result.status, headers: noStoreHeaders });
   if (action === 'evidence_retry') await copyEvidenceAssets(sourceType, sourceId);
   if (action === 'evidence_dispose') {
     const assets = await prisma.evidenceAsset.findMany({ where: { caseId: result.caseId } });

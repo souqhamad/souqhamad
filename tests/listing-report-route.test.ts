@@ -29,6 +29,8 @@ test('report endpoint persists state and deduplicates different request keys', a
       body: JSON.stringify({ reason: 'fraud' }),
     }), context).then(response => response.json())));
     assert.equal(new Set(results.map(result => result.report.id)).size, 1);
+    assert.equal(results.filter(result => result.error === 'already_reported').length, 3);
+    assert.equal(results.filter(result => result.status === 'reported').length, 1);
     const state = await read();
     assert.equal(state.headers.get('cache-control'), 'private, no-store');
     assert.equal((await state.json()).isReported, true);

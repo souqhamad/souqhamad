@@ -1,4 +1,4 @@
-import { phoneGateEnabled, phoneErrorResponse } from '@/lib/auth/phone-verification';
+import { phoneDenial, phoneGateEnabled, phoneErrorResponse } from '@/lib/auth/phone-verification';
 import { readVerifiedListingPhone } from '@/agent/marketplace/repository';
 import { getListing, getPublicSellerProfile } from '@/agent/marketplace/repository';
 import { noStoreHeaders } from '@/lib/api/no-store';
@@ -12,6 +12,9 @@ type RouteContext = { params: Promise<{ listingId: string }> };
 /** Matches the public call option on published listing details. */
 export async function GET(request: Request, context: RouteContext) {
   const session = getAuthSession(request);
+  if (!session && phoneGateEnabled()) return Response.json({ error: 'auth_required' }, { status: 401, headers: noStoreHeaders });
+  const denial = session && await phoneDenial(session.user);
+  if (denial) return denial;
   const limited = await enforceApiRateLimit(request, {
     namespace: 'listing_contact', actorId: session?.user.id, maxRequests: 60, windowMs: 60_000,
   });
@@ -24,8 +27,7 @@ export async function GET(request: Request, context: RouteContext) {
   if (session?.user.id === listing.sellerId) {
     return Response.json({ error: 'self_contact_blocked' }, { status: 409, headers: noStoreHeaders });
   }
-  if (phoneGateEnabled()) {
-    if (!session) return Response.json({ error: 'auth_required' }, { status: 401, headers: noStoreHeaders });
+  if (session && phoneGateEnabled()) {
     try {
       const phoneNumber = await readVerifiedListingPhone(session.user, listing.id, listing.sellerId);
       return Response.json({ phoneNumber }, { headers: noStoreHeaders });

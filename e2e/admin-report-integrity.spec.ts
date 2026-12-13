@@ -29,6 +29,43 @@ async function controlledRealtime(page: Page) {
   });
 }
 
+test('compact reports keep filters on return and explain protected deletion in details', async ({ page, baseURL }) => {
+  await prepare(page, baseURL!);
+  await controlledRealtime(page);
+  const conversation = { id: 'chat', reason: 'conversation_report', createdAt: now, status: 'dismissed',
+    conversationId: 'thread', conversation: { id: 'thread', listing: { title: 'محادثة الاختبار' }, messages: [] } };
+  const profile = { id: 'person', reason: 'profile_report', createdAt: now, status: 'open',
+    targetUser: { name: 'معلن الاختبار' }, conversation: null };
+  await page.route('**/api/admin/moderation?**', async route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.has('view')) return route.fallback();
+    const focused = params.get('reportId') === 'chat';
+    const kind = params.get('type');
+    return route.fulfill({ json: {
+      listings: [], reports: !kind && !focused ? [report] : [],
+      userReports: focused || kind === 'Conversation' ? [conversation] : kind === 'Profile' ? [profile] : [conversation, profile],
+      deletionBlocked: focused ? 'الأدلة محفوظة لحين انتهاء المهلة' : null,
+    } });
+  });
+  await page.goto('/admin/moderation');
+  const type = page.locator('select[name=type]');
+  await expect(page.getByRole('link', { name: /عرض التفاصيل/ })).toHaveCount(3);
+  await expect(page.locator('.admin-evidence')).toHaveCount(0);
+  await type.selectOption('Profile');
+  await expect(page.getByRole('heading', { name: 'معلن الاختبار' })).toBeVisible();
+  await expect(page.locator('#conversation-reports')).toHaveCount(0);
+  await type.selectOption('Conversation');
+  await page.getByRole('link', { name: /محادثة الاختبار/ }).click();
+  await expect(page).toHaveURL(/reportId=chat/);
+  await expect(type).toHaveCount(0);
+  await expect(page.getByText('الأدلة محفوظة لحين انتهاء المهلة')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'حذف البلاغ' })).toBeDisabled();
+  await page.getByRole('link', { name: 'العودة إلى البلاغات' }).click();
+  await expect(type).toHaveValue('Conversation');
+  await expect(page.getByRole('link', { name: /عرض التفاصيل/ })).toHaveCount(1);
+  await expect(page.getByRole('link', { name: /محادثة الاختبار/ })).toBeVisible();
+});
+
 test('a late moderation read cannot replace the newer queue after another realtime update', async ({ page, baseURL }) => {
   await prepare(page, baseURL!);
   await controlledRealtime(page);
@@ -85,6 +122,8 @@ for (const action of ['reject_listing', 'delete_listing'] as const) {
         return route.fallback();
       });
       await page.goto('/admin/moderation');
+      await expect(page.getByRole('button', { name: 'رفض الإعلان', exact: true })).toHaveCount(0);
+      await page.getByRole('link', { name: /عرض التفاصيل/ }).click();
       await page.getByRole('button', { name: action === 'delete_listing' ? 'حذف الإعلان' : 'رفض الإعلان', exact: true }).click();
       await page.getByRole('dialog', { name: 'تأكيد إجراء البلاغ', exact: true })
         .getByRole('button', { name: 'تنفيذ الإجراء', exact: true }).click();
@@ -117,6 +156,10 @@ function queueForFlow(flow: ModerationFlow, id: string, title: string, missing =
 }
 
 async function startModerationFlow(page: Page, flow: ModerationFlow) {
+  if (flow !== 'listing' && !new URL(page.url()).searchParams.has('reportId')) {
+    await page.getByRole('link', { name: /عرض التفاصيل/ }).click();
+    await expect(page.getByRole('link', { name: 'العودة إلى البلاغات' })).toBeVisible();
+  }
   if (flow === 'listing') {
     await page.getByRole('button', { name: 'اعتماد', exact: true }).click();
   } else if (flow === 'conversation') {
@@ -258,7 +301,7 @@ test('an already-resolved conversation report refreshes its closed state with a 
   });
   await page.goto('/admin/moderation');
   await startModerationFlow(page, 'conversation');
-  await expect(page.getByRole('alert').getByText('عولج بلاغ المحادثة مسبقًا. لم يُنفذ إجراء جديد.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('alert').getByText('عولج البلاغ مسبقًا. لم يُنفذ إجراء جديد.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'توثيق المراجعة', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'حذف البلاغ', exact: true })).toBeVisible();
   expect(reads).toBeGreaterThanOrEqual(2);

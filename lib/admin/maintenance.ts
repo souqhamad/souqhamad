@@ -46,11 +46,31 @@ function source(scope: MaintenanceScope, asOf: Date): Prisma.Sql {
       WHEN EXISTS(SELECT 1 FROM "UserReport" ur JOIN "Conversation" uc ON uc.id=ur."conversationId" WHERE uc."listingId"=l.id AND ur.status='open') THEN 'open_user_report'
       WHEN EXISTS(SELECT 1 FROM "UserReport" ur JOIN "Conversation" uc ON uc.id=ur."conversationId" WHERE uc."listingId"=l.id AND ur.status IN ('reviewed','dismissed') AND ur."updatedAt">${cutoff}) THEN 'report_retention'
       WHEN EXISTS(SELECT 1 FROM "Conversation" c WHERE c."listingId"=l.id AND c.status='open') THEN 'active_conversation'
+      WHEN EXISTS(SELECT 1 FROM "Conversation" c JOIN "ConversationMessage" m ON m."conversationId"=c.id
+        WHERE c."listingId"=l.id AND m."createdAt">${cutoff}) THEN 'conversation_retention'
       WHEN EXISTS(SELECT 1 FROM "ListingImageUpload" u WHERE u."listingId"=l.id AND u.status IN ('pending','processing')) THEN 'upload_in_progress'
       WHEN (SELECT count(*) FROM (SELECT m.id FROM "ConversationMessage" m JOIN "Conversation" c ON c.id=m."conversationId" WHERE c."listingId"=l.id LIMIT 501) bounded)>500 THEN 'related_rows_limit'
       ELSE NULL END AS blocked, ARRAY['listing:' || l.id, 'user:' || l."sellerId"] AS "entityKeys"
     FROM "Listing" l WHERE l.status='deleted'`;
 }
+export async function permanentListingBlocker(tx: Prisma.TransactionClient, listingId: string) {
+  const [candidate] = await tx.$queryRaw<Array<{ blocked: string | null }>>`
+    SELECT blocked FROM (${source('purge_deleted_listings', new Date())}) AS candidate WHERE id = ${listingId}
+  `;
+  if (!candidate) return 'تعذرت مراجعة حالة الإعلان. حدّث القائمة.';
+  if (!candidate.blocked) return null;
+  const reasons: Record<string, string> = {
+    commission: 'للإعلان سجل عمولة يجب الاحتفاظ به.',
+    conversation_retention: 'لم تنتهِ مدة الاحتفاظ بالمحادثة المرتبطة.',
+    active_conversation: 'توجد محادثة مفتوحة مرتبطة بالإعلان.',
+    retention: 'لم تنتهِ مدة الاحتفاظ بالإعلان المحذوف.',
+    evidence: 'الإعلان مرتبط بأدلة محفوظة.',
+    report_retention: 'لم تنتهِ مدة الاحتفاظ ببلاغ مرتبط بالإعلان.',
+    upload_in_progress: 'انتظر اكتمال رفع الوسائط.',
+  };
+  return reasons[candidate.blocked] ?? 'الإعلان مرتبط بسجلات محمية ولا يمكن حذفه نهائيًا الآن.';
+}
+
 async function inspect(tx: Prisma.TransactionClient, scope: MaintenanceScope, asOf: Date) {
   const query = source(scope, asOf);
   const [totals] = await tx.$queryRaw<Totals[]>(Prisma.sql`WITH candidates AS (${query}) SELECT count(*) AS total, count(*) FILTER (WHERE blocked IS NULL) AS eligible, count(*) FILTER (WHERE blocked IS NOT NULL) AS protected FROM candidates`);

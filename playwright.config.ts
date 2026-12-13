@@ -46,6 +46,10 @@ export default defineConfig({
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL,
+    ...(process.env.LOCAL_ONLY_TESTS === '1' ? {
+      serviceWorkers: 'block' as const,
+      launchOptions: { args: ['--proxy-server=http://127.0.0.1:1', '--proxy-bypass-list=localhost;127.0.0.1;[::1]', '--disable-background-networking', '--disable-quic'] },
+    } : {}),
     screenshot: 'only-on-failure',
     trace: 'retain-on-failure',
   },

@@ -60,7 +60,7 @@ test('unknown fields and event types are preserved without fabricated descriptio
   assert.match(html, /constructor/);
   assert.match(html, /nestedUnknown/);
   assert.equal(evidenceEventLabel('asset.viewed'), 'عرض صورة محفوظة');
-  assert.equal(evidenceEventLabel('evidence_retry'), 'إعادة محاولة حفظ الصور');
+  assert.equal(evidenceEventLabel('evidence_retry'), 'إعادة محاولة حفظ الوسائط');
   assert.equal(
     evidenceEventLabel('unknown.operation'),
     'إجراء مسجّل في القضية',

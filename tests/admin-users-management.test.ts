@@ -459,13 +459,13 @@ test('closed moderation reports can be deleted only through moderator-protected 
 test('conversation reports stay compact until an administrator opens details', () => {
   const page = readProjectFile('app', 'admin', 'moderation', 'page.tsx');
 
-  assert.match(page, /expandedReportId/);
-  assert.match(page, /isExpanded &&/);
+  assert.match(page, /function ReportSummary/);
   assert.match(page, /عرض التفاصيل/);
-  assert.match(page, /إخفاء التفاصيل/);
-  assert.match(page, /messagePreview/);
-  assert.match(page, /canDeleteReports && report\.status !== 'open'/);
-  assert.match(page, /method: 'DELETE'/);
+  assert.match(page, /تفاصيل البلاغ/);
+  assert.match(page, /العودة إلى البلاغات/);
+  assert.doesNotMatch(page, /messagePreview|expandedReportId/);
+  assert.match(page, /selected.status !== 'open' && canDeleteReports/);
+  assert.match(page, /queue.deletionBlocked/);
 });
 
 test('retained offline bounded cleanup keeps protected customer and financial data out of its inventory', () => {

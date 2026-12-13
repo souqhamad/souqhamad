@@ -1,3 +1,4 @@
+import { phoneDenial } from '@/lib/auth/phone-verification';
 import { randomUUID } from 'node:crypto';
 
 import { enqueueImageObjectCleanup, processImageObjectCleanup, profileImageCleanupInput } from '@/agent/marketplace/image-object-cleanup';
@@ -80,6 +81,8 @@ export async function POST(request: Request) {
       { status: 401, headers: noStoreHeaders },
     );
   }
+  const denial = await phoneDenial(session.user);
+  if (denial) return denial;
 
   const rateLimitResponse = await enforceApiRateLimit(request, {
     namespace: 'account_profile_picture_upload',
@@ -265,6 +268,8 @@ export async function DELETE(request: Request) {
       { status: 401, headers: noStoreHeaders },
     );
   }
+  const denial = await phoneDenial(session.user);
+  if (denial) return denial;
 
   const rateLimitResponse = await enforceApiRateLimit(request, {
     namespace: 'account_profile_picture_delete',

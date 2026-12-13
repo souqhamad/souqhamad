@@ -28,7 +28,11 @@ test('changed administration pages fit mobile tablet and desktop without duplica
       await expect(page.locator('.app-welcome')).toBeHidden();
       if (['/users', '/listings'].includes(route)) {
         await expect(page.locator('.admin-result-row').first()).toBeVisible();
-      } else if (['/moderation', '/commissions'].includes(route)) {
+      } else if (route === '/moderation') {
+        const link = page.locator('a[href^="/admin/moderation?reportId="]').first();
+        await expect(link).toBeVisible();
+        await expect(link).toContainText(listing.title);
+      } else if (route === '/commissions') {
         await expect(page.locator('.admin-record').first()).toBeVisible();
       } else if (route === '/audit-log') {
         await expect(
@@ -73,6 +77,7 @@ test('evidence remains readable and original technical values and write payloads
   const writes = await prepare(page, baseURL!);
   await page.setViewportSize({ width: 360, height: 900 });
   await page.goto('/admin/moderation');
+  await page.getByRole('link', { name: /عرض التفاصيل/ }).click();
   await page
     .getByRole('button', { name: 'الأدلة المحفوظة', exact: true })
     .click();
@@ -111,7 +116,7 @@ test('evidence remains readable and original technical values and write payloads
       .evaluate((element) => element.scrollWidth <= element.clientWidth),
   ).toBe(true);
   await page
-    .getByRole('button', { name: 'إعادة محاولة حفظ الصور', exact: true })
+    .getByRole('button', { name: 'إعادة محاولة حفظ الوسائط', exact: true })
     .click();
   await expect.poll(() => writes.length).toBe(1);
   expect(writes[0]).toEqual({

@@ -1,3 +1,4 @@
+import { phoneDenial } from '@/lib/auth/phone-verification';
 import { z } from 'zod';
 
 import { reportUserDirect } from '@/agent/marketplace/repository';
@@ -23,6 +24,8 @@ export async function POST(request: Request, context: RouteContext) {
   if (!session) {
     return Response.json({ error: 'auth_required' }, { status: 401 });
   }
+  const denial = await phoneDenial(session.user);
+  if (denial) return denial;
 
   const { userId: rawUserId } = await context.params;
   const userId = decodeURIComponent(rawUserId);
@@ -76,7 +79,7 @@ export async function POST(request: Request, context: RouteContext) {
   if (result.status === 'already_reported') {
     const responseBody = {
       error: 'already_reported',
-      report: result.report,
+      report: { id: result.report.id },
     };
 
     return idempotency
@@ -84,7 +87,7 @@ export async function POST(request: Request, context: RouteContext) {
       : Response.json(responseBody, { status: 409 });
   }
 
-  return idempotency
-    ? idempotency.complete(result, 201)
-    : Response.json(result, { status: 201 });
+  // Replay an acknowledgement, never the report text or listing snapshot.
+  await idempotency?.complete({ status: result.status, report: { id: result.report?.id } }, 201);
+  return Response.json(result, { status: 201, headers: { 'Cache-Control': 'no-store' } });
 }

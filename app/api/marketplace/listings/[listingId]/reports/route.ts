@@ -1,3 +1,4 @@
+import { phoneDenial } from '@/lib/auth/phone-verification';
 import { z } from 'zod';
 
 import { hasReportedListing, reportListing } from '@/agent/marketplace/repository';
@@ -52,6 +53,8 @@ export async function POST(request: Request, context: RouteContext) {
       { status: 401 },
     );
   }
+  const denial = await phoneDenial(session.user);
+  if (denial) return denial;
 
   const rateLimitResponse = await enforceApiRateLimit(request, {
     namespace: 'report',
@@ -115,7 +118,16 @@ export async function POST(request: Request, context: RouteContext) {
       : Response.json(responseBody, { status: 404 });
   }
 
-  return idempotency
-    ? idempotency.complete(result, 201)
-    : Response.json(result, { status: 201 });
+  if (result.status === 'self_report_blocked') {
+    const body = { error: 'self_report_blocked' };
+    return idempotency ? idempotency.complete(body, 409) : Response.json(body, { status: 409 });
+  }
+
+  if (result.alreadyReported) {
+    const duplicate = { error: 'already_reported', alreadyReported: true, report: { id: result.report?.id }, message: 'لديك بلاغ مفتوح على هذا الإعلان.' };
+    return idempotency ? idempotency.complete(duplicate, 409) : Response.json(duplicate, { status: 409 });
+  }
+  // Replay an acknowledgement, never the report text or listing snapshot.
+  await idempotency?.complete({ status: result.status, report: { id: result.report?.id } }, 201);
+  return Response.json(result, { status: 201, headers: { 'Cache-Control': 'no-store' } });
 }

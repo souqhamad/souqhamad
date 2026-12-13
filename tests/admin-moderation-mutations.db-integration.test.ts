@@ -3,8 +3,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
 import type { Prisma } from '@prisma/client';
 import { DELETE as deleteListing } from '@/app/api/admin/listings/[listingId]/route';
-import { PATCH as resolveReport } from '@/app/api/admin/moderation/reports/[reportId]/route';
-import { addConversationMessage, blockConversationUser, setReportModerationStatus, setUserReportModerationStatus, unblockConversationUser } from '@/agent/marketplace/repository';
+import { DELETE as deleteUserReport } from '@/app/api/admin/moderation/user-reports/[reportId]/route';
+import { DELETE as deleteListingReport, PATCH as resolveReport } from '@/app/api/admin/moderation/reports/[reportId]/route';
+import { listModerationQueuePage, addConversationMessage, blockConversationUser, setReportModerationStatus, setUserReportModerationStatus, unblockConversationUser } from '@/agent/marketplace/repository';
 import { createSignedSession } from '@/lib/auth/session';
 import { prisma } from '@/lib/db/prisma';
 import { mockDatabaseMethod } from './helpers/mock-database-method';
@@ -68,6 +69,49 @@ test('PostgreSQL permanent listing deletion refuses a restore committed after it
   assert.equal(response.status, 409);
   assert.equal((await prisma.listing.findUniqueOrThrow({ where: { id: listing.id } })).status, 'published');
   assert.equal(await prisma.adminAuditLog.count({ where: { targetId: listing.id, action: 'delete_listing' } }), 0);
+});
+
+test('PostgreSQL separates profiles, conversations and listings and exposes protected details only on focus', { timeout: 20_000 }, async t => {
+  if (!enabled()) return t.skip('Requires the disposable loopback PostgreSQL test database.');
+  const f = await fixture(t);
+  const listing = await prisma.listing.create({ data: { sellerId: f.seller.id, category: 'other', title: 'Report fixture', status: 'published' } });
+  const listingId = listing.id;
+  const reporterId = f.buyer.id;
+  const targetUserId = f.seller.id;
+  const conversation = await prisma.conversation.create({ data: { listingId, buyerId: reporterId, sellerId: targetUserId } });
+  await prisma.conversationMessage.create({ data: { conversationId: conversation.id, senderId: reporterId, body: 'Test evidence' } });
+  const profile = await prisma.userReport.create({ data: { reporterId, targetUserId, reason: 'profile_report' } });
+  const chat = await prisma.userReport.create({ data: { reporterId, targetUserId, reason: 'fraud', conversationId: conversation.id } });
+  const removed = await prisma.userReport.create({ data: { reporterId, targetUserId, reason: 'conversation_report', status: 'dismissed' } });
+  const ad = await prisma.report.create({ data: { listingId, reporterId, reason: 'fraud' } });
+  const conversations = await listModerationQueuePage({}, undefined, { reporterId, type: 'Conversation' });
+  assert.deepEqual(conversations.reports, []);
+  assert.deepEqual(new Set(conversations.userReports.map(r => r.id)), new Set([chat.id, removed.id]));
+  assert.equal(conversations.userReports.find(r => r.id === chat.id)?.conversation?.messages.length, 0);
+  const profiles = await listModerationQueuePage({}, undefined, { reporterId, type: 'Profile' });
+  assert.deepEqual(profiles.userReports.map(r => r.id), [profile.id]);
+  assert.equal(profiles.totals?.open, 1);
+  const ads = await listModerationQueuePage({}, undefined, { reporterId, type: 'Report' });
+  assert.deepEqual(ads.reports.map(r => r.id), [ad.id]);
+  assert.deepEqual(ads.userReports, []);
+  const view = await listModerationQueuePage({}, { reportId: chat.id, sourceType: 'UserReport' });
+  assert.equal(view.userReports[0].conversation?.messages[0].body, 'Test evidence');
+  const closed = await listModerationQueuePage({}, { reportId: removed.id, sourceType: 'UserReport' });
+  assert.ok('deletionBlocked' in closed && closed.deletionBlocked);
+  await prisma.report.update({ where: { id: ad.id }, data: { status: 'dismissed' } });
+  for (const [section, id, remove] of [
+    ['user-reports', removed.id, deleteUserReport],
+    ['reports', ad.id, deleteListingReport],
+  ] as const) {
+    const response = await remove(new Request('https://example.test/api/admin/moderation/' + section + '/' + id, {
+      method: 'DELETE', headers: { Authorization: 'Bearer ' + f.token },
+    }), { params: Promise.resolve({ reportId: id }) });
+    assert.equal(response.status, 409);
+    const result = await response.json();
+    assert.equal(result.error, 'retention_active');
+    assert.match(result.message, /محفوظة حتى/);
+  }
+  assert.equal(await prisma.adminAuditLog.count({ where: { adminId: f.owner.id } }), 0);
 });
 
 test('PostgreSQL concurrent report resolutions preserve one decision and one audit', { timeout: 20_000 }, async t => {

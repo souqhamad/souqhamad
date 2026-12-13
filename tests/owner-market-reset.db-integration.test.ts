@@ -93,8 +93,18 @@ test('owner market reset is atomic, preserves users and retains durable storage 
       assert.equal(preview.preserved.accountSecurityRecords, 2);
       assert.equal(preview.protectedData.heldEvidenceCases, 2);
       assert.equal(preview.protectedData.commissions, 1);
-      assert.equal(preview.canExecute, true);
+      assert.equal(preview.canExecute, false);
+      assert.ok(preview.blockers.some(row => row.code === 'retention_active'));
       assert.equal(await prisma.listing.count(), 1);
+    });
+    await t.test('reset requires settled, closed and expired evidence', async () => {
+      const old = new Date(Date.now() - 31 * 86_400_000);
+      await prisma.commission.updateMany({ data: { status: 'paid' } });
+      await prisma.report.updateMany({ data: { status: 'reviewed', updatedAt: old } });
+      await prisma.userReport.updateMany({ data: { status: 'reviewed', updatedAt: old } });
+      await prisma.evidenceAsset.updateMany({ data: { status: 'stored' } });
+      await prisma.evidenceCase.updateMany({ data: { closedAt: old, retainUntil: old, legalHold: false, captureStatus: 'complete' } });
+      assert.equal((await getMarketResetPreview(owner.id)).preview.canExecute, true);
     });
     await t.test('substantive changes invalidate the preview before any deletion', async () => {
       const { preview } = await getMarketResetPreview(owner.id);

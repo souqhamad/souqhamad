@@ -37,7 +37,8 @@ test('admin moderation exposes a complete conversation report workflow', async (
   assert.match(source, /بلاغات المحادثات/);
   assert.match(source, /تسجيل تحذير إداري/);
   assert.match(source, /تقييد التواصل/);
-  assert.match(source, /إغلاق ومنع التواصل/);
+  assert.match(source, /تقييد التواصل وإغلاق المحادثة/);
+  assert.doesNotMatch(source, /onModerate\(report.id, 'close_conversation'/);
   assert.match(source, /عرض حساب المبلّغ/);
   assert.match(source, /عرض الحساب المبلّغ عنه/);
   assert.match(source, /adminAccessRole === 'admin'/);

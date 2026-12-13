@@ -53,7 +53,8 @@ export type CommissionFilters = z.infer<typeof commissionFilters>;
 
 export const reportFilters = z.object({
   ...common,
-  type: z.enum(['Report', 'UserReport']).optional(),
+  // UserReport remains the combined filter for existing API callers.
+  type: z.enum(['Report', 'UserReport', 'Conversation', 'Profile']).optional(),
   status: z.enum(['open', 'reviewed', 'dismissed']).optional(),
   reason: z.string().trim().max(120).optional(),
   reporterId: z.string().max(256).optional(),

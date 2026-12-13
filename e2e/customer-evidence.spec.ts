@@ -15,11 +15,13 @@ for (const role of ['owner', 'admin', 'moderator']) {
         return route.fulfill({ json: { listings: [], reports: [report], userReports: [] } });
       }
       return route.fulfill({ json: {
+        disposalBlocked: 'يجب إغلاق القضية أولًا.',
         evidenceCase: { id: 'case', status: 'open', captureStatus: 'complete', snapshotHash: 'a'.repeat(64), retainUntil: null, legalHold: false, snapshot: { listing: { ...listing, description: 'الوصف الأصلي وقت البلاغ', price: 100 }, report, participants: [{ id: 'buyer', name: 'المبلّغ' }], messages: [{ id: 'message', senderId: 'seller', body: 'نص محفوظ من المحادثة', createdAt: new Date().toISOString() }] } },
         assets: [], events: [{ id: 'event', action: 'case.opened', createdAt: new Date().toISOString(), actorId: null, payload: {} }], page: 1, hasMore: false,
       } });
     });
     await page.goto('/admin/moderation');
+  await page.getByRole('link', { name: /عرض التفاصيل/ }).click();
     await page.getByRole('button', { name: 'الأدلة المحفوظة', exact: true }).click();
     await expect(page.getByRole('status').filter({ hasText: 'الأدلة مكتملة' })).toBeVisible();
     await page.getByText('الإعلان وقت البلاغ', { exact: true }).click();
@@ -36,7 +38,8 @@ for (const role of ['owner', 'admin', 'moderator']) {
       if (role === 'owner') {
         await expect(dispose).toBeDisabled();
         await page.getByLabel('تأكيد الإتلاف: إتلاف الأدلة', { exact: true }).fill('إتلاف الأدلة');
-        await expect(dispose).toBeEnabled();
+        await expect(dispose).toBeDisabled();
+        await expect(page.getByText('يجب إغلاق القضية أولًا.')).toBeVisible();
       } else await expect(dispose).toHaveCount(0);
     } else {
       await expect(page.getByText('إدارة الاحتفاظ والإتلاف', { exact: true })).toHaveCount(0);

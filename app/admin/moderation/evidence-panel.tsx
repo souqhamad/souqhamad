@@ -39,7 +39,8 @@ type EvidenceView = {
       commissions?: Row[];
     };
   };
-  assets: Array<{ id: string; status: string; lastError: string | null }>;
+  disposalBlocked?: string | null;
+  assets: Array<{ id: string; mediaType?: string | null; status: string; lastError: string | null }>;
   events: Array<{
     id: string;
     action: string;
@@ -76,10 +77,12 @@ export function EvidencePanel({
   reportId,
   sourceType,
   canManage,
+  onChange,
 }: {
   reportId: string;
   sourceType: 'Report' | 'UserReport';
   canManage: boolean;
+  onChange?: () => void;
 }) {
   const { isAdminAccessAllowed: canDispose } = useAdminAccess('owner');
   const endpoint = `/api/admin/moderation/${sourceType === 'Report' ? 'reports' : 'user-reports'}/${encodeURIComponent(reportId)}`;
@@ -116,13 +119,15 @@ export function EvidencePanel({
         const result = await response.json().catch(() => ({}));
         throw new Error(
           result.error === 'evidence_retention_protected'
-            ? 'الإتلاف محمي: راجع حالة القضية ومدة الاحتفاظ والنزاعات والمستحقات واكتمال الحفظ.'
+            ? result.message ?? 'الإتلاف محمي: راجع حالة القضية ومدة الاحتفاظ والنزاعات والمستحقات واكتمال الحفظ.'
             : result.error === 'evidence_disposal_incomplete'
               ? 'تعذّر إكمال إتلاف الملفات. يمكن إعادة المحاولة دون فقد سجل القضية.'
               : 'لم ينفّذ الإجراء. تحقق من الصلاحية والسبب والتأكيد.',
         );
       }
       await load();
+      onChange?.();
+      setReason('');
       setConfirmation('');
     } catch (error) {
       setError(error instanceof Error ? error.message : 'تعذّر الاتصال.');
@@ -199,11 +204,15 @@ export function EvidencePanel({
                 </div>
               </details>
               <details className="admin-disclosure">
-                <summary>الصور المحفوظة ({data.assets.length})</summary>
+                <summary>{data.assets.some(asset => asset.mediaType === 'video/mp4') ? 'الوسائط المحفوظة' : 'الصور المحفوظة'} ({data.assets.length})</summary>
                 <div className="admin-disclosure-body grid grid-cols-2 gap-3 sm:grid-cols-3">
                   {data.assets.map((asset, index) => (
                     <figure key={asset.id} className="min-w-0">
-                      {asset.status === 'stored' ? (
+                      {asset.status === 'stored' && asset.mediaType === 'video/mp4' ? (
+                        <video controls preload="none" className="aspect-[4/3] w-full rounded-md border bg-background"
+                          aria-label={`مقطع محفوظ ضمن الأدلة ${index + 1}`}
+                          src={`${endpoint}?asset=${encodeURIComponent(asset.id)}`} />
+                      ) : asset.status === 'stored' ? (
                         <Image
                           src={`${endpoint}?asset=${encodeURIComponent(asset.id)}`}
                           alt={`صورة محفوظة ضمن الأدلة ${index + 1}`}
@@ -218,7 +227,7 @@ export function EvidencePanel({
                         </div>
                       )}
                       <figcaption className="mt-2 text-xs text-muted-foreground">
-                        الصورة {index + 1} ·{' '}
+                        {asset.mediaType === 'video/mp4' ? 'المقطع' : 'الصورة'} {index + 1} ·{' '}
                         {statusLabels[asset.status] ?? asset.status}
                       </figcaption>
                     </figure>
@@ -337,7 +346,7 @@ export function EvidencePanel({
                 onClick={() => void act('evidence_retry')}
               >
                 <RefreshCw className="size-4" />
-                إعادة محاولة حفظ الصور
+                إعادة محاولة حفظ الوسائط
               </Button>
               {canManage && (
                 <details className="admin-disclosure admin-danger-zone">
@@ -356,7 +365,7 @@ export function EvidencePanel({
                     <Button
                       type="button"
                       variant="outline"
-                      disabled={busy || reason.trim().length < 5}
+                      disabled={busy || current.status === 'disposing' || reason.trim().length < 5}
                       onClick={() => void act('evidence_extend')}
                     >
                       <Clock className="size-4" />
@@ -365,7 +374,7 @@ export function EvidencePanel({
                     <Button
                       type="button"
                       variant="outline"
-                      disabled={busy || reason.trim().length < 5}
+                      disabled={busy || current.status === 'disposing' || reason.trim().length < 5}
                       onClick={() =>
                         void act(
                           current.legalHold
@@ -379,6 +388,7 @@ export function EvidencePanel({
                         ? 'رفع تعليق الإتلاف'
                         : 'تعليق الإتلاف'}
                     </Button>
+                    {data.disposalBlocked && <p className="sm:col-span-2 text-muted-foreground">{data.disposalBlocked}</p>}
                     {canDispose && <><label className="grid gap-1">
                       تأكيد الإتلاف: إتلاف الأدلة
                       <input
@@ -394,7 +404,7 @@ export function EvidencePanel({
                       variant="outline"
                       className="text-destructive"
                       disabled={
-                        busy ||
+                        busy || Boolean(data.disposalBlocked) ||
                         reason.trim().length < 5 ||
                         confirmation !== 'إتلاف الأدلة'
                       }

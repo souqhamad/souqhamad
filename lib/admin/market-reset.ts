@@ -113,8 +113,20 @@ async function inspect(tx: Prisma.TransactionClient) {
     (SELECT count(*) FROM "EvidenceCase" WHERE "legalHold"=true)::bigint AS "heldEvidenceCases",
     (SELECT count(*) FROM "Commission")::bigint AS commissions`;
   const archiveCount = await tx.user.count({ where: { archiveUntil: { gt: new Date() } } });
-  if (archiveCount || (process.env.SMARTSTORE_PHONE_VERIFICATION === 'true' && Number(protectedData.heldEvidenceCases))) {
-    blockers.push({ code: 'retention_active', count: archiveCount + Number(protectedData.heldEvidenceCases) });
+  const now = new Date();
+  const cutoff = retentionCutoff(now);
+  const unsettled = await tx.commission.count({ where: { status: { notIn: ['paid', 'waived'] } } });
+  const protectedCases = await tx.evidenceCase.count({ where: {
+    status: { not: 'disposed' },
+    OR: [{ status: { not: 'closed' } }, { legalHold: true }, { captureStatus: { not: 'complete' } },
+      { closedAt: null }, { closedAt: { gt: cutoff } }, { retainUntil: null }, { retainUntil: { gt: now } },
+      { assets: { some: { status: { not: 'stored' } } } }],
+  } });
+  const reportProtection = { OR: [{ status: 'open' as const }, { updatedAt: { gt: cutoff } }] };
+  const retained = archiveCount + unsettled + protectedCases +
+    await tx.report.count({ where: reportProtection }) + await tx.userReport.count({ where: reportProtection });
+  if (retained) {
+    blockers.push({ code: 'retention_active', count: retained });
   }
   const profileImages = await tx.user.count({ where: { picture: { not: null } } });
   const accountSecurityRecords = await tx.adminAuditLog.count({ where: accountSecurityAuditWhere });

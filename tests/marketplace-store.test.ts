@@ -28,6 +28,7 @@ import {
   listUserFavorites,
   publishListing,
   reportConversationUser,
+  reportUser,
   reportListing,
   setUserReportModerationStatus,
   setListingModerationStatus,
@@ -599,7 +600,8 @@ test('restricting a conversation report blocks contact between the parties', () 
   assert.equal(restricted.status, 'reviewed');
   assert.equal(restricted.report?.resolution, 'restrict');
   assert.equal(blockStatus?.blocked, true);
-  assert.equal(blockStatus?.blockedByMe, true);
+  assert.equal(blockStatus?.blockedByMe, false);
+  assert.equal(blockStatus?.administrative, true);
   // Restricting closes the conversation, so later replies are still refused.
   assert.equal(afterMessage.status, 'conversation_closed');
   assert.equal(afterMessage.message, null);
@@ -747,7 +749,17 @@ test('stores listing reports for moderation review', () => {
   assert.equal(result.report?.reason, 'misleading_images');
 });
 
-test('listing reports stay unique per reporter even after moderation', () => {
+test('a profile report is persisted once and cannot restrict a nonexistent conversation', () => {
+  const submit = () => reportUser('profile-reporter', 'profile-target', { reason: 'profile_report' });
+  const first = submit();
+  assert.equal(submit().status, 'already_reported');
+  assert.equal(setUserReportModerationStatus(first.report.id, 'restrict').status, 'not_found');
+  assert.equal(listModerationQueue().userReports.find(row => row.id === first.report.id)?.status, 'open');
+  assert.equal(setUserReportModerationStatus(first.report.id, 'dismiss').status, 'dismissed');
+  assert.notEqual(submit().report.id, first.report.id);
+});
+
+test('listing reports stay unique per reporter while open and allow reporting new incidents after closure', () => {
   const listing = createListingDraft({ sellerId: 'report-dedupe-seller', category: 'other', title: 'Desk' });
   publishListing(listing.id);
   const first = reportListing(listing.id, 'report-dedupe-buyer', 'fraud', 'First details');
@@ -757,10 +769,11 @@ test('listing reports stay unique per reporter even after moderation', () => {
   assert.equal(getListingReport(listing.id, 'report-dedupe-buyer')?.id, first.report?.id);
   setReportModerationStatus(first.report!.id, 'reviewed');
   const reviewedRepeat = reportListing(listing.id, 'report-dedupe-buyer', 'fraud');
-  assert.equal(reviewedRepeat.report?.id, first.report?.id);
+  assert.notEqual(reviewedRepeat.report?.id, first.report?.id);
+  assert.equal(reviewedRepeat.report?.status, 'open');
   const other = reportListing(listing.id, 'report-dedupe-other', 'fraud');
   assert.notEqual(other.report?.id, first.report?.id);
-  assert.equal(listModerationQueue().reports.filter(report => report.listingId === listing.id).length, 2);
+  assert.equal(listModerationQueue().reports.filter(report => report.listingId === listing.id).length, 3);
   assert.equal(getListingReport(listing.id, 'unrelated-buyer'), null);
 });
 

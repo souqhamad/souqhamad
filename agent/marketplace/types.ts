@@ -153,6 +153,7 @@ export type UserBlockRecord = {
 };
 
 export type ConversationBlockStatus = {
+  administrative?: boolean;
   blocked: boolean;
   blockedByMe: boolean;
   blockerId?: string;
