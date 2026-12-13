@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { fetchWithTimeout } from './api/fetch-timeout';
 
 const memoryBuckets = new Map<string, { count: number; resetAt: number }>();
@@ -124,26 +125,34 @@ async function checkRedisRateLimit(input: Required<RateLimitInput>) {
   return null;
 }
 
-async function checkDatabaseRateLimit(input: Required<RateLimitInput>) {
-  const { prisma } = await import('./db/prisma');
-  // Use one database clock across replicas. A saturated bucket returns no claim,
-  // even when concurrent requests arrive before the first insert commits.
-  const [result] = await prisma.$queryRaw<{ retry: number }[]>`
+// Claim related counters in a stable lock order using one clock and one round
+// trip. For a group, the caller rolls back its transaction on a non-null retry.
+export async function checkDatabaseRateLimits(
+  db: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  inputs: (Required<RateLimitInput> & { offsetMs?: number })[],
+) {
+  const limits = inputs.map(input => ({
+    key: getBucketKey(input), cap: input.maxRequests, width: input.windowMs, shift: input.offsetMs ?? 0,
+  }));
+  const [result] = await db.$queryRaw<{ retry: number }[]>`
     WITH timing AS (
-      SELECT statement_timestamp() AT TIME ZONE 'UTC' AS instant,
-             ${input.windowMs}::double precision * INTERVAL '1 millisecond' AS width
+      SELECT statement_timestamp() AT TIME ZONE 'UTC' AS instant
     ), bounds AS (
-      SELECT instant, date_bin(width, instant, TIMESTAMP 'epoch') + width AS deadline FROM timing
+      SELECT key, cap, instant,
+             date_bin(width * INTERVAL '1 millisecond', instant,
+                      TIMESTAMP 'epoch' - shift * INTERVAL '1 millisecond')
+               + width * INTERVAL '1 millisecond' AS deadline
+      FROM timing, jsonb_to_recordset(${JSON.stringify(limits)}::jsonb)
+        AS limits(key text, cap integer, width integer, shift integer)
     ), claim AS (
       INSERT INTO "RateLimitBucket" AS bucket ("expiresAt", "key", "count")
-      SELECT deadline, ${getBucketKey(input)}, 1 FROM bounds
+      SELECT deadline, key, 1 FROM bounds ORDER BY key
       ON CONFLICT ("expiresAt", "key") DO UPDATE SET "count" = bucket."count" + 1
-      WHERE bucket."count" < ${input.maxRequests}
-      RETURNING 1
+      WHERE bucket."count" < (SELECT cap FROM bounds WHERE key = EXCLUDED."key")
+      RETURNING "key"
     )
-    SELECT CASE WHEN EXISTS (SELECT 1 FROM claim) THEN 0
-                ELSE GREATEST(1, CEIL(EXTRACT(EPOCH FROM deadline - instant))::integer)
-           END AS retry FROM bounds
+    SELECT COALESCE(MAX(GREATEST(1, CEIL(EXTRACT(EPOCH FROM deadline - instant))::integer)), 0) AS retry
+    FROM bounds WHERE NOT EXISTS (SELECT 1 FROM claim WHERE claim.key = bounds.key)
   `;
   if (!result || !Number.isSafeInteger(result.retry) || result.retry < 0) {
     throw new Error('Shared limiter unavailable');
@@ -160,7 +169,10 @@ export async function checkRateLimit(input: RateLimitInput, requireDistributed =
   };
 
   // Required shared counters must never fall back to a per-process allowance.
-  if (requireDistributed) return checkDatabaseRateLimit(normalizedInput);
+  if (requireDistributed) {
+    const { prisma } = await import('./db/prisma');
+    return checkDatabaseRateLimits(prisma, [normalizedInput]);
+  }
 
   if (process.env.SMARTSTORE_RATE_LIMIT_BACKEND === 'redis' || getRedisConfig()) {
     try {

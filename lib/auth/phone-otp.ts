@@ -1,9 +1,9 @@
 import { enqueueNotificationDelivery, scheduleNotificationDelivery } from '@/lib/push/delivery-jobs';
 import { randomBytes } from 'node:crypto';
-import { isIP } from 'node:net';
+import { getTrustedOtpClientIp } from '@/lib/api/rate-limit';
 import { fetchWithTimeout } from '@/lib/api/fetch-timeout';
 import { prisma } from '@/lib/db/prisma';
-import { checkRateLimit } from '@/lib/rate-limit';
+import { checkDatabaseRateLimits, checkRateLimit } from '@/lib/rate-limit';
 import { normalizeContactPhoneNumber } from './contact-profile';
 import { lockActiveProfileUser } from './profile-account';
 import { changeInterval, maskPhone, openPhone, phoneDigest, retentionDeadline, sealPhone, verifiedContact } from './phone-verification';
@@ -53,19 +53,32 @@ function checkPurpose(session: AuthSession, user: User, prior: string | null, ne
   }
 }
 
-async function limit(request: Request, session: AuthSession, action: 'send' | 'verify', phone?: string) {
-  // Only honor a configured trusted proxy chain. Otherwise share a conservative bucket.
-  const hops = Number(process.env.SMARTSTORE_OTP_TRUSTED_PROXY_HOPS);
-  const forwarded = request.headers.get('x-forwarded-for')?.split(',') ?? [];
-  const candidate = Number.isInteger(hops) && hops > 0 ? forwarded.at(-hops)?.trim() : '';
-  const ip = candidate && isIP(candidate) ? candidate : 'shared';
-  const scopes: [string, string, number][] = phone ? [['phone', phone, action === 'send' ? 4 : 10]] :
-    [['user', session.user.id, action === 'send' ? 4 : 12], ['ip', ip, action === 'send' ? 30 : 90],
-     ['provider', 'all', action === 'send' ? 200 : 600]];
+const hour = 3_600_000;
+const riyadhOffset = 3 * hour;
+
+async function limitSend(tx: Prisma.TransactionClient, request: Request, userId: string, phoneHash: string) {
+  const hourly = (scope: string, value: string, maxRequests: number) => ({
+    namespace: 'phone_send_' + scope, clientId: phoneDigest(scope, value), maxRequests, windowMs: hour,
+  });
+  const user = hourly('user', userId, 3);
+  const phone = hourly('phone', phoneHash, 3);
+  const daily = (counter: typeof user) => ({
+    ...counter, namespace: counter.namespace + '_daily', maxRequests: 5, windowMs: 24 * hour, offsetMs: riyadhOffset,
+  });
+  const retry = await checkDatabaseRateLimits(tx, [
+    user, phone, daily(user), daily(phone),
+    hourly('ip', getTrustedOtpClientIp(request.headers), 30), hourly('provider', 'all', 200),
+  ]);
+  if (retry) throw new OtpFailure('rate_limited', 429, retry);
+}
+
+async function limitVerify(request: Request, session: AuthSession, phone?: string) {
+  const scopes: [string, string, number][] = phone ? [['phone', phone, 10]] :
+    [['user', session.user.id, 12], ['ip', getTrustedOtpClientIp(request.headers), 90], ['provider', 'all', 600]];
   for (const [scope, value, maxRequests] of scopes) {
     const retry = await checkRateLimit({
-      namespace: 'phone_' + action + '_' + scope, clientId: phoneDigest(scope, value),
-      maxRequests, windowMs: 3600_000,
+      namespace: 'phone_verify_' + scope, clientId: phoneDigest(scope, value),
+      maxRequests, windowMs: hour,
     }, true);
     if (retry) throw new OtpFailure('rate_limited', 429, retry);
   }
@@ -107,28 +120,29 @@ export async function sendPhoneOtp(request: Request, session: AuthSession, value
   const attemptId = randomBytes(32).toString('hex');
   const id = phoneDigest('attempt', attemptId);
   retentionDeadline(new Date());
-  await limit(request, session, 'send');
-  await limit(request, session, 'send', phoneHash);
   // Reserve both dimensions before contacting the provider. Its verify API binds only by phone.
-  const priorHash = await prisma.$transaction(async tx => {
+  const reservation = await prisma.$transaction(async tx => {
     const user = await active(tx, session);
     checkPurpose(session, user, user.verifiedPhoneHash, phoneHash);
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(771205, hashtext(${phoneHash}))`;
+    await limitSend(tx, request, userId, phoneHash);
     const now = new Date();
     await tx.phoneChallenge.deleteMany({ where: { expiresAt: { lte: now }, OR: [{ userId }, { phoneHash }] } });
     const busy = await tx.phoneChallenge.findFirst({ where: { OR: [{ userId }, { phoneHash }] }, select: { expiresAt: true } });
     if (busy || await tx.user.findUnique({ where: { verifiedPhoneHash: phoneHash }, select: { id: true } })) {
-      throw new OtpFailure('in_progress', 409);
+      // Keep counting repeated requests, without sending another message.
+      return null;
     }
     await tx.phoneChallenge.create({ data: {
       userId, id, sessionHash, phoneHash, sealedPhone: sealPhone(phone, id),
       priorHash: user.verifiedPhoneHash, state: 'sending', expiresAt: new Date(now.getTime() + ttl + 8000),
     } });
-    return user.verifiedPhoneHash;
+    return { priorHash: user.verifiedPhoneHash };
   });
+  if (!reservation) throw new OtpFailure('in_progress', 409);
   let sent = false;
   try {
-    sent = await provider('send', { method: 'sms', phone, template_id: priorHash ? 15 : 11 });
+    sent = await provider('send', { method: 'sms', phone, template_id: reservation.priorHash ? 15 : 11 });
   } finally {
     const result = await prisma.phoneChallenge.updateMany({
       where: { id, state: 'sending', expiresAt: { gt: new Date() } },
@@ -145,7 +159,7 @@ export async function verifyPhoneOtp(request: Request, session: AuthSession, att
   const userId = session.user.id;
   const sessionHash = phoneSessionHash(session);
   const invalid = () => new OtpFailure('invalid_code', 422);
-  await limit(request, session, 'verify');
+  await limitVerify(request, session);
   const reserved = await prisma.$transaction(async tx => {
     const user = await active(tx, session);
     const row = await tx.phoneChallenge.findUnique({ where: { id } });
@@ -160,7 +174,7 @@ export async function verifyPhoneOtp(request: Request, session: AuthSession, att
   });
   const phone = openPhone(reserved.sealedPhone, id);
   if (phoneDigest('destination', phone) !== reserved.phoneHash) throw invalid();
-  await limit(request, session, 'verify', reserved.phoneHash);
+  await limitVerify(request, session, reserved.phoneHash);
   // Never hold a transaction over a network call. Ambiguous outages leave the reservation closed.
   if (!await provider('verify', { phone, otp })) {
     const locked = reserved.failures + 1 >= maxAttempts;

@@ -197,21 +197,47 @@ use the existing PostgreSQL database for OTP counters, even when Redis is
 configured for other features. No new service or credentials are needed for
 these limits. Keep both OTP switches off until the server and migration are ready.
 
-The server checks fixed one-hour windows before calling Authentica. The limits
-count attempts, including requests that may subsequently be rejected.
+Before calling Authentica, the server enforces independent limits using the
+PostgreSQL clock. Hourly windows reset on the hour. Daily send limits reset
+at midnight in Riyadh (21:00 UTC) and apply across first verification and
+number changes. They use the existing table and cleanup worker.
 
-| Scope | Send | Verify |
-|---|---:|---:|
-| Account | 4 | 12 |
-| Destination | 4 | 10 |
-| Trusted IP | 30 | 90 |
-| Service total | 200 | 600 |
+| Scope | Sends/hour | Sends/day | Verification attempts/hour |
+| --- | ---: | ---: | ---: |
+| Account | 3 | 5 | 12 |
+| Normalized destination | 3 | 5 | 10 |
+| Trusted IP | 30 | — | 90 |
+| Service total | 200 | — | 600 |
 
-Without a verified proxy chain, requests share one conservative IP allowance.
-Set `SMARTSTORE_OTP_TRUSTED_PROXY_HOPS` only after verifying the actual ingress
-path. When the counter store is unavailable the server responds with 503.
-Exhausted limits return 429 and `Retry-After`. The existing cleanup worker
-removes expired windows. Their expiry does not depend on worker timing.
+Send counters and the challenge reservation share a transaction. If a limit
+is full, all increments for that request roll back. A 429 includes the longest
+applicable wait in `Retry-After` seconds. A busy destination or a provider
+failure can still count as an attempt. Use Authentica for actual SMS usage.
+Exhausting the send allowance does not invalidate an outstanding code.
+If PostgreSQL cannot enforce the limits the server returns 503.
+
+### OTP client address
+
+Choose one trusted source for both send and verification. Inspect the effective
+settings, including overrides in the Render secret file.
+
+- If every route into the service enforces a trusted `CF-Connecting-IP`, set
+  `SMARTSTORE_OTP_TRUST_CLOUDFLARE_IP=true` and leave
+  `SMARTSTORE_OTP_TRUSTED_PROXY_HOPS` unset. Verify that untrusted callers
+  cannot reach the origin directly or via the private network, and that
+  internal proxies or Workers cannot pass arbitrary client-supplied values.
+  [Render private traffic can bypass Cloudflare](https://render.com/articles/host-pocketbase-on-render).
+- For fixed proxy chains, leave Cloudflare trust off and set
+  `SMARTSTORE_OTP_TRUSTED_PROXY_HOPS` to the verified position of the client
+  address counted from the right of `X-Forwarded-For`. Confirm that trusted
+  proxies append or replace the expected entries on every path.
+- When neither source is verified, leave both settings at their defaults.
+  Missing, invalid or conflicting sources use the shared conservative 30/90
+  IP allowance. The presence of a header alone never enables trust.
+
+Validate with separate networks on matching staging ingress before enabling a
+source. Check that calls from the same address share a counter and distinct
+addresses do not. Do not log phone numbers, IPs, codes or raw headers.
 
 ## Shared Chat Rate Limiting
 
