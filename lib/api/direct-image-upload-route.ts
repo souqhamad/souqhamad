@@ -41,7 +41,7 @@ export async function directImageRoute(operation: () => Promise<unknown>, status
     if (error instanceof DirectImageUploadError) {
       return Response.json({ error: error.code }, { status: error.status, headers: noStoreHeaders });
     }
-    console.warn(`[direct_image_upload] failure=${error instanceof Error ? error.name : 'UnknownError'}`);
+    console.warn('[direct_image_upload] processing_failed');
     return Response.json({ error: 'image_processing_unavailable' }, { status: 503, headers: noStoreHeaders });
   }
 }

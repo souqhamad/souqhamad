@@ -3,7 +3,8 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import test from 'node:test';
 
 import { GET as startGoogle } from '@/app/api/auth/google/start/route';
-import { GET as callbackGoogle } from '@/app/api/auth/google/callback/route';
+import { GET as callbackGoogle, POST as postGoogleCallback } from '@/app/api/auth/google/callback/route';
+import { POST as postMobileHandoff } from '@/app/api/auth/mobile/callback/route';
 import { GET as readSession } from '@/app/api/auth/session/route';
 import { POST as callbackApple } from '@/app/api/auth/apple/callback/route';
 import { GET as startApple } from '@/app/api/auth/apple/start/route';
@@ -33,6 +34,79 @@ function testEnvironment(overrides: Record<string, string> = {}) {
 
 const cookiePair = (cookie: string) => cookie.split(';')[0];
 const sessionCookie = (response: Response) => response.headers.getSetCookie().find(value => value.startsWith('smartstore_session='));
+
+test('Google form-post keeps the authorization code out of the callback URL', async () => {
+  const restore = testEnvironment();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async input => String(input) === 'https://oauth2.googleapis.com/token'
+    ? Response.json({ access_token: 'synthetic-form-post-access' })
+    : Response.json({ sub: 'google-form-post-fixture', email: 'form-post@example.invalid', email_verified: true });
+  try {
+    const agreement = cookiePair(createCommissionAgreementCookie());
+    const started = await startGoogle(new Request('https://souqhamad.com/api/auth/google/start', {
+      headers: { cookie: agreement },
+    }));
+    const authorization = new URL(started.headers.get('location')!);
+    assert.equal(authorization.searchParams.get('response_mode'), 'form_post');
+    assert.match(started.headers.get('set-cookie')!, /SameSite=None/);
+    assert.match(started.headers.get('set-cookie')!, /Secure/);
+    const state = authorization.searchParams.get('state')!;
+    const callback = await postGoogleCallback(new Request('https://souqhamad.com/api/auth/google/callback', {
+      method: 'POST',
+      headers: {
+        cookie: cookiePair(started.headers.getSetCookie().find(value => value.startsWith('smartstore_oauth_state='))!),
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({ code: 'single-use-form-post-code', state }),
+    }));
+    assert.equal(callback.status, 307);
+    assert.ok(sessionCookie(callback));
+    assert.equal(new URL(callback.headers.get('location')!).search, '');
+    assert.equal(callback.headers.get('referrer-policy'), 'no-referrer');
+    assert.match(callback.headers.get('cache-control')!, /no-store/);
+  } finally { globalThis.fetch = originalFetch; restore(); }
+});
+
+test('mobile Google form-post keeps its short-lived ticket out of callback URLs', async () => {
+  const restore = testEnvironment();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async input => String(input) === 'https://oauth2.googleapis.com/token'
+    ? Response.json({ access_token: 'synthetic-mobile-form-post-access' })
+    : Response.json({ sub: 'mobile-form-post-fixture', email: 'mobile-form-post@example.invalid', email_verified: true });
+  try {
+    const state = createMobileAuthState();
+    const stateCookie = cookiePair(createOauthStateCookie(state, { sameSite: 'None', secure: true }));
+    const googleCallbackRequest = new Request('https://souqhamad.com/api/auth/google/callback', {
+      method: 'POST',
+      headers: { cookie: stateCookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ code: 'single-use-mobile-form-post-code', state }),
+    });
+    const googleCallback = await postGoogleCallback(googleCallbackRequest);
+    assert.equal(googleCallback.status, 200);
+    assert.equal(new URL(googleCallbackRequest.url).search, '');
+    assert.equal(googleCallback.headers.get('referrer-policy'), 'no-referrer');
+    assert.match(googleCallback.headers.get('cache-control')!, /no-store/);
+    assert.match(googleCallback.headers.get('set-cookie')!, /Max-Age=0/);
+    const bridgeHtml = await googleCallback.text();
+    const ticket = bridgeHtml.match(/name="ticket" value="([^"]+)"/)?.[1];
+    assert.ok(ticket);
+
+    const handoffRequest = new Request('https://souqhamad.com/api/auth/mobile/callback', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        'user-agent': 'Mozilla/5.0 (Linux; Android 14) SouqHamadCapacitor',
+      },
+      body: new URLSearchParams({ ticket }),
+    });
+    const handoff = await postMobileHandoff(handoffRequest);
+    assert.equal(handoff.status, 200);
+    assert.equal(new URL(handoffRequest.url).search, '');
+    assert.match(await handoff.text(), /intent:\/\/auth\?ticket=/);
+    assert.match(handoff.headers.get('referrer-policy')!, /no-referrer/);
+    assert.match(handoff.headers.get('cache-control')!, /no-store/);
+  } finally { globalThis.fetch = originalFetch; restore(); }
+});
 
 test('browser OAuth state requires its matching signed browser cookie', () => {
   const state = createOauthState();
@@ -111,7 +185,7 @@ test('Google browser callback exchanges a code once across overlapping and repea
     assert.equal(new URL(initial.headers.get('location')!).pathname, '/admin/users');
     const replay = await callbackGoogle(request());
     assert.equal(sessionCookie(replay), undefined);
-    assert.equal(replay.headers.get('cache-control'), 'no-store');
+    assert.match(replay.headers.get('cache-control')!, /no-store/);
     assert.deepEqual(replay.headers.getSetCookie(), []);
     const destination = new URL(replay.headers.get('location')!);
     assert.equal(destination.origin, 'https://souqhamad.com');

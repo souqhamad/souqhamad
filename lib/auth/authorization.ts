@@ -68,9 +68,8 @@ export async function getVerifiedRoleForSession(
     }
 
     return isPlatformOwner(session) ? 'owner' : normalizeStoredRole(user.role);
-  } catch (error) {
-    const errorName = error instanceof Error ? error.name : 'UnknownError';
-    console.warn(`[authorization] role_lookup_failed=${errorName}`);
+  } catch {
+    console.warn('[authorization] role_lookup_failed');
     return null;
   }
 }

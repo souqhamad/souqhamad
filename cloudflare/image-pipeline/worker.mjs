@@ -356,10 +356,12 @@ export async function runScheduledCleanup(env, dependencies = {}) {
     const origin = validateConfiguration(env);
     const result = await serverCall(fetcher, origin, env, "/api/internal/image-uploads/cleanup", {}, CLEANUP_TIMEOUT_MS);
     if (!Number.isSafeInteger(result?.cleaned) || result.cleaned < 0 ||
-      !Number.isSafeInteger(result?.incomplete) || result.incomplete < 0) {
+      !Number.isSafeInteger(result?.incomplete) || result.incomplete < 0 ||
+      (result.maintenanceIncomplete !== undefined && typeof result.maintenanceIncomplete !== "boolean")) {
       throw new PipelineError("server_cleanup_invalid");
     }
     if (result.incomplete) throw new PipelineError("server_cleanup_incomplete");
+    if (result.maintenanceIncomplete) throw new PipelineError("server_maintenance_incomplete");
     return result;
   } catch (error) {
     const code = error instanceof PipelineError ? error.code : "server_cleanup_unavailable";

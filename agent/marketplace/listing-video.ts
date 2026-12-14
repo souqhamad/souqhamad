@@ -274,7 +274,7 @@ export async function reviewListingVideo(id: string, session: AuthSession, appro
   return listingId;
 }
 
-export async function cleanupListingVideos(listingId?: string) {
+export async function cleanupListingVideos(listingId?: string, onCleanupFailure?: () => void) {
   const config = getVideoStorage();
   if (!config) return 0;
   const now = new Date();
@@ -301,13 +301,13 @@ export async function cleanupListingVideos(listingId?: string) {
     if (video.status !== 'approved') {
       if (video.status === 'retired' && await prisma.evidenceAsset.findFirst({
         where: { sourceUrl: videoKey(video), status: { not: 'stored' } }, select: { id: true },
-      })) return false;
+      })) return 'deferred';
       const urls = [videoKey(video), posterKey(video)].map(key => buildPublicUrl(config.destination, key));
       if (!await deleteListingObject({ imageId: video.id, urls, deadline, requireCachePurge: Boolean(process.env.CLOUDFLARE_ZONE_ID && process.env.CLOUDFLARE_API_TOKEN) }))
         return false;
     }
     // The original signed PUT can outlive a cancellation. Wait for it to expire.
-    if (video.expiresAt > now) return false;
+    if (video.expiresAt > now) return 'deferred';
     const { uploadUrl, headers } = createPresignedRequest({ method: 'DELETE', key: intakeKey(video.id), config: config.intake, expiresSeconds: 60 });
     const response = await fetch(uploadUrl, { method: 'DELETE', headers, redirect: 'error', signal: AbortSignal.timeout(storageTimeoutMs) });
     if (!response.ok && response.status !== 404) return false;
@@ -315,5 +315,7 @@ export async function cleanupListingVideos(listingId?: string) {
     else await prisma.listingVideo.updateMany({ where: { id: video.id, status: video.status }, data: { cleanedAt: now } });
     return true;
   }));
-  return cleanup.filter(result => result.status === 'fulfilled' && result.value).length;
+  // Evidence holds and unexpired transfers are intentional deferrals, not storage errors.
+  if (cleanup.some(result => result.status === 'rejected' || result.value === false)) onCleanupFailure?.();
+  return cleanup.filter(result => result.status === 'fulfilled' && result.value === true).length;
 }

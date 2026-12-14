@@ -203,8 +203,7 @@ async function handleAppleCallback(request: Request) {
       });
     }
 
-    const errorName = error instanceof Error ? error.name : 'UnknownError';
-    console.error(`[apple_auth] registration_failed=${errorName}`);
+    console.error('[apple_auth] registration_failed');
 
     return new Response('Apple registration could not be completed.', {
       status: 502,

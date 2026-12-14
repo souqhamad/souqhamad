@@ -84,8 +84,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const errorName = error instanceof Error ? error.name : 'UnknownError';
-    console.error(`[google_native_auth] registration_failed=${errorName}`);
+    console.error('[google_native_auth] registration_failed');
 
     return Response.json(
       { error: 'google_registration_failed' },

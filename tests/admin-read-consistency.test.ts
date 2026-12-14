@@ -6,7 +6,7 @@ import { GET as getAuditLog } from '@/app/api/admin/audit-log/route';
 import { GET as getCommissions } from '@/app/api/admin/commissions/route';
 import { GET as getUsers } from '@/app/api/admin/users/route';
 import { GET as getReports } from '@/app/api/admin/moderation/route';
-import { contactSearchHeaders } from '@/lib/admin/contact-search';
+import { contactSearchHeaders, readContactSearch } from '@/lib/admin/contact-search';
 import { adminListingStatusOptions } from '@/lib/admin/listing-status';
 import { ListingStatus } from '@prisma/client';
 import { createSignedSession } from '@/lib/auth/session';
@@ -61,6 +61,27 @@ test('normalizing phone filters preserves text, IDs, operator scope and paginati
     'X-Admin-Contact-Search-targetUserId': '+966500000082',
   });
   assert.deepEqual(Object.fromEntries(params), { query: 'سيارة', listingId: 'listing-3', page: '2' });
+});
+
+test('email filters use encoded headers across every protected admin search field', () => {
+  for (const [section, field] of Object.entries({
+    users: 'userId', listings: 'seller', commissions: 'sellerId',
+    moderation: 'reporterId', 'audit-log': 'admin',
+  }) as Array<['users' | 'listings' | 'commissions' | 'moderation' | 'audit-log', string]>){
+    for (const selectedField of ['query', field]) {
+    const params = new URLSearchParams({ [selectedField]: 'customer+tag@sample.example', page: '2' });
+    const headers = contactSearchHeaders(section, params);
+    assert.deepEqual(Object.fromEntries(params), { page: '2' }, section);
+    const expectedHeader = selectedField === 'query'
+      ? 'X-Admin-Email-Search' : 'X-Admin-Email-Search-' + field;
+    assert.equal(headers[expectedHeader], 'customer%2Btag%40sample.example', section);
+    const request = new Request('https://example.test/api/admin/search?page=2', { headers });
+    const restored = new URLSearchParams('page=2');
+    const search = readContactSearch(section, request, restored);
+    assert.deepEqual(search, {}, section);
+    assert.equal(restored.get(selectedField), 'customer+tag@sample.example', section);
+    }
+  }
 });
 
 test('admin listing pages return exactly their limit without repeating the lookahead record', async t => {

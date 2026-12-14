@@ -1,4 +1,6 @@
 import { createMobileAuthCallbackUrl } from '@/lib/auth/mobile-oauth';
+import { noStoreHeaders } from '@/lib/api/no-store';
+import { rejectOversizedRequest } from '@/lib/api/request-size';
 
 function escapeHtml(value: string) {
   return value
@@ -14,7 +16,15 @@ export async function GET(request: Request) {
   const ticket = url.searchParams.get('ticket');
 
   if (!ticket) {
-    return new Response('Missing mobile sign-in ticket.', { status: 400 });
+    return new Response('Missing mobile sign-in ticket.', { status: 400, headers: noStoreHeaders });
+  }
+
+  return renderMobileHandoff(request, ticket);
+}
+
+async function renderMobileHandoff(request: Request, ticket: string) {
+  if (ticket.length > 8192) {
+    return new Response('Invalid mobile sign-in ticket.', { status: 400, headers: noStoreHeaders });
   }
 
   const callbackUrl = createMobileAuthCallbackUrl(ticket).toString();
@@ -63,4 +73,24 @@ export async function GET(request: Request) {
       },
     },
   );
+}
+
+export async function POST(request: Request) {
+  if (!/^application\/x-www-form-urlencoded(?:;|$)/i.test(request.headers.get('content-type') ?? '')) {
+    return new Response('Invalid mobile sign-in handoff.', { status: 400, headers: noStoreHeaders });
+  }
+  const oversized = await rejectOversizedRequest(request, 16 * 1024);
+  if (oversized) return oversized;
+
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return new Response('Invalid mobile sign-in handoff.', { status: 400, headers: noStoreHeaders });
+  }
+  const ticket = form.get('ticket');
+  if (typeof ticket !== 'string' || !ticket) {
+    return new Response('Missing mobile sign-in ticket.', { status: 400, headers: noStoreHeaders });
+  }
+  return renderMobileHandoff(request, ticket);
 }

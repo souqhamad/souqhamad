@@ -532,12 +532,14 @@ test("remaining cleanup backlog is reported as progress, not a deletion failure"
   assert.deepEqual(f.logs, []);
 });
 
-for (const failure of ["http", "malformed", "oversized", "incomplete", "network"]) {
+for (const failure of ["http", "malformed", "oversized", "incomplete", "partial", "bad_status", "network"]) {
   test(`scheduled cleanup reports ${failure} failure instead of silently claiming success`, async () => {
     const f = await fixture();
     f.effects.fetch = async () => {
       if (failure === "http") return new Response(null, { status: 503 });
       if (failure === "malformed") return Response.json({ arbitrary: true });
+      if (failure === "partial") return Response.json({ cleaned: 0, incomplete: 0, maintenanceIncomplete: true });
+      if (failure === "bad_status") return Response.json({ cleaned: 0, incomplete: 0, maintenanceIncomplete: "false" });
       if (failure === "oversized") return new Response("x".repeat(64 * 1024 + 1));
       if (failure === "network") throw new TypeError("Connection failed");
       return Response.json({ cleaned: 1, incomplete: 1 });

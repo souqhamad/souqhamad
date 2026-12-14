@@ -91,7 +91,7 @@ export function withEvidenceProtection<T extends unknown[]>(handler: (...args: T
   };
 }
 
-export async function copyEvidenceAssets(sourceType: EvidenceSource, sourceId: string) {
+export async function copyEvidenceAssets(sourceType: EvidenceSource, sourceId: string, onCopyFailure?: () => void) {
   if (!evidenceEnabled()) return;
   const evidenceCase = await prisma.evidenceCase.findUnique({ where: { sourceType_sourceId: { sourceType, sourceId } } });
   if (!evidenceCase || ['disposed', 'disposing'].includes(evidenceCase.status)) return;
@@ -125,6 +125,7 @@ export async function copyEvidenceAssets(sourceType: EvidenceSource, sourceId: s
         await tx.evidenceAsset.updateMany({ where: { id: asset.id, status: 'copying' }, data: { status: 'stored', sha256: hash, byteLength: data.length, mediaType, lastError: null } });
       });
     } catch (error) {
+      onCopyFailure?.();
       const code = error instanceof Error && /^[a-z_]+$/.test(error.message) ? error.message : 'evidence_copy_failed';
       await prisma.$transaction(async tx => {
         await lockEvidenceWrites(tx);
@@ -141,7 +142,7 @@ export async function copyEvidenceAssets(sourceType: EvidenceSource, sourceId: s
   });
 }
 
-export async function retryPendingEvidence() {
+export async function retryPendingEvidence(onCopyFailure?: () => void) {
   if (!evidenceEnabled()) return;
   const pending = await prisma.evidenceAsset.findFirst({
     where: { OR: [{ status: 'pending' }, { status: 'failed', attempts: { lt: 5 } },
@@ -150,7 +151,7 @@ export async function retryPendingEvidence() {
     select: { evidenceCase: { select: { sourceId: true, sourceType: true } } },
   });
   if (pending && (pending.evidenceCase.sourceType === 'Report' || pending.evidenceCase.sourceType === 'UserReport'))
-    await copyEvidenceAssets(pending.evidenceCase.sourceType, pending.evidenceCase.sourceId);
+    await copyEvidenceAssets(pending.evidenceCase.sourceType, pending.evidenceCase.sourceId, onCopyFailure);
 }
 
 export function scheduleEvidenceCopy(sourceType: EvidenceSource, sourceId: string) {
