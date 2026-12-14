@@ -57,7 +57,7 @@ export function ListingSafetyActions({
     }).then(async (response) => {
       if (!response.ok) return;
       const payload = await response.json() as { isReported?: boolean };
-      if (!cancelled && payload.isReported) setReportedFor(reportIdentity);
+      if (!cancelled) setReportedFor(payload.isReported ? reportIdentity : null);
     }).catch(() => {}).finally(() => {
       if (!cancelled) setReportStateLoadedFor(reportIdentity);
     });
@@ -202,13 +202,13 @@ export function ListingSafetyActions({
         return;
       }
 
-      if (!response.ok) {
-        setNotice('تعذر إرسال البلاغ الآن.');
+      const payload = await response.json() as { status?: string; error?: string };
+      if (response.status === 409 && payload.error === 'already_reported') {
+        setReportedFor(reportIdentity);
+        setNotice('لديك بلاغ مفتوح على هذا الإعلان.');
         return;
       }
-
-      const payload = await response.json() as { status?: string };
-      if (payload.status !== 'reported') {
+      if (!response.ok || payload.status !== 'reported') {
         setNotice('تعذر إرسال البلاغ الآن.');
         return;
       }

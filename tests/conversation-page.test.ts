@@ -56,7 +56,7 @@ test('conversation deletion is enforced by the server route', () => {
   assert.match(route, /deleteConversationForUser/);
   assert.match(route, /conversation_not_found/);
   assert.match(repository, /type: 'conversation_hidden'/);
-  assert.match(repository, /prisma\.conversationMessage\.upsert/);
+  assert.match(repository, /deletionRestricted\(tx, conversation\)[\s\S]*tx\.conversationMessage\.upsert/);
   assert.doesNotMatch(repository, /prisma\.conversation\.delete\(/);
   assert.match(repository, /userIds: \[userId\]/);
 });
@@ -79,7 +79,7 @@ test('conversation message deletion contracts survive web UI retirement', () => 
   assert.match(repository, /deletedFor/);
   assert.match(repository, /deletedForEveryone/);
   assert.match(repository, /UPDATE "ConversationMessage" AS message[\s\S]*"body" = CASE WHEN \$\{deleteEveryone\} THEN 'message_deleted' ELSE message\."body" END,[\s\S]*"type" = CASE WHEN \$\{deleteEveryone\} THEN 'message_deleted' ELSE message\."type" END/);
-  assert.match(repository, /mergeConversationMessageMetadata\(message\.id, userId, 'deletedForEveryone',[\s\S]*by: userId,[\s\S]*at: deletedAt,[\s\S]*\}, true\)/);
+  assert.match(repository, /mergeConversationMessageMetadata\(message\.id, userId, 'deletedForEveryone',[\s\S]*by: userId,[\s\S]*at: deletedAt,[\s\S]*\}, true, tx\)/);
   assert.match(memoryStore, /deleteConversationMessageForUser/);
   assert.match(types, /'message_deleted'/);
 });

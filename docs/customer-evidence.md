@@ -2,12 +2,16 @@
 
 ## Scope and compatibility
 
-The database-backed marketplace keeps its existing routes, report actions and
-customer editing flows. Report insertion atomically creates a separate evidence
-case in PostgreSQL. This includes direct account reports, which may have no
-listing or conversation. The file-backed development/fixture store keeps its
-existing behavior; it is not a production evidence archive. The native wrapper
-is unchanged.
+Customers can report a listing or a conversation. Each new report creates an evidence case in the same PostgreSQL transaction. The former profile endpoint returns HTTP 410 to authorized older clients without creating a report. Staff can still review existing profile reports under the existing retention rules. The development file store does not archive production evidence.
+
+A customer may have one open report per listing and one per conversation.
+Only that customer sees the open state. Recording a review that leaves a
+report open keeps the button disabled. A final decision permits a new report.
+
+An administrative restriction applies to both participants across their
+conversations. Neither may hide a thread or delete messages for themselves
+or everyone while the restriction is active. Customer blocks and simply
+opening a report leave the existing deletion rules in place.
 
 Cases contain the listing, its current images, the reporting customer's related
 conversation(s), all surviving messages at capture time, necessary participant
@@ -20,7 +24,7 @@ represented as the original state at the historical report time.
 
 ### Participant status at capture
 
-New listing, conversation and profile reports retain the account creation time,
+New listing and conversation reports retain the account creation time,
 account state and contact verification status and date for both parties. The
 server checks the current contact using the same verifier as the phone gate.
 The insert transaction passes only the outcome and the participant row version

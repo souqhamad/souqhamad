@@ -15,7 +15,7 @@ import { acknowledgeReportNotification, listReportNotifications } from '@/lib/ad
 import { processImageObjectCleanup } from '@/agent/marketplace/image-object-cleanup';
 import { mergeAppleAuthorization } from '@/lib/auth/apple-authorization';
 import { phoneDigest } from '@/lib/auth/phone-verification';
-import { reportListing, reportConversationUser, reportUserDirect } from '@/agent/marketplace/repository';
+import { reportListing, reportConversationUser } from '@/agent/marketplace/repository';
 import { sectionKeys } from '@/lib/admin/evidence-print';
 
 const enabled = process.env.SMARTSTORE_DB_INTEGRATION === '1' && Boolean(process.env.DATABASE_URL);
@@ -91,10 +91,10 @@ test('report paths freeze both parties, verify the actual contact and never expo
     await prisma.user.update({ where: { id: f.seller.id }, data: { phoneNumber: '+966500000001' } });
     const listingReport = await reportListing(f.listing.id, f.buyer.id, 'fraud');
     const chatReport = await reportConversationUser(f.conversation.id, f.buyer.id, { reason: 'conversation_report' });
-    const profileReport = await reportUserDirect(f.seller.id, f.buyer.id, { reason: 'profile_report' });
-    assert.ok(listingReport.report && chatReport.report && profileReport.report);
+    assert.ok(listingReport.report && chatReport.report);
     const cases = await prisma.evidenceCase.findMany({ where: { participantIds: { has: f.buyer.id } } });
-    assert.equal(cases.length, 3);
+    assert.equal(cases.length, 2);
+    assert.deepEqual(new Set(cases.map(row => row.sourceId)), new Set([listingReport.report.id, chatReport.report.id]));
     await prisma.user.update({ where: { id: f.buyer.id }, data: { phoneNumber: '+966500000002' } });
     await prisma.user.update({ where: { id: f.seller.id }, data: { deletedAt: new Date(), closedBy: 'admin' } });
     for (const evidence of cases) {
@@ -173,6 +173,7 @@ test('official print requests enforce access and scope, return all pages and aud
     assert.doesNotMatch(JSON.stringify(chatOnly), /966500000003|evidence-buyer-|evidence-seller-/);
     await prisma.evidenceCase.update({ where: { id: caseId }, data: { captureStatus: 'incomplete' } });
     assert.equal((await prepare())?.status, 409);
+    // Historical profile reports must remain accessible after retiring their creation endpoint.
     const profile = await prisma.userReport.create({ data: { reporterId: f.buyer.id, targetUserId: f.seller.id, reason: 'profile_report' } });
     const profilePacket = await (await actOnCaseEvidence('UserReport', profile.id, session, request))!.json();
     assert.equal(profilePacket.kind, 'بلاغ حساب');

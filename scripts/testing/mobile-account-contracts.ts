@@ -241,13 +241,6 @@ export const mobileAccountContracts = [
     remainingChecks: ['The mapped PostgreSQL scenario proves profile preservation during rating, not HTTP response/aggregate correctness; review direct rating GET/POST success, range validation and self-rating cases.'],
   },
   {
-    id: 'seller.report', label: 'Report a seller from the seller screen',
-    endpoints: ['POST /api/marketplace/users/[userId]/reports'], mobileFiles: ['src/features/seller/screens.tsx'],
-    serverEffects: ['Create the signed customer report for the selected target seller and retain report/evidence policy.'],
-    scenarios: [protectedAccess],
-    remainingChecks: ['No reviewed successful seller-report HTTP scenario mapped yet; conversation-user reports and listing reports exercise different entry paths. Review valid reason, own-account target, repetition and evidence result.'],
-  },
-  {
     id: 'account.follow-list', label: 'List followed sellers, followers and similar-listing subscriptions',
     endpoints: ['GET /api/marketplace/me/follows'], mobileFiles: ['src/features/account/screens.tsx'],
     serverEffects: ['Read relation lists and counts belonging to the signed account.'],

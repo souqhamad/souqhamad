@@ -132,7 +132,7 @@ SmartStoreAI/
 | تفاصيل الإعلان | صور معتمدة ومعرض ووصف ومواصفات وسعر ومعلن ومفضلة وبلاغ وتواصل؛ قائمة المشابه وزر متابعة المشابه هدف مطابقة لم ينفذ في هذه الشاشة بعد |
 | إنشاء الإعلان | اختيار النموذج اليدوي أو حمد، تحديد الفئة والخصائص، رفع الصور، الحفظ والمعاينة والنشر الصريح |
 | إعلاناتي | المسودات والحالات، التعديل، الصورة الرئيسية، إزالة الصور، النشر والإيقاف والبيع والحذف |
-| المعلن | الملف والإعلانات المنشورة والتقييم والمتابعة والإبلاغ |
+| المعلن | الملف والإعلانات المنشورة والتقييم والمتابعة |
 | المحادثات | القائمة، التفاصيل والرسائل وحالات التسليم والقراءة، مشاركة الرقم، الحظر وفكه، البلاغ، الحذف |
 | المفضلة والمتابعة | عناصر الحساب وحالتها عند بيع الإعلان أو إزالته |
 | الحساب | الاسم والرقم والصورة والجلسة وحذف الحساب والسياسات؛ الثيم الحالي فاتح، ولا توجد شاشة تفضيلات عامة مستقلة |
@@ -163,18 +163,17 @@ SmartStoreAI/
 | اقتراح الفئة | `POST /api/marketplace/listing-category` | اقتراح من العنوان؛ ليس كتالوج الفئات |
 | المفضلة | `GET/POST /api/marketplace/listings/{id}/favorite` | POST الحالي تبديل؛ لا يُكرر آليًا بمفتاح جديد |
 | قائمتي المفضلة | `GET /api/marketplace/me/favorites` | favorites وpagination |
-| بلاغ إعلان | `GET/POST /api/marketplace/listings/{id}/reports` | لا يفترض العميل أن GET متاح لكل دور؛ ينقل الحراس الحالية |
+| بلاغ إعلان | `GET/POST /api/marketplace/listings/{id}/reports` | يعرض isReported حالة البلاغ المفتوح للحساب الحالي على الإعلان ويعطّل تكرار البلاغ حتى إغلاقه |
 | متابعة مشابه | `GET/POST /api/marketplace/listings/{id}/similar-follow` | متابعة إعلانات جديدة مشابهة؛ ليس API لقائمة المشابه |
 | ملف المعلن | `GET /api/marketplace/users/{id}/profile` | يعيد seller مع إعلاناته؛ يحذف رقم الهاتف من الاستجابة |
 | متابعة المعلن | `GET/POST /api/marketplace/users/{id}/follow` | حالة/تبديل متابعة |
 | التقييم | `GET/POST /api/marketplace/users/{id}/ratings` | يتطلب حسابًا؛ POST مع rating:1..5 وcomment اختياري |
-| بلاغ مستخدم | `POST /api/marketplace/users/{id}/reports` | يظل التحقق من المستخدم والمحتوى على السيرفر |
 | المتابعة | `GET /api/marketplace/me/follows` | بيانات متابعة الحساب |
 | بدء محادثة | `POST /api/marketplace/conversations` | listingId |
-| قائمة محادثاتي | `GET /api/marketplace/me/conversations` | الافتراضي 20 والحد 48؛ يحدّث التسليم |
-| تفاصيل محادثة | `GET /api/marketplace/conversations/{id}` | conversation وblockStatus؛ يحدّث التسليم والقراءة |
+| قائمة محادثاتي | `GET /api/marketplace/me/conversations` | الافتراضي 20 والحد 48. يحدّث التسليم ويعيد deletionRestricted لكل محادثة |
+| تفاصيل محادثة | `GET /api/marketplace/conversations/{id}` | conversation وblockStatus وisReported للحساب الحالي. يحدّث التسليم والقراءة |
 | رسالة/إجراء | `POST /api/marketplace/conversations/{id}` | body حتى 1000 حرف، أو share_contact/report_user/block_user/unblock_user/delete_message |
-| حذف محادثة | `DELETE /api/marketplace/conversations/{id}` | حذف وفق سياسة المستخدم الحالية |
+| حذف محادثة | `DELETE /api/marketplace/conversations/{id}` | إخفاء لدى المستخدم. يمنع التقييد الإداري الإخفاء وحذف الرسائل للطرفين برمز conversation_deletion_restricted |
 | الإشعارات | `GET/PATCH/DELETE /api/notifications` | إشعارات المتابعة الحالية، وليست سجلًا عامًا لكل push |
 | العمولات | `GET /api/marketplace/me/commissions` | سجلات الحساب مع pagination |
 | قيمة البيع | `PATCH /api/marketplace/commissions/{id}` | productValue موجب؛ قد يعيد commission_locked |
@@ -348,7 +347,7 @@ event-bus الحالي يحتفظ بـ2000 حدث داخل ذاكرة process، 
 | المملوك والتواصل | `app/api/marketplace/me/listings/[listingId]/route.ts`؛ `app/api/marketplace/listings/[listingId]/contact/route.ts` |
 | كتالوج وسياسات ملفات | `lib/marketplace/categories.ts` و`category-options.ts` و`car-models.ts` و`cities.ts`؛ `lib/platform/policies.ts` |
 | رسالة المنصة من DB | `lib/site-message.ts:14` |
-| القراءة عند جلب المحادثة | `app/api/marketplace/conversations/[conversationId]/route.ts:64` |
+| القراءة عند جلب المحادثة | `app/api/marketplace/conversations/[conversationId]/route.ts:72` |
 | SSE وذاكرة الأحداث | `app/api/realtime/stream/route.ts:44`؛ `lib/realtime/event-bus.ts:15` |
 | Push أصلي | `app/api/mobile/push/register/route.ts:17`؛ `lib/push/native-push.ts:347` |
 | حمد وفحص الإجابة | `app/api/chat/route.ts:692` و`:750` و`:989` و`:1233` |

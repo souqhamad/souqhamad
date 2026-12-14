@@ -1,5 +1,6 @@
 'use client';
 
+import { ActionConfirmDialog } from '@/components/action-confirm-dialog';
 import { AdminPageHeading } from '@/components/admin/page-heading';
 import { RecordDetails, TechnicalDetails } from '@/components/admin/record-details';
 import { useAdminRequest } from '@/components/admin/use-admin-request';
@@ -17,6 +18,7 @@ type AuditRecord = {
   action: string;
   targetType: string;
   targetId: string;
+  registrationAllowed?: boolean;
   metadata: Record<string, unknown>;
   createdAt: string;
   admin: { id: string; name: string | null; email: string } | null;
@@ -53,6 +55,70 @@ function actionTitle(record: AuditRecord) {
 
 function formatDate(value: string) {
   return new Intl.DateTimeFormat('ar-SA-u-ca-gregory', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Riyadh' }).format(new Date(value));
+}
+
+function RegistrationDecision({ record, verifyAdminAccess }: { record: AuditRecord; verifyAdminAccess: () => Promise<boolean> }) {
+  const [allowed, setAllowed] = useState(record.registrationAllowed);
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const { begin } = useAdminRequest(true, record.id);
+  const email = record.metadata?.email;
+  const valid = reason.trim().length >= 5 && !/[\d٠-٩۰-۹]/.test(reason);
+
+  async function approve() {
+    if (!valid || busy || allowed) return;
+    const request = begin();
+    setBusy(true);
+    setError('');
+    try {
+      if (!(await verifyAdminAccess()) || !request.isCurrent()) return;
+      const response = await fetch(`/api/admin/users/${encodeURIComponent(record.targetId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ allowReregistration: record.id, reason: reason.trim() }),
+        signal: request.signal,
+      });
+      const result = await response.json();
+      if (!request.isCurrent()) return;
+      if (!response.ok || !result?.registrationAllowed) {
+        setError(result?.message || 'تعذر السماح بإعادة التسجيل. تحقق من الصلاحيات وحدّث السجل.');
+        return;
+      }
+      setAllowed(true);
+      setReason('');
+      setOpen(false);
+    } catch {
+      if (request.isCurrent()) setError('تعذر تأكيد النتيجة. حدّث السجل قبل المحاولة مجددًا.');
+    } finally {
+      if (request.isCurrent()) setBusy(false);
+    }
+  }
+
+  if (typeof email !== 'string' || !email) return null;
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
+      <bdi dir="ltr" className="break-all">{email}</bdi>
+      {allowed ? <span role="status" className="text-primary">تم السماح بإعادة التسجيل</span> : (
+        <Button variant="outline" type="button" onClick={() => setOpen(true)}>السماح بإعادة التسجيل</Button>
+      )}
+      <ActionConfirmDialog
+        open={open} title="السماح بإعادة التسجيل" confirmLabel="السماح بالتسجيل"
+        description={`سيتمكن صاحب الحساب المحذوف ${email} من التسجيل بحساب جديد يتطلب توثيق الجوال. لن تُستعاد بياناته السابقة أو صلاحياته، ولن يتغير ارتباط أي رقم بحساب آخر.`}
+        confirmDisabled={!valid || busy} loading={busy} loadingText="جارٍ الحفظ…"
+        onConfirm={() => void approve()}
+        onCancel={() => { if (!busy) { setOpen(false); setReason(''); setError(''); } }}
+      >
+        <label>سبب الإجراء (خمسة أحرف على الأقل دون أرقام)
+          <input className="w-full rounded-md border bg-background p-2" maxLength={200} value={reason}
+            disabled={busy} onChange={event => setReason(event.target.value)} />
+        </label>
+        {reason && !valid && <span className="text-destructive" role="alert">اكتب خمسة أحرف على الأقل دون أرقام.</span>}
+        {error && <p role="alert" className="text-destructive">{error}</p>}
+      </ActionConfirmDialog>
+    </div>
+  );
 }
 
 export default function AdminAuditLogPage() {
@@ -116,7 +182,7 @@ export default function AdminAuditLogPage() {
 
         <RecordFilters label="تصفية سجل الإدارة" values={filters ?? {}} onApply={next => { setPage(1); setFilters(next); }}
           primary={[
-            { name: 'query', label: 'معرف أو نوع الكيان', type: 'search' },
+            { name: 'query', label: 'المعرّف أو النوع أو بريد الحساب المحذوف', type: 'search' },
             { name: 'admin', label: 'المشرف: اسم أو بريد' },
             { name: 'action', label: 'نوع العملية', options: { '': 'كل العمليات',
               ...Object.fromEntries(Object.entries(accountActions).map(([key, value]) => ['account:' + key, value])), ...actionLabels } },
@@ -158,6 +224,9 @@ export default function AdminAuditLogPage() {
                   <p className="mt-1 min-h-4 text-xs text-muted-foreground">{entityLabels[record.targetType] ?? record.targetType}</p>
                   <TechnicalDetails title="معرّف السجل" value={{ targetId: record.targetId, targetType: record.targetType }} />
                   <p className="mt-2 min-h-4 text-xs">{accountAction(record.action, record.metadata) === 'self' ? 'العميل نفسه' : record.admin?.name || record.admin?.email || 'المنفّذ غير متوفر'}</p>
+                  {record.targetType === 'user' && accountAction(record.action, record.metadata) === 'permanent' && (
+                    <RegistrationDecision record={record} verifyAdminAccess={verifyAdminAccess} />
+                  )}
                   {Object.keys(record.metadata ?? {}).length > 0 && (
                     <details className="mt-3 min-h-4 text-xs">
                       <summary className="cursor-pointer text-primary">عرض التفاصيل</summary>

@@ -144,10 +144,10 @@ test('migration adds only the required activity, audit and site message storage'
 test('existing report creation and resolution continue to use open status in database workflows', async () => {
   const repository = await source('agent/marketplace/repository.ts');
   const listingReportRoute = await source('app/api/marketplace/listings/[listingId]/reports/route.ts');
-  const conversationReportRoute = await source('app/api/marketplace/users/[userId]/reports/route.ts');
+  const conversationReportRoute = await source('app/api/marketplace/conversations/[conversationId]/route.ts');
 
   assert.match(listingReportRoute, /reportListing/);
-  assert.match(conversationReportRoute, /reportUserDirect/);
+  assert.match(conversationReportRoute, /reportConversationUser/);
   assert.match(repository, /status: UserReportStatus =/);
   assert.match(repository, /existing\.status !== 'open'/);
   assert.match(repository, /status === 'reviewed' \? 'review_report' : 'dismiss_report'/);

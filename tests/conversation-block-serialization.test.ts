@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { prisma } from '@/lib/db/prisma';
-import { addConversationMessage, blockConversationUser, setUserReportModerationStatus, shareSellerContact, unblockConversationUser } from '@/agent/marketplace/repository';
+import { addConversationMessage, blockConversationUser, deleteConversationForUser, deleteConversationMessageForUser, setUserReportModerationStatus, shareSellerContact, unblockConversationUser } from '@/agent/marketplace/repository';
 
 function deferred() {
   let resolve!: () => void;
@@ -48,6 +48,7 @@ function fixture(t: TestContext) {
   replace(prisma.userBlock, 'findMany', async () => { const snapshot = block; await beforeBlockRead?.(); return snapshot ? [snapshot] : []; });
   replace(prisma.userBlock, 'upsert', upsertBlock);
   replace(prisma.conversationMessage, 'create', insertMessage);
+  replace(prisma.conversationMessage, 'findFirst', async () => ({ id: 'message', senderId: 'buyer', conversation: structuredClone(record) }));
   replace(prisma, '$transaction', async (work: (tx: unknown) => Promise<unknown>) => {
     const releases: Array<() => void> = [];
     let ownsPair = false;
@@ -75,6 +76,7 @@ function fixture(t: TestContext) {
       },
       userBlock: {
         findFirst: async () => { assert.ok(ownsPair); return findBlock(); },
+        findMany: async () => { assert.ok(ownsPair); return block ? [block] : []; },
         findUnique: async () => { assert.ok(ownsPair); return block; },
         upsert: async (args: Parameters<typeof upsertBlock>[0]) => { assert.ok(ownsPair); return upsertBlock(args); },
         delete: async () => { assert.ok(ownsPair); block = null; },
@@ -206,4 +208,30 @@ test('closing the conversation after preflight prevents the pending contact shar
   await entered.promise; state.record.status = 'closed'; resume.resolve();
   assert.equal((await pending).status, 'conversation_closed');
   assert.equal(state.inserted(), 0);
+});
+
+test('pending hides and both message deletion modes wait for moderation and observe its committed restriction', { timeout: 5000 }, async t => {
+  const state = fixture(t);
+  const entered = deferred();
+  const resume = deferred();
+  const restricting = setUserReportModerationStatus('report', 'restrict', undefined, async () => {
+    entered.resolve();
+    await resume.promise;
+  });
+  await entered.promise;
+  const deletions = Promise.all([
+    deleteConversationForUser('conversation', 'buyer'),
+    deleteConversationMessageForUser('conversation', 'message', 'seller', 'for_me'),
+    deleteConversationMessageForUser('conversation', 'message', 'buyer', 'for_everyone'),
+  ]);
+  try {
+    await flush();
+    assert.equal(state.keys.length, 4);
+    assert.equal(new Set(state.keys).size, 1);
+  } finally {
+    resume.resolve();
+  }
+  assert.equal((await restricting).status, 'reviewed');
+  assert.deepEqual((await deletions).map(row => row.status), Array(3).fill('deletion_restricted'));
+  assert.deepEqual(state.events, ['block']);
 });

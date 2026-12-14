@@ -59,6 +59,7 @@ const labels: Record<string, string> = {
   participants: 'الأطراف',
   commissions: 'العمولات',
   phoneUpdatedAt: 'تحديث رقم التواصل',
+  verifiedAt: 'تاريخ توثيق الرقم',
   deletedAt: 'تاريخ تعطيل الحساب',
 };
 const values: Record<string, string> = {

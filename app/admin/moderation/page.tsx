@@ -151,7 +151,7 @@ function formatListingReportReason(reason: string) {
 
 const userReportSections = [
   { kind: 'Conversation', id: 'conversation-reports', title: 'بلاغات المحادثات', empty: 'لا توجد بلاغات محادثات.' },
-  { kind: 'Profile', id: 'profile-reports', title: 'بلاغات المعلنين', empty: 'لا توجد بلاغات على المعلنين.' },
+  { kind: 'Profile', id: 'profile-reports', title: 'بلاغات المعلنين السابقة', empty: 'لا توجد بلاغات سابقة على المعلنين.' },
 ] as const;
 
 function getUserReportConfirmationMessage(action: UserReportResolution) {
@@ -1046,7 +1046,7 @@ function AdminModerationPageContent() {
             { name: 'type', label: 'نوع البلاغ', options: {
               '': 'كل الأنواع', Report: 'بلاغات الإعلانات',
               ...Object.fromEntries(userReportSections.map(section => [section.kind, section.title])),
-              ...(filters.type === 'UserReport' ? { UserReport: 'بلاغات المحادثات والمعلنين' } : {}),
+              ...(filters.type === 'UserReport' ? { UserReport: 'بلاغات المحادثات وبلاغات المعلنين السابقة' } : {}),
             } },
             { name: 'sort', label: 'الترتيب داخل كل قسم', options: { '': 'الترتيب المعتاد', newest: 'الأحدث إنشاءً', oldest: 'الأقدم إنشاءً', updated: 'آخر تحديث' } },
           ]}

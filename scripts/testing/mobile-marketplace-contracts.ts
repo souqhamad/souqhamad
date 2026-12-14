@@ -88,10 +88,12 @@ export const mobileMarketplaceContracts = [
   },
   {
     id: 'market.report-listing', label: 'Submit a listing report',
-    endpoints: [`POST ${listingEndpoint}/reports`], mobileFiles: ['src/features/marketplace/listing-screen.tsx'],
+    endpoints: [`GET ${listingEndpoint}/reports`, `POST ${listingEndpoint}/reports`], mobileFiles: ['src/features/marketplace/listing-screen.tsx'],
     serverEffects: ['Persist the signed reporter and avoid duplicate reports even when retry keys differ.'],
     scenarios: [scenario('tests/listing-report-route.test.ts', 'report endpoint persists state and deduplicates different request keys', 'node',
-      'Actual POST rejects invalid input, deduplicates four concurrent keys and GET reports state only to its own reporter.')],
+      'Actual POST rejects invalid input, deduplicates four concurrent keys and GET reports state only to its own reporter.'),
+    scenario('mobile:tests/listing-similar-screen.test.cjs', 'listing report control follows the current customer and target, including duplicate acknowledgements', 'mobile-node',
+      'The listing button follows the open report for this account and locks on duplicate acknowledgement.')],
     remainingChecks: [...nativeChecks],
   },
   {
@@ -347,7 +349,7 @@ export const mobileMarketplaceContracts = [
   {
     id: 'conversations.hide-thread', label: 'Delete a conversation from my inbox',
     endpoints: [`DELETE ${conversationEndpoint}`], mobileFiles: ['src/features/conversations/screens.tsx'],
-    serverEffects: ['Hide the conversation only from the signed deleting participant.'],
+    serverEffects: ['Hide the thread only from the signed participant unless administrative moderation forbids deletion.'],
     scenarios: [lifecycle('Actual DELETE refuses an outsider and succeeds for the buyer.'),
     store('deleting a conversation hides it only from the deleting participant',
       'Buyer read/inbox loses the thread, while seller read/inbox retains it.')],
@@ -356,7 +358,7 @@ export const mobileMarketplaceContracts = [
   {
     id: 'conversations.delete-message-for-me', label: 'Delete a conversation message for me',
     endpoints: [`POST ${conversationEndpoint}`], mobileFiles: ['src/features/conversations/screens.tsx'],
-    serverEffects: ['Apply action=delete_message mode=for_me without destroying the other participant copy.'],
+    serverEffects: ['Allow for_me only without an administrative restriction and preserve the other participant copy.'],
     scenarios: [scenario('tests/contact-share-privacy.db-integration.test.ts', 'PostgreSQL deleting a contact for me leaves it available to the other participant', 'postgres',
       'Real SQL writes deletedFor for the actor and retains recipient contact data.'),
     scenario('tests/conversation-metadata.db-integration.test.ts', 'local PostgreSQL preserves concurrent message markers and deletion authorization', 'postgres',
@@ -366,7 +368,7 @@ export const mobileMarketplaceContracts = [
   {
     id: 'conversations.delete-message-for-everyone', label: 'Delete my conversation message for everyone',
     endpoints: [`POST ${conversationEndpoint}`], mobileFiles: ['src/features/conversations/screens.tsx'],
-    serverEffects: ['Apply action=delete_message mode=for_everyone only for the sender and redact shared phone data.'],
+    serverEffects: ['Allow for_everyone only for the sender without an administrative restriction and redact shared phone data.'],
     scenarios: [scenario('tests/contact-share-privacy.db-integration.test.ts', 'PostgreSQL delete for everyone removes a newly shared number while retaining read and delivery receipts', 'postgres',
       'Real SQL removes phoneNumber, marks the message deleted and both API participant reads omit the phone.'),
     scenario('tests/contact-share-privacy.db-integration.test.ts', 'PostgreSQL only the sender can delete a shared contact for everyone', 'postgres',
@@ -405,14 +407,18 @@ export const mobileMarketplaceContracts = [
     remainingChecks: ['The mapped success does not prove a different participant cannot remove another user block; inspect existing permission cases before adding a test.', ...nativeChecks],
   },
   {
-    id: 'conversations.report-user', label: 'Report the other conversation participant',
+    id: 'conversations.report-user', label: 'Report a conversation',
     endpoints: [`POST ${conversationEndpoint}`], mobileFiles: ['src/features/conversations/screens.tsx'],
     serverEffects: ['Apply action=report_user with the signed reporter and avoid duplicate open reports.'],
     scenarios: [store('lets conversation participants report and block the other user',
       'Store report targets the actual other participant.'),
     store('prevents duplicate open conversation reports from the same reporter',
-      'The same reporter receives the existing report instead of a second open row.')],
-    remainingChecks: ['Authenticated HTTP report action validation and persisted evidence are not established by these store-only scenarios; evidence has separate integration suites.', ...nativeChecks],
+      'The same reporter receives the existing report instead of a second open row.'),
+    scenario('tests/phone-verification.db-integration.test.ts', 'report targets, self reports, duplicate submission and two-sided inbox visibility after OTP', 'postgres',
+      'Authenticated reads return each participant’s own report state. Review leaves it open and dismissal allows a new report. Administrative restrictions prevent both parties from hiding the thread or deleting messages.'),
+    scenario('mobile:tests/conversation-moderation.test.cjs', 'conversation report locks on success or duplicate, survives returning, and unlocks after closure', 'mobile-node',
+      'The conversation control reacts to both server acknowledgements and closure with local query data.')],
+    remainingChecks: [...nativeChecks],
   },
   {
     id: 'assistant.chat', label: 'Ask Hamad how to use Souq Hamad',

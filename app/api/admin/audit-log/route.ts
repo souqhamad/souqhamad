@@ -1,5 +1,5 @@
 import { containsText } from '@/lib/admin/record-queries';
-import { accountActions } from '@/lib/admin/account-status';
+import { accountAction, accountActions } from '@/lib/admin/account-status';
 import type { AdminAuditAction, Prisma } from '@prisma/client';
 
 import { noStoreHeaders } from '@/lib/api/no-store';
@@ -62,7 +62,9 @@ export async function GET(request: Request) {
   const where: Prisma.AdminAuditLogWhereInput = {
     ...(actionValue && auditActions.has(actionValue) ? { action: actionValue } : {}),
     ...(targetId ? { targetId } : {}),
-    ...(subtype === 'restore' ? {
+    ...(subtype === 'unlink' || subtype === 'allow' ? {
+      action: 'update_user', metadata: { path: ['operation'], equals: subtype === 'unlink' ? 'unlink_phone' : 'allow_reregistration' },
+    } : subtype === 'restore' ? {
       action: 'update_user', metadata: { path: ['updates', 'accountStatus'], equals: 'active' },
     } : subtype === 'self' ? {
       action: 'delete_user', metadata: { path: ['operation'], equals: 'self_user_delete' },
@@ -93,6 +95,7 @@ export async function GET(request: Request) {
           OR: [
             { targetId: containsText(query) },
             { targetType: containsText(query) },
+            { targetType: 'user', action: 'delete_user', metadata: { path: ['email'], string_contains: query.toLowerCase() } },
           ],
         }
       : {}),
@@ -117,10 +120,23 @@ export async function GET(request: Request) {
     prisma.adminAuditLog.count({ where }),
   ]);
   const hasMore = records.length > pagination.limit;
+  const visible = records.slice(0, pagination.limit);
+  const deletedIds = visible.filter(record => record.targetType === 'user' &&
+    accountAction(record.action, record.metadata as Record<string, unknown> | null) === 'permanent')
+    .map(record => record.targetId);
+  const approvals = deletedIds.length ? await prisma.adminAuditLog.findMany({
+    where: {
+      action: 'update_user', targetType: 'user', targetId: { in: deletedIds },
+      metadata: { path: ['operation'], equals: 'allow_reregistration' },
+    },
+    select: { metadata: true },
+  }) : [];
+  const approved = new Set(approvals.map(row => (row.metadata as { deletionId?: string } | null)?.deletionId));
 
   return Response.json(
     {
-      records: records.slice(0, pagination.limit).map(record => ({
+      records: visible.map(record => ({
+        ...(approved.has(record.id) ? { registrationAllowed: true } : {}),
         ...record, metadata: record.metadata == null ? record.metadata : JSON.parse(JSON.stringify(record.metadata, (key, value) =>
           key === 'phoneNumber' && typeof value === 'string' ? '••••' : value)),
       })),

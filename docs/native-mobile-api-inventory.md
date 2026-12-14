@@ -45,7 +45,7 @@
 | `/api/marketplace/commission-payment-methods` | `GET (4)` | [التنفيذ](../app/api/marketplace/commission-payment-methods/route.ts) |
 | `/api/marketplace/commissions/{commissionId}` | `PATCH (21)` | [التنفيذ](../app/api/marketplace/commissions/[commissionId]/route.ts) |
 | `/api/marketplace/conversations` | `POST (15)` | [التنفيذ](../app/api/marketplace/conversations/route.ts) |
-| `/api/marketplace/conversations/{conversationId}` | `GET (64)`، `DELETE (97)`، `POST (126)` | [التنفيذ](../app/api/marketplace/conversations/[conversationId]/route.ts) |
+| `/api/marketplace/conversations/{conversationId}` | `GET (72)`، `DELETE (107)`، `POST (141)` | [التنفيذ](../app/api/marketplace/conversations/[conversationId]/route.ts) |
 | `/api/marketplace/listing-category` | `POST (7)` | [التنفيذ](../app/api/marketplace/listing-category/route.ts) |
 | `/api/marketplace/listings` | `GET (55)`، `POST (104)` | [التنفيذ](../app/api/marketplace/listings/route.ts) |
 | `/api/marketplace/listings/{listingId}` | `GET (61)`، `PATCH (91)` | [التنفيذ](../app/api/marketplace/listings/[listingId]/route.ts) |
@@ -64,7 +64,7 @@
 | `/api/marketplace/users/{userId}/follow` | `GET (15)`، `POST (44)` | [التنفيذ](../app/api/marketplace/users/[userId]/follow/route.ts) |
 | `/api/marketplace/users/{userId}/profile` | `GET (10)` | [التنفيذ](../app/api/marketplace/users/[userId]/profile/route.ts) |
 | `/api/marketplace/users/{userId}/ratings` | `GET (22)`، `POST (51)` | [التنفيذ](../app/api/marketplace/users/[userId]/ratings/route.ts) |
-| `/api/marketplace/users/{userId}/reports` | `POST (19)` | [التنفيذ](../app/api/marketplace/users/[userId]/reports/route.ts) |
+| `/api/marketplace/users/{userId}/reports` | مسار قديم يعيد `410` بعد التحقق ولا ينشئ بلاغًا | [التنفيذ](../app/api/marketplace/users/[userId]/reports/route.ts) |
 | `/api/mobile/bootstrap` | `GET (24)` | [التنفيذ](../app/api/mobile/bootstrap/route.ts) |
 | `/api/mobile/push/register` | `POST (28)`، `DELETE (87)` | [التنفيذ](../app/api/mobile/push/register/route.ts) |
 | `/api/moderator/overview` | `GET (21)` | [التنفيذ](../app/api/moderator/overview/route.ts) |

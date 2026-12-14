@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Flag, Star, UserPlus } from 'lucide-react';
+import { Star, UserPlus } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 
 import { Button } from '@ui/button';
@@ -14,13 +14,11 @@ function createClientIdempotencyKey(scope: string) {
 
 export function SellerProfileActions({
   sellerId,
-  sellerName,
   initialFollowerCount,
   initialRatingAverage,
   initialRatingCount,
 }: {
   sellerId: string;
-  sellerName: string;
   initialFollowerCount: number;
   initialRatingAverage: number;
   initialRatingCount: number;
@@ -36,7 +34,6 @@ export function SellerProfileActions({
   const [canRate, setCanRate] = useState(true);
   const [isFollowingLoading, setIsFollowingLoading] = useState(false);
   const [isRatingLoading, setIsRatingLoading] = useState(false);
-  const [isReporting, setIsReporting] = useState(false);
   const encodedSellerId = encodeURIComponent(sellerId);
 
   useEffect(() => {
@@ -171,47 +168,6 @@ export function SellerProfileActions({
     }
   }
 
-  async function reportSeller() {
-    setIsReporting(true);
-    setNotice('');
-
-    try {
-      const response = await fetch(
-        `/api/marketplace/users/${encodedSellerId}/reports`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Idempotency-Key': createClientIdempotencyKey('seller-profile-report'),
-          },
-          body: JSON.stringify({
-            reason: 'fraud',
-            details: `بلاغ من صفحة المعلن العامة: ${sellerName}.`,
-          }),
-        },
-      );
-
-      if (response.status === 401) {
-        router.push('/api/auth/google/start');
-        return;
-      }
-
-      if (!response.ok) {
-        if (response.status === 409) {
-          setNotice('يوجد بلاغ مفتوح لهذا المعلن قيد المراجعة.');
-          return;
-        }
-
-        setNotice('تعذر إرسال البلاغ الآن.');
-        return;
-      }
-
-      setNotice('تم إرسال البلاغ للمراجعة.');
-    } finally {
-      setIsReporting(false);
-    }
-  }
-
   const noticeTone =
     notice.startsWith('تعذر') ||
     notice.startsWith('لا يمكنك') ||
@@ -236,15 +192,6 @@ export function SellerProfileActions({
         >
           <UserPlus className="size-4" />
           {isFollowing ? 'متابَع' : 'متابعة'}
-        </Button>
-        <Button
-          variant="outline"
-          className="h-8 rounded-md px-2.5 text-xs"
-          disabled={isReporting}
-          onClick={reportSeller}
-        >
-          <Flag className="size-4" />
-          {isReporting ? 'جار الإبلاغ...' : 'إبلاغ'}
         </Button>
       </div>
       <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">

@@ -15,7 +15,7 @@ import {
   hasVerifiedAdminAccess,
 } from '@/lib/auth/authorization';
 import { normalizeContactPhoneNumber } from '@/lib/auth/contact-profile';
-import { getRegistrationIdentityEmail } from '@/lib/auth/registration';
+import { getRegistrationIdentityEmail, registrationAllowedForDeletion } from '@/lib/auth/registration';
 import { getAuthSession, isConfiguredAdminEmail } from '@/lib/auth/session';
 import { prisma } from '@/lib/db/prisma';
 
@@ -27,6 +27,7 @@ const adminUserUpdateSchema = z.object({
   reason: reviewReason.optional(),
   role: z.enum(['user', 'moderator', 'admin']).optional(),
   phoneNumber: z.unknown().optional(),
+  unlinkPhone: z.string().datetime().optional(),
   accountStatus: z.literal('active').optional(),
 });
 
@@ -193,6 +194,40 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
       return Response.json({ phone: openPhone(row.sealedPhone, userId + ':' + row.verifiedAt.toISOString()) }, { headers: noStoreHeaders });
     });
   }
+  const { userId } = await context.params;
+  if (payload && typeof payload === 'object' && 'allowReregistration' in payload) {
+    const input = z.object({
+      allowReregistration: z.string().trim().min(1).max(128),
+      reason: reviewReason,
+    }).strict().safeParse(payload);
+    if (!input.success) return Response.json({ error: 'invalid_request' }, { status: 400, headers: noStoreHeaders });
+    return prisma.$transaction(async tx => {
+      // Serialize with registration and permanent removal, even once the user row is gone.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(771204, hashtext(${'user:' + userId}))`;
+      await assertStaffMutationAccess(tx, session, 'admin');
+      const deletion = await tx.adminAuditLog.findFirst({
+        where: { targetType: 'user', targetId: userId, action: 'delete_user' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: { id: true, metadata: true },
+      });
+      const meta = deletion?.metadata;
+      if (!deletion || deletion.id !== input.data.allowReregistration ||
+          !meta || typeof meta !== 'object' || Array.isArray(meta) ||
+          meta.operation !== 'admin_user_delete' || meta.mode !== 'permanent' ||
+          typeof meta.email !== 'string' || !meta.email || isConfiguredAdminEmail(meta.email) ||
+          session.user.id === userId ||
+          await tx.user.findUnique({ where: { id: userId }, select: { id: true } }) ||
+          await registrationAllowedForDeletion(tx, userId, deletion.id)) {
+        return Response.json({ error: 'decision_unavailable', message: 'هذا القرار غير متاح أو سبق السماح بالتسجيل. حدّث السجل.' },
+          { status: 409, headers: noStoreHeaders });
+      }
+      await tx.adminAuditLog.create({ data: {
+        adminId: session.user.id, action: 'update_user', targetType: 'user', targetId: userId,
+        metadata: { operation: 'allow_reregistration', deletionId: deletion.id, reason: input.data.reason },
+      } });
+      return Response.json({ registrationAllowed: true }, { headers: noStoreHeaders });
+    });
+  }
   const parsed = adminUserUpdateSchema.safeParse(payload);
 
   if (!parsed.success) {
@@ -203,6 +238,7 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
   }
 
   if (
+    parsed.data.unlinkPhone === undefined &&
     parsed.data.role === undefined &&
     !Object.hasOwn(parsed.data, 'phoneNumber') &&
     parsed.data.accountStatus === undefined
@@ -210,7 +246,6 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
     return Response.json({ error: 'empty_update' }, { status: 400 });
   }
 
-  const { userId } = await context.params;
   const existing = await prisma.user.findUnique({ where: { id: userId } });
 
   if (!existing) {
@@ -220,6 +255,9 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
     );
   }
 
+  if (parsed.data.unlinkPhone && (!parsed.data.reason || Object.keys(payload as object).some(key => key !== 'reason' && key !== 'unlinkPhone'))) {
+    return Response.json({ error: 'review_reason_required' }, { status: 400, headers: noStoreHeaders });
+  }
   if (phoneGateEnabled() && parsed.data.accountStatus && !parsed.data.reason) {
     return Response.json({ error: 'review_reason_required' }, { status: 400, headers: noStoreHeaders });
   }
@@ -290,22 +328,40 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
     await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${userId} FOR UPDATE`;
     const previous = await tx.user.findUnique({
       where: { id: userId },
-      select: { role: true, phoneNumber: true, phoneVerifiedAt: true, closedBy: true },
+      select: { role: true, email: true, phoneNumber: true, verifiedPhoneHash: true, phoneVerifiedAt: true, closedBy: true, deletedAt: true },
     });
     if (!previous) return null;
     if ((phoneValidation && (phoneGateEnabled() || previous.phoneVerifiedAt)) ||
-        (parsed.data.accountStatus && previous.closedBy === 'self')) {
+        (parsed.data.accountStatus && (!previous.deletedAt || previous.closedBy === 'self'))) {
       return Response.json({ error: 'protected_account', message: 'لا يمكن تغيير بيانات التوثيق أو استعادة حساب محذوف ذاتيًا.' },
         { status: 409, headers: noStoreHeaders });
     }
     await assertStaffMutationAccess(tx, session, 'admin');
+    const unlink = parsed.data.unlinkPhone !== undefined;
+    if (unlink) {
+      if (userId === session.user.id || isConfiguredAdminEmail(previous.email) || previous.closedBy === 'self' ||
+          !previous.phoneNumber || !previous.verifiedPhoneHash ||
+          previous.phoneVerifiedAt?.toISOString() !== parsed.data.unlinkPhone) {
+        return Response.json({ error: 'phone_state_changed', message: 'تعذّر فك الارتباط. حدّث ملف العميل وتحقق من حالة الرقم.' },
+          { status: 409, headers: noStoreHeaders });
+      }
+      // Preserve the encrypted proof and existing holds. Cancel challenges created
+      // before this decision, retaining the provider's short reservation window.
+      await tx.phoneVerification.updateMany({
+        where: { userId, retireAt: null }, data: { retireAt: retentionDeadline(now) },
+      });
+      await tx.phoneChallenge.updateMany({
+        where: { userId }, data: { state: 'cancelled', sealedPhone: '' },
+      });
+    }
 
     await tx.user.update({
       where: { id: userId },
       data: {
         role: parsed.data.role,
-        phoneNumber: phoneValidation?.phoneNumber,
-        phoneUpdatedAt: phoneValidation
+        phoneNumber: unlink ? null : phoneValidation?.phoneNumber,
+        ...(unlink ? { phoneVerifiedAt: null, verifiedPhoneHash: null } : {}),
+        phoneUpdatedAt: unlink ? now : phoneValidation
           ? phoneValidation.phoneNumber
             ? now
             : null
@@ -322,7 +378,9 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
         action: 'update_user',
         targetType: 'user',
         targetId: userId,
-        metadata: {
+        metadata: unlink ? {
+          operation: 'unlink_phone', reason: parsed.data.reason, verifiedAt: parsed.data.unlinkPhone,
+        } : {
           operation: 'admin_user_update', reason: parsed.data.reason,
           previous: {
             role: previous.role,

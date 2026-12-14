@@ -52,6 +52,7 @@ test('concurrent read, delivery and local deletion preserve all message metadata
   });
   const atomicWrites: string[] = [];
   replace(prisma, '$executeRaw', async (strings: TemplateStringsArray, ...values: unknown[]) => {
+    if (strings.join('?').includes('pg_advisory_xact_lock')) return 1;
     assert.match(strings.join('?'), /UPDATE "ConversationMessage" AS message/);
     assert.match(strings.join('?'), /FROM "Conversation" AS conversation/);
     const [redactContact, field, secondField, thirdField, encoded, deleteEveryone, secondFlag, messageId, buyer, seller, authFlag, actor] = values;
@@ -68,7 +69,9 @@ test('concurrent read, delivery and local deletion preserve all message metadata
     atomicWrites.push(key);
     return 1;
   });
-  replace(prisma, '$transaction', async (updates: Promise<unknown>[]) => Promise.all(updates));
+  replace(prisma.userBlock, 'findMany', async () => []);
+  replace(prisma, '$transaction', async (updates: Promise<unknown>[] | ((tx: typeof prisma) => Promise<unknown>)) =>
+    typeof updates === 'function' ? updates(prisma) : Promise.all(updates));
 
   await Promise.all([
     deleteConversationMessageForUser('conversation', 'message', 'buyer', 'for_me'),

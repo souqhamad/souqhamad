@@ -203,7 +203,6 @@ export function MobileSellerProfile() {
                   <SellerProfileIdentity compact sellerId={seller.id} sellerName={seller.name} />
                   <SellerProfileActions
                     sellerId={seller.id}
-                    sellerName={seller.name}
                     initialFollowerCount={seller.followerCount}
                     initialRatingAverage={seller.ratingAverage}
                     initialRatingCount={seller.ratingCount}
