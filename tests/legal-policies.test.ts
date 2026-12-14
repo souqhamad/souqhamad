@@ -125,6 +125,13 @@ test('both customer notices distinguish the start of each 30-day retention windo
   }
 });
 
+test('the privacy notice describes two-sided cleanup, cancellation and protected data', () => {
+  const text = JSON.stringify(platformPolicies.privacy);
+  assert.match(text, /بعد 30 يومًا من إخفاء الطرف الأخير/);
+  assert.match(text, /وصول رسالة جديدة يعيد المحادثة ويلغي الحذف/);
+  assert.match(text, /لا يشمل التنظيف التلقائي البلاغات أو الأدلة أو السجلات المالية/);
+});
+
 test('public legal navigation includes every canonical policy and matches paths exactly', () => {
   assert.deepEqual(publicLegalLinks, Object.values(platformPolicies).map(policy => ({
     href: policy.path, label: policy.title,

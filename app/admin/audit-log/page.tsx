@@ -49,7 +49,12 @@ const entityLabels: Record<string, string> = {
   user: 'مستخدم', commission: 'رسوم', maintenance: 'صيانة', site_message: 'رسائل التطبيق',
 };
 
+function isScheduledCleanup(record: AuditRecord) {
+  return record.action === 'maintenance_cleanup' && record.targetType === 'maintenance' && record.targetId === 'scheduled_cleanup';
+}
+
 function actionTitle(record: AuditRecord) {
+  if (isScheduledCleanup(record)) return 'التنظيف التلقائي';
   const kind = accountAction(record.action, record.metadata);
   if (kind) return accountActions[kind];
   return record.action === 'delete_user' ? 'إغلاق حساب دون نوع مسجّل' : actionLabels[record.action] ?? record.action;
@@ -236,7 +241,8 @@ export default function AdminAuditLogPage() {
                   <h2 className="min-h-5 text-sm font-bold">{actionTitle(record)}</h2>
                   <p className="mt-1 min-h-4 text-xs text-muted-foreground">{entityLabels[record.targetType] ?? record.targetType}</p>
                   <TechnicalDetails title="معرّف السجل" value={{ targetId: record.targetId, targetType: record.targetType }} />
-                  <p className="mt-2 min-h-4 text-xs">{accountAction(record.action, record.metadata) === 'self' ? 'العميل نفسه' : record.admin?.name || record.admin?.email || 'المنفّذ غير متوفر'}</p>
+                  <p className="mt-2 min-h-4 text-xs">{isScheduledCleanup(record)
+                    ? 'النظام' : accountAction(record.action, record.metadata) === 'self' ? 'العميل نفسه' : record.admin?.name || record.admin?.email || 'المنفّذ غير متوفر'}</p>
                   {record.targetType === 'user' && accountAction(record.action, record.metadata) === 'permanent' && (
                     <RegistrationDecision record={record} verifyAdminAccess={verifyAdminAccess} />
                   )}

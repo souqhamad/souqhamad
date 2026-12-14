@@ -1,4 +1,3 @@
-import { retentionCutoff } from '@/lib/platform/retention';
 import { createHash, randomUUID } from 'node:crypto';
 import { after } from 'next/server';
 import { Prisma } from '@prisma/client';
@@ -85,8 +84,7 @@ async function performDrain(limit: number) {
       retried++;
     }
   }
-  // Keep receipts long enough for idempotent source retries without retaining payloads.
-  await prisma.notificationDeliveryJob.deleteMany({ where: { completedAt: { lte: retentionCutoff(new Date(started)) } } });
+  // The hourly cleanup retires completed receipts in bounded batches.
   return { inspected, completed, retried };
 }
 

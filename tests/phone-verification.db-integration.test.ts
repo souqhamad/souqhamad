@@ -259,6 +259,27 @@ test('PostgreSQL C03 C11 C15 phone change waits 720 hours and retains the prior 
   assert.equal(await readNumber(), fixturePhone(6));
 });
 
+test('retired phone proof waits for fee settlement and removal of a staff restriction', config, async t => {
+  const { seller, buyer } = await setup(t);
+  const now = new Date();
+  const proof = await prisma.phoneVerification.create({ data: {
+    userId: seller.id, verifiedAt: new Date(0), retireAt: now, maskedPhone: 'test', sealedPhone: 'fixture',
+  } });
+  const listing = await prisma.listing.create({ data: { sellerId: seller.id, category: 'other', status: 'sold' } });
+  const fee = await prisma.commission.create({ data: { sellerId: seller.id, listingId: listing.id, status: 'due' } });
+  const read = () => prisma.phoneVerification.findUnique({ where: { id: proof.id } });
+  await cleanupPhoneVerification(now);
+  assert.ok(await read());
+  await prisma.commission.update({ where: { id: fee.id }, data: { status: 'paid' } });
+  const block = await prisma.userBlock.create({ data: { blockerId: buyer.id, blockedId: seller.id, reason: 'admin_moderation' } });
+  await cleanupPhoneVerification(now);
+  assert.ok(await read());
+  await prisma.userBlock.delete({ where: { id: block.id } });
+  await cleanupPhoneVerification(now);
+  assert.equal(await read(), null);
+  assert.ok(await prisma.commission.findUnique({ where: { id: fee.id } }));
+});
+
 test('PostgreSQL C06 deletion during vendor verification never restores access', config, async t => {
   const { a, req, verify, requestCode, transport, seller } = await setup(t);
   const attempt = await requestCode(a, fixturePhone(7));

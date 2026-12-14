@@ -8,6 +8,7 @@ import { WorkspaceDashboard } from '@/components/admin/workspace-dashboard';
 import { useAdminRequest } from '@/components/admin/use-admin-request';
 import { Button } from '@ui/button';
 import type { AppUsageStats } from '@/lib/analytics/site-visits';
+import type { CleanupStats } from '@/lib/admin/cleanup-stats';
 
 export default function AdminHomePage() {
   const [overview, setOverview] = useState<{
@@ -16,6 +17,7 @@ export default function AdminHomePage() {
     publishedListings: number;
     openReports: number;
     appUsage?: AppUsageStats;
+    cleanup?: CleanupStats | null;
   } | null>(null);
   const [overviewNotice, setOverviewNotice] = useState('');
   const [overviewLoading, setOverviewLoading] = useState(false);
@@ -160,7 +162,7 @@ export default function AdminHomePage() {
                     </p>
                   }
                 >
-                  <WorkspaceDashboard appUsage={overview?.appUsage} overviewLoading={overviewLoading} onRefreshOverview={loadOverview} />
+                  <WorkspaceDashboard appUsage={overview?.appUsage} cleanup={overview?.cleanup} overviewLoading={overviewLoading} onRefreshOverview={loadOverview} />
                 </Suspense>
               </>
             ) : (

@@ -3,6 +3,23 @@ import test from 'node:test';
 import { retentionDeadline as accountDeadline } from '@/lib/auth/phone-verification';
 import { retentionDays } from '@/lib/platform/policies';
 import { retentionCutoff, retentionDeadline, retentionMs } from '@/lib/platform/retention';
+import { summarizeCleanup } from '@/lib/admin/cleanup-stats';
+import { runScheduledCleanup } from '@/lib/admin/scheduled-cleanup';
+
+test('the hourly job is inert outside PostgreSQL and the dashboard exposes only aggregate counters', async t => {
+  const previous = process.env.SMARTSTORE_MARKETPLACE_STORE;
+  t.after(() => {
+    if (previous === undefined) delete process.env.SMARTSTORE_MARKETPLACE_STORE;
+    else process.env.SMARTSTORE_MARKETPLACE_STORE = previous;
+  });
+  process.env.SMARTSTORE_MARKETPLACE_STORE = 'memory';
+  assert.deepEqual(await runScheduledCleanup(), { counts: {}, incomplete: false });
+  const createdAt = new Date();
+  assert.deepEqual(summarizeCleanup([
+    { createdAt, metadata: { counts: { listings: 1, conversations: 2, phone: 'private', other: 42 } } },
+    { createdAt, metadata: { incomplete: true, counts: { listings: 4, challenges: -1, visits: 'invalid' } } },
+  ]), { lastActivity: createdAt.toISOString(), counts: { listings: 5, conversations: 2 }, incomplete: true });
+});
 
 test('retention uses 30 elapsed days across month and year boundaries', () => {
   assert.equal(retentionDays, 30);

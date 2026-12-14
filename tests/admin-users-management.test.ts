@@ -491,7 +491,7 @@ test('retained offline bounded cleanup keeps protected customer and financial da
   for (const protection of ['evidence', 'commission', 'retention', 'open_report', 'open_user_report', 'active_conversation', 'upload_in_progress', 'request_in_progress']) {
     assert.ok(cleanup.includes(`'${protection}'`));
   }
-  assert.match(cleanup, /const cutoff = retentionCutoff\(asOf\)/);
+  assert.match(cleanup, /const cutoff = utcTimestamp\(retentionCutoff\(asOf\)\)/);
   assert.match(cleanup, /'account_archive'/);
   assert.equal(cleanup.match(/"updatedAt">\$\{cutoff\}/g)?.length, 6);
   assert.match(cleanup, /status IN \('reviewed','dismissed'\)/);

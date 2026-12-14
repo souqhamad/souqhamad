@@ -1,6 +1,6 @@
 import { noStoreHeaders } from '@/lib/api/no-store';
 import { hasVerifiedAdminAccess } from '@/lib/auth/authorization';
-import { getAdminOverview } from '@/lib/admin/overview';
+import { getAdminOverview, getCleanupStats } from '@/lib/admin/overview';
 import { getAuthSession } from '@/lib/auth/session';
 import { getAdminWorkspace, workspaceMonth } from '@/lib/admin/workspace';
 
@@ -24,8 +24,9 @@ export async function GET(request: Request) {
     return Response.json(await getAdminWorkspace(month), { headers: noStoreHeaders });
   }
 
-  return Response.json(
-    await getAdminOverview(),
-    { headers: noStoreHeaders },
-  );
+  const [overview, cleanup] = await Promise.all([
+    getAdminOverview(),
+    getCleanupStats().catch(() => null),
+  ]);
+  return Response.json({ ...overview, cleanup }, { headers: noStoreHeaders });
 }

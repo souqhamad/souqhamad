@@ -1,7 +1,8 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { noStoreHeaders } from '@/lib/api/no-store';
 import { prisma } from '@/lib/db/prisma';
+import { utcTimestamp } from '@/lib/db/utc-timestamp';
 import { retentionDays } from '@/lib/platform/policies';
 import { retentionDeadline as deadline } from '@/lib/platform/retention';
 import type { AuthSessionUser } from './session';
@@ -110,12 +111,29 @@ export async function phoneDenial(actor: AuthSessionUser) {
   catch (error) { return phoneErrorResponse(error) ?? phoneErrorResponse(new PhoneGateError(503)); }
 }
 
+function retiredProofs(now: Date, id?: string) {
+  return Prisma.sql`
+    SELECT p.id, p."userId" FROM "PhoneVerification" p
+    JOIN "User" u ON u.id=p."userId"
+    WHERE p."retireAt" <= ${utcTimestamp(now)}
+      ${id ? Prisma.sql`AND p.id=${id}` : Prisma.empty}
+      AND u."closedBy" IS DISTINCT FROM 'admin'
+      AND (u."archiveUntil" IS NULL OR u."archiveUntil" <= ${utcTimestamp(now)})
+      AND NOT EXISTS (SELECT 1 FROM "EvidenceCase" e
+        WHERE e.status <> 'disposed' AND e."participantIds" @> ARRAY[p."userId"])
+      AND NOT EXISTS (SELECT 1 FROM "Commission" c
+        WHERE c."sellerId"=p."userId" AND c.status NOT IN ('paid','waived'))
+      AND NOT EXISTS (SELECT 1 FROM "UserBlock" b WHERE b.reason='admin_moderation'
+        AND p."userId" IN (b."blockerId", b."blockedId"))
+    ORDER BY p."retireAt", p.id LIMIT 10`;
+}
+
 // Expire counters even if the phone gate was switched off after a rollout.
-// Media and legal holds follow the existing evidence workflow.
 export async function cleanupPhoneVerification(now = new Date()) {
-  if (process.env.SMARTSTORE_MARKETPLACE_STORE !== 'database') return;
+  const counts = { rateLimits: 0, challenges: 0, phoneProofs: 0, incomplete: false };
+  if (process.env.SMARTSTORE_MARKETPLACE_STORE !== 'database') return counts;
   try {
-    await prisma.$executeRaw`
+    counts.rateLimits = await prisma.$executeRaw`
       WITH expired AS (
         SELECT "expiresAt", "key" FROM "RateLimitBucket"
         WHERE "expiresAt" <= (statement_timestamp() AT TIME ZONE 'UTC')
@@ -126,27 +144,28 @@ export async function cleanupPhoneVerification(now = new Date()) {
     `;
   } catch {
     // Do not block unrelated cleanup jobs. The request path still fails closed.
+    counts.incomplete = true;
     console.warn('[rate_limit] expired_bucket_cleanup_failed');
   }
-  if (!phoneGateEnabled()) return;
-  const { hasProtectedUserEvidence, lockUserEvidenceEntities } = await import('@/agent/marketplace/evidence');
   const expired = await prisma.phoneChallenge.findMany({ where: { expiresAt: { lte: now } },
     orderBy: { expiresAt: 'asc' }, take: 100, select: { id: true } });
-  await prisma.phoneChallenge.deleteMany({ where: { id: { in: expired.map(item => item.id) }, expiresAt: { lte: now } } });
+  counts.challenges = (await prisma.phoneChallenge.deleteMany({
+    where: { id: { in: expired.map(item => item.id) }, expiresAt: { lte: now } },
+  })).count;
+  if (!phoneGateEnabled()) return counts;
+  const { lockUserEvidenceEntities } = await import('@/agent/marketplace/evidence');
   // Do not let a full page of legal holds starve the rest of the queue. This is
   // only a prefilter. The evidence lock and authoritative check below still apply.
-  const candidates = await prisma.$queryRaw<{ id: string; userId: string }[]>`
-    SELECT p.id, p."userId" FROM "PhoneVerification" p
-    WHERE p."retireAt" <= ${now}
-      AND NOT EXISTS (
-        SELECT 1 FROM "EvidenceCase" e
-        WHERE e.status <> 'disposed' AND e."participantIds" @> ARRAY[p."userId"]
-      )
-    ORDER BY p."retireAt", p.id LIMIT 10
-  `;
-  for (const row of candidates) await prisma.$transaction(async tx => {
-    await lockUserEvidenceEntities(tx, row.userId);
-    if (await hasProtectedUserEvidence(row.userId, tx)) return;
-    await tx.phoneVerification.deleteMany({ where: { id: row.id, userId: row.userId, retireAt: { lte: now } } });
-  });
+  const candidates = await prisma.$queryRaw<{ id: string; userId: string }[]>(retiredProofs(now));
+  for (const row of candidates) {
+    counts.phoneProofs += await prisma.$transaction(async tx => {
+      await lockUserEvidenceEntities(tx, row.userId);
+      const [current] = await tx.$queryRaw<{ userId: string }[]>(retiredProofs(now, row.id));
+      if (current?.userId !== row.userId) return 0;
+      return (await tx.phoneVerification.deleteMany({
+        where: { id: row.id, userId: row.userId, retireAt: { lte: now } },
+      })).count;
+    });
+  }
+  return counts;
 }
