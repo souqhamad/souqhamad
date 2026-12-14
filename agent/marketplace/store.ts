@@ -916,6 +916,7 @@ export function listUserConversations(userId: string) {
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
     .map((conversation) => ({
       ...conversation,
+      deletionRestricted: Boolean(getConversationBlockStatus(conversation.id, userId)?.administrative),
       messages: normalizeConversationMessages(conversation.messages),
       listing: listings.get(conversation.listingId) ?? null,
     }));
@@ -950,6 +951,10 @@ export function deleteConversationForUser(conversationId: string, userId: string
     isConversationHiddenForUser(conversation, userId)
   ) {
     return { status: 'not_found' as const };
+  }
+
+  if (getConversationBlockStatus(conversationId, userId)?.administrative) {
+    return { status: 'deletion_restricted' as const };
   }
 
   if (!isConversationHiddenForUser(conversation, userId)) {
@@ -1059,6 +1064,10 @@ export function deleteConversationMessageForUser(
     return { status: 'not_allowed' as const, conversation };
   }
 
+  if (getConversationBlockStatus(conversationId, userId)?.administrative) {
+    return { status: 'deletion_restricted' as const };
+  }
+
   const deletedAt = nowIso();
   conversation.messages = conversation.messages.map((currentMessage) => {
     if (currentMessage.id !== messageId) {
@@ -1154,6 +1163,12 @@ export function getConversationBlockStatus(
   };
 }
 
+export function hasReportedConversation(conversationId: string, reporterId: string) {
+  seedListings();
+  return [...userReports.values()].some(report =>
+    report.reporterId === reporterId && report.conversationId === conversationId && report.status === 'open');
+}
+
 export function reportConversationUser(
   conversationId: string,
   reporterId: string,
@@ -1168,7 +1183,7 @@ export function reportConversationUser(
       report: null,
       conversation: null,
     };
-    }
+  }
 
   const targetUserId = getOtherConversationUser(conversation, reporterId);
 
@@ -1180,21 +1195,11 @@ export function reportConversationUser(
     };
   }
 
-  return { ...reportUser(reporterId, targetUserId, input, conversationId), conversation };
-}
-
-export function reportUser(
-  reporterId: string,
-  targetUserId: string,
-  input: { reason: string; details?: string },
-  conversationId?: string,
-) {
-  loadStore();
   const existingOpenReport = [...userReports.values()].find(
     candidate => candidate.reporterId === reporterId && candidate.targetUserId === targetUserId &&
       candidate.conversationId === conversationId && candidate.status === 'open',
   );
-  if (existingOpenReport) return { status: 'already_reported' as const, report: existingOpenReport };
+  if (existingOpenReport) return { status: 'already_reported' as const, report: existingOpenReport, conversation };
 
   const timestamp = nowIso();
   const report: UserReportRecord = {
@@ -1215,6 +1220,7 @@ export function reportUser(
   return {
     status: 'reported' as const,
     report,
+    conversation,
   };
 }
 

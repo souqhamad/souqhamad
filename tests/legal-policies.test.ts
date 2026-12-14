@@ -44,6 +44,11 @@ test('customers and Hamad share the official escalation channel and the scope of
   assert.match(privacy, /طبوعة أو إلكترونية محدّدة النطاق/);
   assert.match(privacy, /لا يمنح تقديم بلاغ صاحبه حق الحصول على بيانات الطرف الآخر/);
   assert.match(JSON.stringify(platformPolicies.listings), /الممارسات الممنوعة/);
+  for (const guidance of [platformPolicies.listings, getPlatformHelp('reports').source]) {
+    const text = JSON.stringify(guidance);
+    assert.match(text, /الإعلان أو المحادثة/);
+    assert.doesNotMatch(text, /المحادثة أو (المستخدم|الحساب|المعلن)/);
+  }
 });
 
 test('privacy distinguishes automatic title suggestions from consent to Hamad messages', () => {

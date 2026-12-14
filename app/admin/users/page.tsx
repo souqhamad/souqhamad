@@ -113,6 +113,7 @@ export default function AdminUsersPage() {
   const router = useRouter();
   const {
     adminAccessNotice,
+    adminUserId,
     adminAccessRole,
     isAdminAccessAllowed,
     verifyAdminAccess,
@@ -130,13 +131,13 @@ export default function AdminUsersPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [savingUserId, setSavingUserId] = useState<string | null>(null);
   const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
-  const [userAction, setUserAction] = useState<'disable' | 'restore' | 'permanent' | null>(null);
+  const [userAction, setUserAction] = useState<'disable' | 'restore' | 'unlink' | 'permanent' | null>(null);
   const [reviewReason, setReviewReason] = useState('');
   const validReason = reviewReason.trim().length >= 5 && !/[\d٠-٩۰-۹]/.test(reviewReason);
   const [reveal, setReveal] = useState<{ userId: string; id: string; phone?: string; busy?: boolean; error?: string } | null>(null);
   const [pendingUserConfirm, setPendingUserConfirm] = useState<{
     user: AdminUserRecord;
-    action: 'soft' | 'permanent' | 'restore';
+    action: 'soft' | 'permanent' | 'restore' | 'unlink';
   } | null>(null);
   const { begin: beginLoad, invalidate: invalidateLoad } = useAdminRequest(isAdminAccessAllowed, JSON.stringify([appliedQuery, filters]));
   const { begin: beginMutation } = useAdminRequest(isAdminAccessAllowed);
@@ -440,20 +441,22 @@ export default function AdminUsersPage() {
     [isOwner, router, beginMutation, invalidateLoad, refreshUsers],
   );
 
-  const restoreUser = useCallback(
-    async (user: AdminUserRecord, reason?: string) => {
+  const updateAccountAccess = useCallback(
+    async (user: AdminUserRecord, action: 'restore' | 'unlink', reason: string) => {
+      const unlink = action === 'unlink';
       const request = beginMutation();
       invalidateLoad();
       setPendingUserConfirm(null);
       setDeletingUserId(user.id);
-      setUserAction('restore');
+      setUserAction(action);
       setNotice('');
 
       try {
         const response = await fetch(`/api/admin/users/${user.id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ accountStatus: 'active', reason }),
+          body: JSON.stringify(unlink ? { unlinkPhone: user.phoneVerifiedAt, reason } : { accountStatus: 'active', reason }),
+          signal: request.signal,
         });
         const payload = (await response.json().catch(() => null)) as {
           user?: AdminUserRecord;
@@ -465,7 +468,7 @@ export default function AdminUsersPage() {
         if (!request.isCurrent()) return;
 
         if (!response.ok || !payload?.user) {
-          setNotice(payload?.message ?? payload?.error ?? 'تعذر إعادة تفعيل الحساب.');
+          setNotice(payload?.message ?? (unlink ? 'تعذر فك ارتباط الرقم.' : 'تعذر إعادة تفعيل الحساب.'));
           return;
         }
 
@@ -476,9 +479,9 @@ export default function AdminUsersPage() {
         );
         setEdits(current => ({ ...current, [user.id]: reconcileUserEdit(current[user.id], createUserDraft(payload.user!)) }));
         void refreshUsers(1);
-        setNotice('تمت إعادة تفعيل حساب المستخدم.');
+        setNotice(unlink ? 'تم فك ارتباط رقم الجوال دون تغيير حالة الحساب.' : 'تمت إعادة تفعيل حساب المستخدم.');
       } catch {
-        if (request.isCurrent()) setNotice('تعذر الاتصال لإعادة تفعيل الحساب. حاول مجددًا.');
+        if (request.isCurrent()) setNotice('تعذر الاتصال. حدّث ملف العميل قبل المحاولة مجددًا.');
       } finally {
         if (request.isCurrent()) { setDeletingUserId(null); setUserAction(null); }
       }
@@ -502,17 +505,21 @@ export default function AdminUsersPage() {
         confirmLabel={
           pendingUserConfirm?.action === 'restore'
             ? 'إعادة التفعيل'
-            : pendingUserConfirm?.action === 'permanent'
-              ? 'حذف نهائي'
-              : 'تعطيل الحساب'
+            : pendingUserConfirm?.action === 'unlink'
+              ? 'فك الارتباط'
+              : pendingUserConfirm?.action === 'permanent'
+                ? 'حذف نهائي'
+                : 'تعطيل الحساب'
         }
         description={
           pendingUserConfirm
             ? pendingUserConfirm.action === 'restore'
               ? `سيتم إعادة تفعيل حساب ${pendingUserConfirm.user.email}.`
-              : pendingUserConfirm.action === 'permanent'
-                ? `سيتم حذف حساب ${pendingUserConfirm.user.email} وبياناته نهائيًا ولا يمكن التراجع.`
-                : `سيتم تعطيل حساب ${pendingUserConfirm.user.email} مع الاحتفاظ ببياناته للمراجعة.`
+              : pendingUserConfirm.action === 'unlink'
+                ? `بعد التحقق من انتقال الرقم، سيُفك ارتباطه بحساب ${pendingUserConfirm.user.email}. ستبقى حالة الحساب كما هي، وسيتطلب النشر والتواصل توثيق رقم من جديد. لن ينتقل الحساب أو محتواه إلى صاحب الرقم.`
+                : pendingUserConfirm.action === 'permanent'
+                  ? `سيتم حذف حساب ${pendingUserConfirm.user.email} وبياناته نهائيًا ولا يمكن التراجع.`
+                  : `سيتم تعطيل حساب ${pendingUserConfirm.user.email} مع الاحتفاظ ببياناته للمراجعة.`
             : ''
         }
         loading={Boolean(
@@ -528,8 +535,8 @@ export default function AdminUsersPage() {
           const reason = reviewReason.trim();
           if (!validReason) return;
           setReviewReason('');
-          if (pendingUserConfirm.action === 'restore') {
-            void restoreUser(pendingUserConfirm.user, reason);
+          if (pendingUserConfirm.action === 'restore' || pendingUserConfirm.action === 'unlink') {
+            void updateAccountAccess(pendingUserConfirm.user, pendingUserConfirm.action, reason);
           } else {
             void deleteUser(pendingUserConfirm.user, pendingUserConfirm.action, reason);
           }
@@ -538,11 +545,13 @@ export default function AdminUsersPage() {
         title={
           pendingUserConfirm?.action === 'restore'
             ? 'تأكيد إعادة التفعيل'
-            : pendingUserConfirm?.action === 'permanent'
-              ? 'تأكيد الحذف النهائي'
-              : 'تأكيد تعطيل الحساب'
+            : pendingUserConfirm?.action === 'unlink'
+              ? 'تأكيد فك ارتباط رقم الجوال'
+              : pendingUserConfirm?.action === 'permanent'
+                ? 'تأكيد الحذف النهائي'
+                : 'تأكيد تعطيل الحساب'
         }
-        tone={pendingUserConfirm?.action === 'restore' ? 'default' : 'danger'}
+        tone={pendingUserConfirm?.action === 'restore' || pendingUserConfirm?.action === 'unlink' ? 'default' : 'danger'}
       >
         {pendingUserConfirm && <label>سبب الإجراء (خمسة أحرف على الأقل دون أرقام)
           <input className="w-full rounded-md border bg-background p-2" maxLength={200} value={reviewReason}
@@ -744,15 +753,15 @@ export default function AdminUsersPage() {
                           type="tel"
                           value={draft.phoneNumber}
                         />
-                        <Button
+                        {!user.phoneManaged && <Button
                           className="rounded-md"
-                          disabled={isBusy || isOwnerAccount || user.phoneManaged || hasConflicts || !draft.phoneNumber}
+                          disabled={isBusy || isOwnerAccount || hasConflicts || !draft.phoneNumber}
                           onClick={() => void saveUser(user.id, '')}
                           type="button"
                           variant="outline"
                         >
                           حذف
-                        </Button>
+                        </Button>}
                       </div>
                     </label>
                   </div>
@@ -821,6 +830,16 @@ export default function AdminUsersPage() {
                       </Button>
                     </div>
                     <details className="admin-sensitive-actions"><summary>الإجراءات الحساسة</summary><div className="mt-3 flex flex-wrap gap-2">
+                    {isOwner && !isOwnerAccount && user.id !== adminUserId && user.phoneVerifiedAt && user.closedBy !== 'self' && (
+                      <Button
+                        disabled={isBusy || userIsDirty(user)}
+                        onClick={() => setPendingUserConfirm({ user, action: 'unlink' })}
+                        type="button"
+                        variant="outline"
+                      >
+                        {isDeleting && userAction === 'unlink' ? 'جارٍ فك الارتباط…' : 'فك ارتباط رقم الجوال'}
+                      </Button>
+                    )}
                     {canDisable && (
                       <Button
                         className="rounded-md border-destructive/40 text-destructive hover:bg-(--admin-danger-background)"

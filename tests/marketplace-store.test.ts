@@ -15,6 +15,8 @@ import {
   createConversationForListing,
   createHistoricalListingForTests as createListingDraft,
   deleteConversationForUser,
+  deleteConversationMessageForUser,
+  hasReportedConversation,
   deleteListingImageForSeller,
   getConversationBlockStatus,
   getConversationForUser,
@@ -28,7 +30,6 @@ import {
   listUserFavorites,
   publishListing,
   reportConversationUser,
-  reportUser,
   reportListing,
   setUserReportModerationStatus,
   setListingModerationStatus,
@@ -467,6 +468,8 @@ test('lets conversation participants report and block the other user', () => {
 
   assert.equal(report.status, 'reported');
   assert.equal(report.report?.targetUserId, 'seller:messages-block');
+  assert.equal(listUserConversations('buyer:messages-block')[0]?.deletionRestricted, false);
+  assert.equal(deleteConversationForUser(opened.conversation!.id, 'buyer:messages-block').status, 'deleted');
   assert.equal(block.status, 'blocked');
   assert.equal(blockStatus?.blocked, true);
   assert.equal(blockStatus?.blockedByMe, true);
@@ -578,11 +581,16 @@ test('restricting a conversation report blocks contact between the parties', () 
     listing.id,
     'buyer:report-restrict',
   );
+  const threadId = opened.conversation!.id;
+  const sent = addConversationMessage(threadId, 'seller:report-restrict', 'هذه رسالة سابقة');
+  assert.ok(sent.message);
   const reported = reportConversationUser(
     opened.conversation?.id ?? '',
     'buyer:report-restrict',
     { reason: 'conversation_report' },
   );
+  assert.equal(hasReportedConversation(threadId, 'buyer:report-restrict'), true);
+  assert.equal(hasReportedConversation(threadId, 'seller:report-restrict'), false);
   const restricted = setUserReportModerationStatus(
     reported.report?.id ?? '',
     'restrict',
@@ -599,6 +607,15 @@ test('restricting a conversation report blocks contact between the parties', () 
 
   assert.equal(restricted.status, 'reviewed');
   assert.equal(restricted.report?.resolution, 'restrict');
+  assert.equal(hasReportedConversation(threadId, 'buyer:report-restrict'), false);
+  for (const actor of ['buyer:report-restrict', 'seller:report-restrict']) {
+    assert.equal(listUserConversations(actor).find(row => row.id === threadId)?.deletionRestricted, true);
+    assert.equal(deleteConversationForUser(threadId, actor).status, 'deletion_restricted');
+    assert.equal(deleteConversationMessageForUser(threadId, sent.message.id, actor, 'for_me').status, 'deletion_restricted');
+    assert.equal(getConversationForUser(threadId, actor)?.messages[0]?.body, 'هذه رسالة سابقة');
+  }
+  assert.equal(deleteConversationMessageForUser(threadId, sent.message.id, 'seller:report-restrict', 'for_everyone').status, 'deletion_restricted');
+
   assert.equal(blockStatus?.blocked, true);
   assert.equal(blockStatus?.blockedByMe, false);
   assert.equal(blockStatus?.administrative, true);
@@ -749,14 +766,18 @@ test('stores listing reports for moderation review', () => {
   assert.equal(result.report?.reason, 'misleading_images');
 });
 
-test('a profile report is persisted once and cannot restrict a nonexistent conversation', () => {
-  const submit = () => reportUser('profile-reporter', 'profile-target', { reason: 'profile_report' });
-  const first = submit();
-  assert.equal(submit().status, 'already_reported');
-  assert.equal(setUserReportModerationStatus(first.report.id, 'restrict').status, 'not_found');
-  assert.equal(listModerationQueue().userReports.find(row => row.id === first.report.id)?.status, 'open');
-  assert.equal(setUserReportModerationStatus(first.report.id, 'dismiss').status, 'dismissed');
-  assert.notEqual(submit().report.id, first.report.id);
+test('a user report needs a real conversation and a participating reporter', () => {
+  const sellerId = 'seller:report-scope';
+  const listing = createListingDraft({ sellerId, category: 'other', title: 'Desk' });
+  publishListing(listing.id);
+  const thread = createConversationForListing(listing.id, 'buyer:report-scope').conversation!;
+  const before = listModerationQueue().userReports.length;
+  for (const id of [sellerId, 'missing', thread.id]) {
+    const attempt = reportConversationUser(id, 'outsider:report-scope', { reason: 'profile_report' });
+    assert.equal(attempt.status, 'not_found');
+    assert.equal(attempt.report, null);
+  }
+  assert.equal(listModerationQueue().userReports.length, before);
 });
 
 test('listing reports stay unique per reporter while open and allow reporting new incidents after closure', () => {

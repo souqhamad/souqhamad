@@ -75,6 +75,9 @@ test('owner market reset is atomic, preserves users and retains durable storage 
     await prisma.adminAuditLog.create({ data: { adminId: owner.id, action: 'update_listing', targetType: 'fixture', targetId: listing.id } });
     await prisma.adminAuditLog.createMany({ data: [
       { action: 'delete_user', targetType: 'user', targetId: buyer.id, metadata: { operation: 'self_user_delete', email: buyer.email, deletedAt: buyer.deletedAt!.toISOString() } },
+      { action: 'update_user', targetType: 'user', targetId: buyer.id, metadata: { operation: 'unlink_phone', reason: 'Transferred number' } },
+      { id: 'old-deletion', action: 'delete_user', targetType: 'user', targetId: 'allowed-again', metadata: { operation: 'admin_user_delete', email: 'fresh@example.test', mode: 'permanent' } },
+      { action: 'update_user', targetType: 'user', targetId: 'allowed-again', metadata: { operation: 'allow_reregistration', deletionId: 'old-deletion' } },
       { action: 'delete_user', targetType: 'user', targetId: 'permanently-blocked', metadata: { operation: 'admin_user_delete', email: 'permanently-blocked@example.test', mode: 'permanent' } },
     ] });
     await prisma.listingImageUpload.create({ data: { id: 'reset-upload', listingId: listing.id, sellerId: owner.id, idempotencyKey: 'fixture', requestFingerprint: 'a'.repeat(64), fileName: 'fixture.jpg', sizeBytes: 100, sha256: 'b'.repeat(64), sourceKey: 'intake/fixture.jpg', originalKey: 'listings/fixture.webp', displayKey: 'listings/fixture-display.webp', thumbnailKey: 'listings/fixture-thumbnail.webp', expiresAt: new Date(Date.now() + 86_400_000) } });
@@ -90,7 +93,7 @@ test('owner market reset is atomic, preserves users and retains durable storage 
       assert.ok(preview.counts.every(row => row.count > 0), 'Every model has a populated fixture');
       assert.equal(preview.preserved.users, 2);
       assert.equal(preview.preserved.profileImages, 1);
-      assert.equal(preview.preserved.accountSecurityRecords, 2);
+      assert.equal(preview.preserved.accountSecurityRecords, 5);
       assert.equal(preview.protectedData.heldEvidenceCases, 2);
       assert.equal(preview.protectedData.commissions, 1);
       assert.equal(preview.canExecute, false);
@@ -172,11 +175,13 @@ test('owner market reset is atomic, preserves users and retains durable storage 
         const rows = await prisma.$queryRawUnsafe<Array<{ count: bigint }>>(`SELECT count(*) FROM "${model.kind}"`);
         assert.equal(Number(rows[0].count), model.mode === 'preserve' ? 1 : 0, model.kind);
       }
-      assert.equal(await prisma.adminAuditLog.count(), 3);
+      assert.equal(await prisma.adminAuditLog.count(), 6);
       assert.ok(await prisma.adminAuditLog.findUnique({ where: { id: result.operationId } }));
       const { persistUserRegistration } = await import('@/lib/auth/registration');
       const registrationRequest = new Request('http://localhost/api/auth/google/native');
       await assert.rejects(persistUserRegistration(registrationRequest, { id: 'permanently-blocked', email: 'permanently-blocked@example.test' }), /ACCOUNT_SOFT_DELETED/);
+      const fresh = await persistUserRegistration(registrationRequest, { id: 'allowed-again', email: 'fresh@example.test' });
+      assert.notEqual(fresh.id, 'allowed-again');
       const restored = await persistUserRegistration(registrationRequest, { id: buyer.id, email: buyer.email });
       assert.notEqual(restored.id, buyer.id);
       assert.ok(restored.id.startsWith(`${buyer.id}:r:`));
@@ -201,7 +206,7 @@ test('owner market reset is atomic, preserves users and retains durable storage 
       assert.ok(jobs.some(row => row.imageId === image.id));
       assert.equal(await processImageObjectCleanup(image.id), false, 'A user profile keeps its shared listing object');
       await assert.rejects(executeMarketReset(request(preview.previewToken)), { code: 'preview_stale' });
-      assert.equal(await prisma.user.count(), 3, 'Reset preserved two users; explicit re-registration added one fresh identity afterward');
+      assert.equal(await prisma.user.count(), 4, 'Two preserved users and two fresh identities after explicit registrations');
     });
     await t.test('reset upload grants stay pending for final cleanup until they expire', async () => {
       const { cleanupExpiredDirectImageUploads, directImageUploadEffects } = await import('@/agent/marketplace/direct-image-uploads');

@@ -30,6 +30,8 @@ export const accountSecurityAuditWhere = {
   targetType: 'user',
   OR: [
     { action: 'delete_user' },
+    { action: 'update_user', metadata: { path: ['operation'], equals: 'allow_reregistration' } },
+    { action: 'update_user', metadata: { path: ['operation'], equals: 'unlink_phone' } },
     { action: 'update_user', metadata: { path: ['operation'], equals: 'phone_history_access' } },
     { action: 'update_user', metadata: { path: ['updates', 'accountStatus'], equals: 'active' } },
   ],
@@ -64,6 +66,19 @@ export async function getRegistrationIdentityEmail(
   const email = deletion && metadataObject(deletion.metadata).email;
   if (typeof email !== 'string' || !email) throw new Error('ACCOUNT_IDENTITY_UNAVAILABLE');
   return normalizeAuthEmail(email);
+}
+
+export async function registrationAllowedForDeletion(
+  database: Prisma.TransactionClient, userId: string, deletionId: string,
+) {
+  return Boolean(await database.adminAuditLog.findFirst({
+    where: {
+      action: 'update_user', targetType: 'user', targetId: userId,
+      metadata: { path: ['operation'], equals: 'allow_reregistration' },
+      AND: [{ metadata: { path: ['deletionId'], equals: deletionId } }],
+    },
+    select: { id: true },
+  }));
 }
 
 export async function persistUserRegistration(
@@ -119,17 +134,27 @@ export async function persistUserRegistration(
             ],
           },
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-          select: { action: true, targetId: true, metadata: true, createdAt: true },
+          select: { id: true, action: true, targetId: true, metadata: true, createdAt: true },
         });
 
         // Self-deletion cannot cancel an administrator's decision, including
         // after permanent deletion or a switch of identity provider.
+        let allowedFreshRegistration = false;
         const checkedAdminDecisions = new Set<string>();
         for (const event of history) {
           if (event.action !== 'delete_user' ||
               metadataObject(event.metadata).operation === selfAccountDeletionOperation ||
               checkedAdminDecisions.has(event.targetId)) continue;
           checkedAdminDecisions.add(event.targetId);
+          const decision = metadataObject(event.metadata);
+          if (decision.operation === 'admin_user_delete' && decision.mode === 'permanent') {
+            if (!await registrationAllowedForDeletion(database, event.targetId, event.id)) {
+              throw new Error('ACCOUNT_SOFT_DELETED');
+            }
+            // A new account must never inherit the permanently removed identity's sessions.
+            allowedFreshRegistration = true;
+            continue;
+          }
           const restored = await database.adminAuditLog.findFirst({
             where: {
               action: 'update_user', targetType: 'user', targetId: event.targetId,
@@ -191,7 +216,7 @@ export async function persistUserRegistration(
 
         // A fresh identity leaves retained records and old session cookies
         // attached to the deleted account, without restoring its privileges.
-        const newId = selfDeletion ? `${user.id}:r:${randomUUID()}` : user.id;
+        const newId = selfDeletion || allowedFreshRegistration ? `${user.id}:r:${randomUUID()}` : user.id;
         const created = await database.user.create({
           data: {
             id: newId,

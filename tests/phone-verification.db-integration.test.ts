@@ -1,7 +1,7 @@
 import { POST as listingReport } from '@/app/api/marketplace/listings/[listingId]/reports/route';
 import { POST as profileReport } from '@/app/api/marketplace/users/[userId]/reports/route';
 import { DELETE as hideChat } from '@/app/api/marketplace/conversations/[conversationId]/route';
-import { listUserConversationsPage } from '@/agent/marketplace/repository';
+import { listUserConversationsPage, setUserReportModerationStatus } from '@/agent/marketplace/repository';
 import { readdirSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -15,6 +15,7 @@ import { GET as contact } from '@/app/api/marketplace/listings/[listingId]/conta
 import { PATCH as modify, GET as listing } from '@/app/api/marketplace/listings/[listingId]/route';
 import { POST as start } from '@/app/api/marketplace/conversations/route';
 import { POST as send, GET as read } from '@/app/api/marketplace/conversations/[conversationId]/route';
+import { GET as auditLog } from '@/app/api/admin/audit-log/route';
 import { GET as users } from '@/app/api/admin/users/route';
 import { DELETE as disable, PATCH as manage } from '@/app/api/admin/users/[userId]/route';
 import { createSignedSession } from '@/lib/auth/session';
@@ -302,6 +303,111 @@ test('PostgreSQL retains unreported listing and audited SMS proof on self deleti
   assert.notEqual(returned.id, seller.id);
   assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: returned.id } })).phoneVerifiedAt, null);
 });
+
+for (const actor of ['owner', 'admin'] as const) {
+  test('PostgreSQL ' + actor + ' can unlink without restoring accounts or erasing protected proof', config, async t => {
+    const { a, b, buyer, seller, admin, ctx, req, get, requestCode, verify, check } = await setup(t);
+    const path = '/api/admin/users/' + seller.id;
+    const reason = 'التحقق من انتقال ملكية الرقم';
+    const patch = (token: string, body: object) => manage(req(token, path, body, 'PATCH'), ctx);
+    const number = fixturePhone(61);
+    assert.equal((await verify(a, await requestCode(a, number))).status, 200);
+    const verifiedAt = (await get()).phoneVerifiedAt!.toISOString();
+    const unlink = { unlinkPhone: verifiedAt, reason };
+    const restore = { accountStatus: 'active', reason };
+    const disabled = actor === 'admin';
+    if (disabled) {
+      assert.equal((await disable(req(admin, path + '?mode=soft', { reason }, 'DELETE'), ctx)).status, 200);
+    }
+    assert.equal((await patch(b, unlink)).status, 403);
+    await prisma.user.update({ where: { id: buyer.id }, data: { role: 'moderator' } });
+    assert.equal((await patch(b, unlink)).status, 403);
+    assert.equal((await patch(b, restore)).status, 403);
+    await prisma.user.update({ where: { id: buyer.id }, data: { role: 'admin' } });
+    const token = disabled ? b : admin;
+    const proof = await prisma.phoneVerification.findFirstOrThrow({ where: { userId: seller.id } });
+    assert.equal((await patch(b, { revealVerification: proof.id, reason })).status, 403);
+    assert.equal((await patch(token, { unlinkPhone: verifiedAt })).status, 400);
+    assert.equal((await patch(token, { ...unlink, ...restore })).status, 400);
+    assert.equal((await patch(token, { ...unlink, unlinkPhone: new Date(0).toISOString() })).status, 409);
+    assert.equal((await get()).phoneNumber, number);
+    const outcome = await Promise.all([patch(token, unlink), patch(token, unlink)]);
+    assert.deepEqual(outcome.map(response => response.status).sort(), [200, 409]);
+    const current = await get();
+    assert.equal(current.phoneNumber, null);
+    assert.equal(current.phoneVerifiedAt, null);
+    assert.equal(current.verifiedPhoneHash, null);
+    assert.equal(current.closedBy, disabled ? 'admin' : null);
+    assert.equal(Boolean(current.deletedAt), disabled);
+    const retained = await prisma.phoneVerification.findUniqueOrThrow({ where: { id: proof.id } });
+    assert.equal(retained.sealedPhone, proof.sealedPhone);
+    assert.equal(retained.retireAt?.getTime(), current.phoneUpdatedAt!.getTime() + 30 * 86400000);
+    const audit = await auditLog(req(token, '/api/admin/audit-log?action=account:unlink&targetId=' + encodeURIComponent(seller.id)));
+    const entries = (await audit.json()).records;
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].metadata.reason, reason);
+    assert.equal(JSON.stringify(entries).includes(number), false);
+    if (disabled) {
+      assert.equal((await patch(token, restore)).status, 200);
+      assert.equal((await get()).deletedAt, null);
+      assert.equal((await get()).phoneVerifiedAt, null);
+    } else {
+      assert.equal((await check(a)).verified, false);
+      assert.equal((await create(req(a, postPath, { ...data, action: 'publish' }))).status, 403);
+    }
+    await prisma.phoneChallenge.updateMany({ where: { userId: seller.id }, data: { expiresAt: new Date(0) } });
+    assert.equal((await verify(b, await requestCode(b, number))).status, 200);
+    assert.equal((await get()).verifiedPhoneHash, null);
+  });
+
+  test('PostgreSQL ' + actor + ' can authorize a fresh registration only for the matching permanent deletion', config, async t => {
+    const { a, b, buyer, seller, admin, ctx, req, requestCode, verify } = await setup(t);
+    const path = '/api/admin/users/' + seller.id;
+    const reason = 'التحقق من طلب إعادة التسجيل';
+    const patch = (token: string, body: object) => manage(req(token, path, body, 'PATCH'), ctx);
+    const number = fixturePhone(62);
+    assert.equal((await verify(a, await requestCode(a, number))).status, 200);
+    assert.equal((await disable(req(admin, path + '?mode=soft', { reason }, 'DELETE'), ctx)).status, 200);
+    const soft = await prisma.adminAuditLog.findFirstOrThrow({ where: { action: 'delete_user', targetId: seller.id } });
+    assert.equal((await patch(admin, { allowReregistration: soft.id, reason })).status, 409);
+    await prisma.user.update({ where: { id: seller.id }, data: {
+      deletedAt: new Date(Date.now() - 31 * 86400000), archiveUntil: new Date(Date.now() - 60_000),
+    } });
+    await prisma.user.update({ where: { id: buyer.id }, data: { role: 'admin' } });
+    const purge = (token: string) => disable(req(token, path + '?mode=permanent', { reason }, 'DELETE'), ctx);
+    assert.equal((await purge(b)).status, 403);
+    assert.equal((await purge(admin)).status, 200);
+    await assert.rejects(persistUserRegistration(req(a, '/'), seller), /ACCOUNT_SOFT_DELETED/);
+    const list = async () => (await (await auditLog(req(admin, '/api/admin/audit-log?action=account:permanent&query=' +
+      encodeURIComponent(seller.email)))).json()).records;
+    const records = await list();
+    assert.equal(records.length, 1);
+    assert.equal(records[0].registrationAllowed, undefined);
+    const allow = { allowReregistration: records[0].id, reason };
+    assert.equal((await verify(b, await requestCode(b, number))).status, 200);
+    await prisma.user.update({ where: { id: buyer.id }, data: { role: 'moderator' } });
+    assert.equal((await patch(b, allow)).status, 403);
+    assert.equal((await auditLog(req(b, '/api/admin/audit-log'))).status, 403);
+    await prisma.user.update({ where: { id: buyer.id }, data: { role: 'admin' } });
+    const token = actor === 'owner' ? admin : b;
+    assert.equal((await patch(token, { allowReregistration: soft.id, reason })).status, 409);
+    assert.equal((await patch(token, { ...allow, role: 'admin' })).status, 400);
+    assert.equal((await patch(token, { ...allow, reason: '' })).status, 400);
+    const results = await Promise.all([patch(token, allow), patch(token, allow)]);
+    assert.deepEqual(results.map(response => response.status).sort(), [200, 409]);
+    assert.equal((await list())[0].registrationAllowed, true);
+    assert.equal(await prisma.user.findUnique({ where: { id: seller.id } }), null);
+    const registered = await persistUserRegistration(req(a, '/'), seller);
+    assert.notEqual(registered.id, seller.id);
+    assert.equal((await persistUserRegistration(req(a, '/'), seller)).id, registered.id);
+    const fresh = await prisma.user.findUniqueOrThrow({ where: { id: registered.id } });
+    assert.equal(fresh.role, 'user');
+    assert.equal(fresh.phoneNumber, null);
+    assert.equal(fresh.phoneVerifiedAt, null);
+    assert.equal((await status(req(a, phonePath))).status, 401);
+    assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: buyer.id } })).phoneNumber, number);
+  });
+}
 
 test('PostgreSQL administrative disable invalidates sessions and blocks OAuth re-entry', config, async t => {
   const { a, seller, admin, ctx, req, get } = await setup(t);
@@ -669,9 +775,9 @@ test('report targets, self reports, duplicate submission and two-sided inbox vis
   const chat = { params: Promise.resolve({ conversationId: thread.id }) };
   const report = (token: string) => listingReport(req(token, postPath + '/' + listing.id + '/reports', { reason: 'fraud' }), ctx);
   const direct = (token: string, userId = seller.id) => profileReport(
-    req(token, '/api/marketplace/users/' + encodeURIComponent(userId) + '/reports', { reason: 'profile_report' }),
-    { params: Promise.resolve({ userId: encodeURIComponent(userId) }) });
+    req(token, '/api/marketplace/users/' + encodeURIComponent(userId) + '/reports', { reason: 'profile_report' }));
   const path = startPath + '/' + thread.id;
+  const chatState = async (token: string) => (await read(req(token, path), chat)).json();
   const viaChat = (token: string) => send(req(token, path, { action: 'report_user', details: 'تجربة 🔍' }), chat);
   const hide = (token: string) => hideChat(req(token, path, undefined, 'DELETE'), chat);
   const visible = async (id: string) => (await listUserConversationsPage(id)).items.some(row => row.id === thread.id);
@@ -687,26 +793,75 @@ test('report targets, self reports, duplicate submission and two-sided inbox vis
       assert.equal((await verify(token, await requestCode(token, fixturePhone(suffix)))).status, 200);
     }
     assert.equal((await report(a)).status, 409);
-    assert.equal((await direct(a)).status, 409);
-    assert.equal((await direct(b, 'absent')).status, 404);
+    for (const attempt of [() => direct(a), () => direct(b), () => direct(b, 'absent'), () => direct(b)]) {
+      const retired = await attempt();
+      assert.equal(retired.status, 410);
+      assert.equal((await retired.json()).error, 'profile_reporting_removed');
+    }
+    assert.equal(await prisma.userReport.count({ where: { reporterId: { in: [buyer.id, seller.id] } } }), 0);
+    assert.equal(await prisma.evidenceCase.count({ where }), 0);
     assert.equal((await viaChat(admin)).status, 404);
     assert.equal((await hide(admin)).status, 404);
-    for (const action of [report, direct, viaChat]) {
+    assert.equal((await chatState(b)).isReported, false);
+    for (const action of [report, viaChat]) {
       assert.equal((await action(b)).status, 201);
-      assert.equal((await action(b)).status, 409);
+      const duplicate = await action(b);
+      assert.equal(duplicate.status, 409);
+      assert.equal((await duplicate.json()).error, 'already_reported');
     }
     assert.equal(await prisma.report.count({ where: { reporterId: buyer.id, listingId: listing.id } }), 1);
-    assert.equal(await prisma.userReport.count({ where: { reporterId: buyer.id, targetUserId: seller.id } }), 2);
+    assert.deepEqual(await prisma.userReport.findMany({ where: { reporterId: buyer.id, targetUserId: seller.id }, select: { conversationId: true } }), [{ conversationId: thread.id }]);
+    assert.equal((await chatState(b)).isReported, true);
+    assert.equal((await chatState(a)).isReported, false);
     assert.equal((await hide(b)).status, 200);
     assert.equal(await visible(buyer.id), false);
     assert.equal(await visible(seller.id), true);
     assert.equal((await hide(a)).status, 200);
     assert.equal(await visible(seller.id), false);
     assert.ok(await prisma.conversationMessage.findUnique({ where: { id: original.id } }));
-    assert.equal(await prisma.evidenceCase.count({ where }), 3);
+    assert.equal(await prisma.evidenceCase.count({ where }), 2);
     await prisma.conversationMessage.create({ data: { conversationId: thread.id, senderId: seller.id, body: 'new message' } });
     assert.equal(await visible(buyer.id), true);
     assert.equal(await visible(seller.id), true);
+
+    const scope = { reporterId: buyer.id, conversationId: thread.id };
+    const first = await prisma.userReport.findFirstOrThrow({ where: scope });
+    await prisma.userReport.update({ where: { id: first.id }, data: { resolution: 'review' } });
+    assert.equal((await chatState(b)).isReported, true);
+    assert.equal((await viaChat(b)).status, 409);
+    assert.equal(await prisma.evidenceCase.count({ where }), 2);
+    await prisma.userReport.update({ where: { id: first.id }, data: { status: 'dismissed', resolution: 'dismiss', resolvedAt: new Date() } });
+    assert.equal((await chatState(b)).isReported, false);
+    assert.equal((await viaChat(b)).status, 201);
+    assert.equal((await viaChat(b)).status, 409);
+    const next = await prisma.userReport.findMany({ where: { ...scope, status: 'open' } });
+    assert.equal(next.length, 1);
+    assert.notEqual(next[0].id, first.id);
+    assert.equal(await prisma.evidenceCase.count({ where }), 3);
+    assert.equal((await report(b)).status, 409);
+    t.after(async () => { await prisma.adminAuditLog.deleteMany({ where: { targetId: next[0].id } }); });
+    assert.equal((await setUserReportModerationStatus(next[0].id, 'restrict')).status, 'reviewed');
+    for (const [token, actor] of [[a, seller], [b, buyer]] as const) {
+      const state = await chatState(token);
+      assert.equal(state.isReported, false);
+      assert.equal(state.blockStatus.administrative, true);
+      assert.equal((await listUserConversationsPage(actor.id)).items.find(row => row.id === thread.id)?.deletionRestricted, true);
+      const removal = await hide(token);
+      assert.equal(removal.status, 403);
+      assert.equal((await removal.json()).error, 'conversation_deletion_restricted');
+      for (const mode of token === a ? ['for_me', 'for_everyone'] : ['for_me']) {
+        const denied = await send(req(token, path, { action: 'delete_message', mode, messageId: original.id }), chat);
+        assert.equal(denied.status, 403);
+        assert.equal((await denied.json()).error, 'conversation_deletion_restricted');
+      }
+      assert.equal(await visible(actor.id), true);
+    }
+    const preserved = await prisma.conversationMessage.findUniqueOrThrow({ where: { id: original.id } });
+    assert.equal(preserved.body, original.body);
+    assert.equal(preserved.type, original.type);
+    const markers = Object.keys(preserved.metadata ?? {});
+    assert.ok(!markers.includes('deletedFor') && !markers.includes('deletedForEveryone'));
+
   } finally {
     const ids = (await prisma.evidenceCase.findMany({ where, select: { id: true } })).map(row => row.id);
     await prisma.evidenceCase.updateMany({ where, data: { status: 'disposing' } });

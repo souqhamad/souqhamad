@@ -15,11 +15,15 @@ export function accountState(user: { deletedAt?: string | null; closedBy?: strin
 export const accountActions = {
   disable: 'تعطيل إداري',
   restore: 'إعادة تفعيل الحساب',
+  unlink: 'فك ارتباط رقم الجوال',
+  allow: 'السماح بإعادة التسجيل',
   self: 'حذف ذاتي',
   permanent: 'حذف إداري نهائي',
 };
 
 export function accountAction(action: string, metadata?: Record<string, unknown> | null) {
+  if (action === 'update_user' && metadata?.operation === 'unlink_phone') return 'unlink';
+  if (action === 'update_user' && metadata?.operation === 'allow_reregistration') return 'allow';
   if (action === 'update_user' && (metadata?.updates as { accountStatus?: string })?.accountStatus === 'active') return 'restore';
   if (action !== 'delete_user') return;
   if (metadata?.operation === 'self_user_delete') return 'self';

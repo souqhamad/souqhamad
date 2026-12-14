@@ -79,7 +79,7 @@ type RealtimePayloadByType = {
       | 'deleted';
   };
   moderation_updated: {
-    entity: 'listing' | 'report';
+    entity: 'listing' | 'report' | 'listing_report' | 'conversation_report' | 'conversation_access';
     entityId: string;
     status: string;
   };

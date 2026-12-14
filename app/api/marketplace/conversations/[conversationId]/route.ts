@@ -8,6 +8,7 @@ import {
   deleteConversationForUser,
   getConversationBlockStatus,
   getConversationForUser,
+  hasReportedConversation,
   markConversationsDeliveredForUser,
   markConversationReadForUser,
   reportConversationUser,
@@ -42,6 +43,11 @@ const blockUserSchema = z.object({
 const unblockUserSchema = z.object({
   action: z.literal('unblock_user'),
 });
+const deletionRestrictedError = {
+  error: 'conversation_deletion_restricted',
+  message: 'قيّدت الإدارة هذه المحادثة. لا يمكن مسحها أو حذف رسائلها.',
+};
+
 const deleteMessageSchema = z.object({
   action: z.literal('delete_message'),
   messageId: z.string().min(1),
@@ -87,13 +93,13 @@ export async function GET(request: Request, context: RouteContext) {
     return Response.json({ error: 'conversation_not_found' }, { status: 404 });
   }
 
-  const blockStatus = await getConversationBlockStatus(
-    conversationId,
-    session.user.id,
-  );
+  const [blockStatus, isReported] = await Promise.all([
+    getConversationBlockStatus(conversationId, session.user.id),
+    hasReportedConversation(conversationId, session.user.id),
+  ]);
 
   return Response.json(
-    { conversation, blockStatus },
+    { conversation, blockStatus, isReported },
     { headers: noStoreHeaders },
   );
 }
@@ -115,6 +121,9 @@ export async function DELETE(request: Request, context: RouteContext) {
 
   const { conversationId } = await context.params;
   const result = await deleteConversationForUser(conversationId, session.user.id);
+  if (result.status === 'deletion_restricted') {
+    return Response.json(deletionRestrictedError, { status: 403, headers: noStoreHeaders });
+  }
 
   if (result.status === 'not_found') {
     return Response.json({ error: 'conversation_not_found' }, { status: 404 });
@@ -281,6 +290,10 @@ export async function POST(request: Request, context: RouteContext) {
     };
 
     return completeConversationResponse(idempotency, responseBody, 409);
+  }
+
+  if (result.status === 'deletion_restricted') {
+    return completeConversationResponse(idempotency, deletionRestrictedError, 403);
   }
 
   if (result.status === 'not_allowed') {

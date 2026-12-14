@@ -223,7 +223,6 @@ test('customer mutation apis are scoped to the authenticated user', () => {
     ['app', 'api', 'marketplace', 'listings', '[listingId]', 'reports', 'route.ts'],
     ['app', 'api', 'marketplace', 'users', '[userId]', 'follow', 'route.ts'],
     ['app', 'api', 'marketplace', 'users', '[userId]', 'ratings', 'route.ts'],
-    ['app', 'api', 'marketplace', 'users', '[userId]', 'reports', 'route.ts'],
   ];
 
   for (const routeSegments of ownedMarketplaceRoutes) {
@@ -232,6 +231,15 @@ test('customer mutation apis are scoped to the authenticated user', () => {
     assert.match(route, /auth_required/);
     assert.match(route, /session\.user\.id/);
   }
+});
+
+test('retired profile reports require authentication and never mutate a customer record', () => {
+  const route = readProjectFile('app', 'api', 'marketplace', 'users', '[userId]', 'reports', 'route.ts');
+  assert.match(route, /getAuthSession/);
+  assert.match(route, /auth_required/);
+  assert.match(route, /profile_reporting_removed/);
+  assert.match(route, /status: 410/);
+  assert.doesNotMatch(route, /createUserReport|prisma\./);
 });
 
 test('cloud storage deletions stay behind listing permissions and retired maintenance cannot schedule them', () => {

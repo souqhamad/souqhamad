@@ -27,6 +27,7 @@ export function useAdminAccess(requiredRole: AdminAccessRole = 'admin') {
   }, [verifySession, requiredRole]);
 
   return {
+    adminUserId: allowed ? session.user?.id : undefined,
     adminAccessRole: allowed ? session.user?.role as AdminAccessRole : null,
     isAdminAccessAllowed: allowed && !isSessionLoading,
     isAdminAccessChecking: isSessionLoading,

@@ -2162,122 +2162,6 @@ export async function rateSeller(
   };
 }
 
-export async function reportUserDirect(
-  targetUserId: string,
-  reporter: Actor,
-  input: { reason: string; details?: string },
-) {
-  const reporterId = getActorId(reporter);
-  await requirePhone(reporter);
-
-  if (reporterId === targetUserId) {
-    return {
-      status: 'self_report_blocked' as const,
-      report: null,
-    };
-  }
-
-  if (!shouldUseDatabaseStore()) {
-    return memoryStore.reportUser(reporterId, targetUserId, input);
-  }
-
-  const targetUser = await prisma.user.findFirst({
-    where: { id: targetUserId, deletedAt: null },
-    select: { id: true },
-  });
-
-  if (!targetUser) {
-    return {
-      status: 'not_found' as const,
-      report: null,
-    };
-  }
-
-  const existingOpenReport = await prisma.userReport.findFirst({
-    where: {
-      reporterId,
-      targetUserId,
-      conversationId: null,
-      status: 'open',
-    },
-  });
-
-  if (existingOpenReport) {
-    return {
-      status: 'already_reported' as const,
-      report: {
-        id: existingOpenReport.id,
-        reporterId: existingOpenReport.reporterId,
-        targetUserId: existingOpenReport.targetUserId,
-        reason: existingOpenReport.reason,
-        details: existingOpenReport.details ?? undefined,
-        status: existingOpenReport.status,
-        createdAt: existingOpenReport.createdAt.toISOString(),
-        updatedAt: existingOpenReport.updatedAt.toISOString(),
-      },
-    };
-  }
-
-  await ensureActorUser(reporter);
-
-  let duplicate = false;
-  const report = await prisma.$transaction(async tx => {
-    await requirePhone(reporter, tx);
-    await prepareEvidencePhones(tx, reporterId, targetUserId);
-    const created = await tx.userReport.create({
-      data: {
-        reporterId,
-        targetUserId,
-        reason: input.reason,
-        details: input.details,
-        status: 'open',
-      },
-    });
-    await tx.evidenceCase.findUniqueOrThrow({ where: { sourceType_sourceId: { sourceType: 'UserReport', sourceId: created.id } } });
-    return created;
-  })
-    .catch(async (error) => {
-      if (
-        !(error instanceof Prisma.PrismaClientKnownRequestError) ||
-        error.code !== 'P2002'
-      ) {
-        throw error;
-      }
-
-      duplicate = true;
-      return prisma.userReport.findFirstOrThrow({
-        where: {
-          reporterId,
-          targetUserId,
-          conversationId: null,
-          status: 'open',
-        },
-      });
-    });
-
-  if (!duplicate) {
-    scheduleEvidenceCopy('UserReport', report.id);
-    safelyPublishRealtimeEvent({
-      type: 'moderation_updated', payload: { entity: 'report', entityId: report.id, status: report.status },
-      visibility: { includeAdmins: true },
-    });
-  }
-
-  return {
-    status: duplicate ? 'already_reported' as const : 'reported' as const,
-    report: {
-      id: report.id,
-      reporterId: report.reporterId,
-      targetUserId: report.targetUserId,
-      reason: report.reason,
-      details: report.details ?? undefined,
-      status: report.status,
-      createdAt: report.createdAt.toISOString(),
-      updatedAt: report.updatedAt.toISOString(),
-    },
-  };
-}
-
 export async function listSellerListingsPage(
   sellerId: string,
   filters: PaginationInput = {},
@@ -3238,6 +3122,34 @@ async function protectContacts<T extends Conversation>(rows: T[], viewerId: stri
   return rows;
 }
 
+async function restrictedConversationPeers(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  peerIds: string[],
+) {
+  if (!peerIds.length) return new Set<string>();
+  const blocks = await tx.userBlock.findMany({
+    where: {
+      reason: 'admin_moderation',
+      OR: [
+        { blockerId: userId, blockedId: { in: peerIds } },
+        { blockedId: userId, blockerId: { in: peerIds } },
+      ],
+    },
+    select: { blockerId: true, blockedId: true },
+  });
+  return new Set(blocks.map(block => block.blockerId === userId ? block.blockedId : block.blockerId));
+}
+
+// Serialize customer deletions with administrative restrictions on the same pair.
+async function deletionRestricted(
+  tx: Prisma.TransactionClient,
+  { buyerId, sellerId }: { buyerId: string; sellerId: string },
+) {
+  await lockConversationUserPair(tx, buyerId, sellerId);
+  return (await restrictedConversationPeers(tx, buyerId, [sellerId])).has(sellerId);
+}
+
 export async function listUserConversationsPage(
   userId: string,
   filters: PaginationInput = {},
@@ -3304,7 +3216,16 @@ export async function listUserConversationsPage(
     take: pagination.take,
   });
 
-  return toPaginatedResponse(await protectContacts(conversations.map(toConversationRecord), userId), pagination);
+  const rows = conversations.map(toConversationRecord);
+  const peerId = (row: Conversation) => row.buyerId === userId ? row.sellerId : row.buyerId;
+  const [visible, restricted] = await Promise.all([
+    protectContacts(rows, userId),
+    restrictedConversationPeers(prisma, userId, [...new Set(rows.map(peerId))]),
+  ]);
+  return toPaginatedResponse(visible.map(row => ({
+    ...row,
+    deletionRestricted: restricted.has(peerId(row)),
+  })), pagination);
 }
 
 export async function getConversationForUser(
@@ -3400,24 +3321,29 @@ export async function deleteConversationForUser(
     return { status: 'not_found' as const };
   }
 
-  await prisma.conversationMessage.upsert({
-    where: {
-      id: `${conversation.id}:hidden:${userId}`,
-    },
-    create: {
-      id: `${conversation.id}:hidden:${userId}`,
-      conversationId: conversation.id,
-      senderId: userId,
-      body: 'conversation_hidden',
-      status: 'blocked',
-      type: 'conversation_hidden',
-      reasons: ['hidden_by_user'],
-      metadata: toPrismaJsonObject({ hiddenBy: userId }),
-    },
-    update: {
-      metadata: toPrismaJsonObject({ hiddenBy: userId }),
-    },
+  const hidden = await prisma.$transaction(async tx => {
+    if (await deletionRestricted(tx, conversation)) return false;
+    await tx.conversationMessage.upsert({
+      where: {
+        id: `${conversation.id}:hidden:${userId}`,
+      },
+      create: {
+        id: `${conversation.id}:hidden:${userId}`,
+        conversationId: conversation.id,
+        senderId: userId,
+        body: 'conversation_hidden',
+        status: 'blocked',
+        type: 'conversation_hidden',
+        reasons: ['hidden_by_user'],
+        metadata: toPrismaJsonObject({ hiddenBy: userId }),
+      },
+      update: {
+        metadata: toPrismaJsonObject({ hiddenBy: userId }),
+      },
+    });
+    return true;
   });
+  if (!hidden) return { status: 'deletion_restricted' as const };
 
   safelyPublishRealtimeEvent({
     type: 'conversation_updated',
@@ -3444,8 +3370,9 @@ function mergeConversationMessageMetadata(
   field: 'readBy' | 'deliveredTo' | 'deletedFor' | 'deletedForEveryone',
   value: Record<string, string>,
   deleteEveryone = false,
+  tx: Prisma.TransactionClient = prisma,
 ) {
-  return prisma.$executeRaw`
+  return tx.$executeRaw`
     UPDATE "ConversationMessage" AS message
     SET "metadata" =
       (CASE WHEN jsonb_typeof(message."metadata") = 'object'
@@ -3626,7 +3553,7 @@ export async function deleteConversationMessageForUser(
       mode,
     );
 
-    if (result.conversation) {
+    if (result.status === 'deleted' && result.conversation) {
       safelyPublishRealtimeEvent({
         type: 'conversation_updated',
         payload: {
@@ -3671,23 +3598,27 @@ export async function deleteConversationMessageForUser(
     };
   }
 
-  const deletedAt = new Date().toISOString();
+  const deleted = await prisma.$transaction(async tx => {
+    if (await deletionRestricted(tx, message.conversation)) return false;
+    const deletedAt = new Date().toISOString();
+    if (mode === 'for_everyone') {
+      await mergeConversationMessageMetadata(message.id, userId, 'deletedForEveryone', {
+        by: userId,
+        at: deletedAt,
+      }, true, tx);
+    } else {
+      await mergeConversationMessageMetadata(message.id, userId, 'deletedFor', {
+        [userId]: deletedAt,
+      }, false, tx);
+    }
 
-  if (mode === 'for_everyone') {
-    await mergeConversationMessageMetadata(message.id, userId, 'deletedForEveryone', {
-      by: userId,
-      at: deletedAt,
-    }, true);
-  } else {
-    await mergeConversationMessageMetadata(message.id, userId, 'deletedFor', {
-      [userId]: deletedAt,
+    await tx.conversation.update({
+      where: { id: conversationId },
+      data: { updatedAt: new Date() },
     });
-  }
-
-  await prisma.conversation.update({
-    where: { id: conversationId },
-    data: { updatedAt: new Date() },
+    return true;
   });
+  if (!deleted) return { status: 'deletion_restricted' as const };
 
   const conversation = await getConversationForUser(conversationId, userId);
 
@@ -3771,6 +3702,39 @@ export async function readVerifiedListingPhone(buyer: AuthSessionUser, listingId
       phoneNumber: true, phoneVerifiedAt: true, verifiedPhoneHash: true, deletedAt: true,
     } }));
   });
+}
+
+// Only notify the affected accounts to refresh their own state. No report
+// identifiers, participants, details or decisions belong in customer events.
+function refreshReportState(
+  entity: 'listing_report' | 'conversation_report' | 'conversation_access',
+  entityId: string,
+  ...userIds: string[]
+) {
+  safelyPublishRealtimeEvent({
+    type: 'moderation_updated',
+    payload: { entity, entityId, status: 'changed' },
+    visibility: { userIds },
+  });
+}
+
+function refreshConversationDecision(report: {
+  conversationId?: string | null; reporterId: string; targetUserId: string; status: string;
+}, restricted: boolean) {
+  if (!report.conversationId || report.status === 'open') return;
+  if (restricted) {
+    refreshReportState('conversation_access', report.conversationId, report.reporterId, report.targetUserId);
+  } else {
+    refreshReportState('conversation_report', report.conversationId, report.reporterId);
+  }
+}
+
+export async function hasReportedConversation(conversationId: string, reporterId: string) {
+  if (!shouldUseDatabaseStore()) return memoryStore.hasReportedConversation(conversationId, reporterId);
+  return Boolean(await prisma.userReport.findFirst({
+    where: { reporterId, conversationId, status: 'open' },
+    select: { id: true },
+  }));
 }
 
 export async function getConversationBlockStatus(
@@ -4037,7 +4001,9 @@ export async function reportConversationUser(
   await requirePhone(reporter);
 
   if (!shouldUseDatabaseStore()) {
-    return memoryStore.reportConversationUser(conversationId, reporterId, input);
+    const result = memoryStore.reportConversationUser(conversationId, reporterId, input);
+    if (result.status === 'reported') refreshReportState('conversation_report', conversationId, reporterId);
+    return result;
   }
 
   const conversation = await getConversationForUser(conversationId, reporterId);
@@ -4979,6 +4945,7 @@ export async function reportListing(
     const result = memoryStore.reportListing(listingId, reporterId, reason, details);
 
     if (result.listing && !result.alreadyReported) {
+      refreshReportState('listing_report', listingId, reporterId);
       safelyPublishRealtimeEvent({
         type: 'ad_updated',
         payload: {
@@ -5042,6 +5009,7 @@ export async function reportListing(
   const { report, alreadyReported } = result;
   if (!alreadyReported) {
     scheduleEvidenceCopy('Report', report.id);
+    refreshReportState('listing_report', listingId, reporterId);
     safelyPublishRealtimeEvent({
       type: 'ad_updated',
       payload: {
@@ -5291,11 +5259,15 @@ export async function setUserReportModerationStatus(
   beforeMutation?: StaffMutationGuard,
 ) {
   if (!shouldUseDatabaseStore()) {
-    return memoryStore.setUserReportModerationStatus(
+    const result = memoryStore.setUserReportModerationStatus(
       reportId,
       resolution,
       admin ? getActorId(admin) : undefined,
     );
+    if (result.report && result.status !== 'already_resolved') {
+      refreshConversationDecision(result.report, resolution === 'restrict' || resolution === 'close_conversation');
+    }
+    return result;
   }
 
   const status: UserReportStatus =
@@ -5385,6 +5357,7 @@ export async function setUserReportModerationStatus(
   if (report === 'already_resolved') {
     return { status: 'already_resolved' as const, report: null };
   }
+  refreshConversationDecision(report, shouldCloseConversation);
   safelyPublishRealtimeEvent({
     type: 'moderation_updated',
     payload: { entity: 'report', entityId: report.id, status: report.status },
@@ -5606,6 +5579,7 @@ export async function setReportModerationStatus(
     const result = memoryStore.setReportModerationStatus(reportId, status, listingStatus);
 
     if (result.report && result.status !== 'already_resolved') {
+      refreshReportState('listing_report', result.report.listingId, result.report.reporterId);
       safelyPublishRealtimeEvent({
         type: 'moderation_updated',
         payload: {
@@ -5702,6 +5676,7 @@ export async function setReportModerationStatus(
   if (report === 'listing_not_found') return { status: 'listing_not_found' as const, report: null };
 
   const mappedReport = toReportRecord(report.report);
+  refreshReportState('listing_report', mappedReport.listingId, mappedReport.reporterId);
   if (report.listing && report.previousListingStatus) {
     publishListingDecision(toListingRecord(report.listing), report.previousListingStatus);
   }

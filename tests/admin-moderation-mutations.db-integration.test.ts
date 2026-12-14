@@ -5,7 +5,7 @@ import type { Prisma } from '@prisma/client';
 import { DELETE as deleteListing } from '@/app/api/admin/listings/[listingId]/route';
 import { DELETE as deleteUserReport } from '@/app/api/admin/moderation/user-reports/[reportId]/route';
 import { DELETE as deleteListingReport, PATCH as resolveReport } from '@/app/api/admin/moderation/reports/[reportId]/route';
-import { listModerationQueuePage, addConversationMessage, blockConversationUser, setReportModerationStatus, setUserReportModerationStatus, unblockConversationUser } from '@/agent/marketplace/repository';
+import { deleteConversationForUser, deleteConversationMessageForUser, listModerationQueuePage, addConversationMessage, blockConversationUser, setReportModerationStatus, setUserReportModerationStatus, unblockConversationUser } from '@/agent/marketplace/repository';
 import { createSignedSession } from '@/lib/auth/session';
 import { prisma } from '@/lib/db/prisma';
 import { mockDatabaseMethod } from './helpers/mock-database-method';
@@ -261,6 +261,11 @@ test('PostgreSQL moderation waits for another conversation send and customers ca
     assert.equal((await blockConversationUser(conversations[1].id, f.buyer, 'personal_reason')).block?.reason, 'admin_moderation');
     assert.equal((await unblockConversationUser(conversations[1].id, f.buyer)).status, 'conversation_blocked');
     assert.equal((await addConversationMessage(conversations[1].id, f.seller, 'Blocked after moderation')).status, 'conversation_blocked');
+    const preserved = await prisma.conversationMessage.findFirstOrThrow({ where: { conversationId: conversations[1].id } });
+    assert.equal((await deleteConversationForUser(conversations[1].id, f.seller.id)).status, 'deletion_restricted');
+    assert.equal((await deleteConversationMessageForUser(conversations[1].id, preserved.id, f.buyer.id, 'for_everyone')).status, 'deletion_restricted');
+    assert.equal((await prisma.conversationMessage.findUniqueOrThrow({ where: { id: preserved.id } })).body, preserved.body);
+
     assert.equal(await prisma.conversationMessage.count({ where: { conversationId: conversations[1].id } }), 1);
   } finally {
     resume();

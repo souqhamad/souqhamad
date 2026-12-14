@@ -43,11 +43,10 @@ test('public seller profile exposes real trust actions without private seller AP
 
   assert.match(actions, /api\/marketplace\/users\/\$\{encodedSellerId\}\/follow/);
   assert.match(actions, /api\/marketplace\/users\/\$\{encodedSellerId\}\/ratings/);
-  assert.match(actions, /api\/marketplace\/users\/\$\{encodedSellerId\}\/reports/);
-  assert.match(actions, /seller-profile-report/);
+  assert.doesNotMatch(actions, /\/reports|seller-profile-report|reportSeller/);
   assert.match(actions, /<FloatingActionNotice/);
   assert.match(actions, /تم حفظ التقييم/);
-  assert.match(actions, /بلاغ من صفحة المعلن العامة/);
+  assert.doesNotMatch(actions, /إبلاغ|بلاغ من صفحة المعلن/);
   assert.doesNotMatch(actions, /سيتم تفعيل المتابعة في مرحلة لاحقة/);
   assert.doesNotMatch(actions, /MoreVertical/);
   assert.doesNotMatch(actions, /api\/marketplace\/sellers/);
@@ -69,7 +68,7 @@ test('repository public seller profile reads public accounts and published listi
   assert.doesNotMatch(repository, /email: seller\.email/);
 });
 
-test('seller trust routes reuse marketplace user paths and existing user reports', () => {
+test('seller profiles retain follow and rating actions and historical report storage', () => {
   const followRoute = readSource('app/api/marketplace/users/[userId]/follow/route.ts');
   const ratingRoute = readSource('app/api/marketplace/users/[userId]/ratings/route.ts');
   const reportRoute = readSource('app/api/marketplace/users/[userId]/reports/route.ts');
@@ -82,8 +81,8 @@ test('seller trust routes reuse marketplace user paths and existing user reports
   assert.match(followRoute, /self_follow_blocked/);
   assert.match(ratingRoute, /rateSeller/);
   assert.match(ratingRoute, /self_rating_blocked/);
-  assert.match(reportRoute, /reportUserDirect/);
-  assert.match(reportRoute, /already_reported/);
+  assert.doesNotMatch(reportRoute, /reportUserDirect|reserveIdempotencyKey|request\.json/);
+  assert.match(reportRoute, /profile_reporting_removed/);
   assert.match(migration, /UserReport_unique_open_direct_user_report/);
   assert.match(migration, /"conversationId" IS NULL/);
   assert.match(schema, /model SellerFollow/);
