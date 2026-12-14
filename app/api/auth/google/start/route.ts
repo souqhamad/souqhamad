@@ -57,6 +57,8 @@ export async function GET(request: Request) {
   authorizationUrl.searchParams.set('client_id', clientId);
   authorizationUrl.searchParams.set('redirect_uri', callbackUrl.toString());
   authorizationUrl.searchParams.set('response_type', 'code');
+  // Keep the single-use authorization code out of URLs recorded by the host.
+  authorizationUrl.searchParams.set('response_mode', 'form_post');
   authorizationUrl.searchParams.set('scope', 'openid email profile');
   authorizationUrl.searchParams.set('state', oauthState);
   authorizationUrl.searchParams.set('prompt', 'select_account');
@@ -65,7 +67,9 @@ export async function GET(request: Request) {
     Location: authorizationUrl.toString(),
   });
 
-  headers.set('Set-Cookie', createOauthStateCookie(oauthState));
+  headers.set('Set-Cookie', createOauthStateCookie(oauthState, { sameSite: 'None', secure: true }));
+  headers.set('Referrer-Policy', 'no-referrer');
+  headers.set('Cache-Control', 'no-store');
 
   return new NextResponse(null, {
     status: 302,

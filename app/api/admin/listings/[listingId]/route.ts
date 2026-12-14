@@ -1,5 +1,6 @@
 import { permanentListingBlocker } from '@/lib/admin/maintenance';
 import { phoneGateEnabled } from '@/lib/auth/phone-verification';
+import { observeRejection } from '@/lib/api/rejection-log';
 import { assertStaffMutationAccess, withStaffMutationProtection } from '@/lib/auth/staff-mutation';
 import type { Listing, ListingImage } from '@prisma/client';
 import { z } from 'zod';
@@ -337,7 +338,8 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
 }
 
 export async function DELETE(request: Request, context: RouteContext) {
-  return withStaffMutationProtection(deleteWithCurrentAccess)(request, context);
+  const response = await withStaffMutationProtection(deleteWithCurrentAccess)(request, context);
+  return observeRejection('listing_delete', response);
 }
 
 async function deleteWithCurrentAccess(request: Request, context: RouteContext) {

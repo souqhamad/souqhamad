@@ -48,8 +48,7 @@ export async function POST(request: Request) {
     if (error instanceof Error && error.message === 'ACCOUNT_SOFT_DELETED') {
       return Response.json({ error: 'account_deactivated' }, { status: 403, headers: noStoreHeaders });
     }
-    const errorName = error instanceof Error ? error.name : 'UnknownError';
-    console.error(`[apple_native_auth] failed=${errorName}`);
+    console.error('[apple_native_auth] failed');
     return Response.json({ error: 'apple_native_auth_failed' }, { status: 502, headers: noStoreHeaders });
   }
 }

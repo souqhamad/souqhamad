@@ -1,4 +1,5 @@
 import { reportDeletionReason } from '@/lib/admin/report-retention';
+import { observeRejection } from '@/lib/api/rejection-log';
 import { assertStaffMutationAccess, withStaffMutationProtection } from '@/lib/auth/staff-mutation';
 import { z } from 'zod';
 import { actOnCaseEvidence, readCaseEvidence, withEvidenceProtection } from '@/agent/marketplace/evidence';
@@ -69,7 +70,8 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
 }
 
 export async function DELETE(request: Request, context: RouteContext) {
-  return withStaffMutationProtection(deleteWithCurrentAccess)(request, context);
+  const response = await withStaffMutationProtection(deleteWithCurrentAccess)(request, context);
+  return observeRejection('conversation_report_delete', response);
 }
 
 async function deleteWithCurrentAccess(request: Request, context: RouteContext) {

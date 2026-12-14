@@ -2,6 +2,7 @@ import { phoneDenial } from '@/lib/auth/phone-verification';
 import { isNewListingPublication } from '@/agent/marketplace/listing-limits';
 import { assertSellerListingPublicationAvailable, getListing, listSellerListingsPage } from '@/agent/marketplace/repository';
 import { listingCreationErrorResponse } from '@/lib/api/listing-creation-error';
+import { observeRejection } from '@/lib/api/rejection-log';
 import { noStoreHeaders } from '@/lib/api/no-store';
 import { getAuthSession } from '@/lib/auth/session';
 import { parsePaginationFromRequest } from '@/lib/pagination';
@@ -31,12 +32,12 @@ export async function GET(request: Request) {
     try {
       if (!listing || isNewListingPublication(listing)) {
         const denial = await phoneDenial(session.user);
-        if (denial) return denial;
+        if (denial) return observeRejection('publication_check', denial);
         await assertSellerListingPublicationAvailable(session.user.id);
       }
     } catch (error) {
       const creationError = listingCreationErrorResponse(error);
-      if (creationError) return creationError;
+      if (creationError) return observeRejection('publication_check', creationError);
       throw error;
     }
     return new Response(null, { status: 204, headers: noStoreHeaders });
@@ -45,7 +46,7 @@ export async function GET(request: Request) {
   // Released clients check before opening the editor. Saving has its own draft limit.
   if (searchParams.get('checkCreation') === '1') {
     const denial = await phoneDenial(session.user);
-    if (denial) return denial;
+    if (denial) return observeRejection('creation_check', denial);
     return new Response(null, { status: 204, headers: noStoreHeaders });
   }
 

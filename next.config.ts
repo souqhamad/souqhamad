@@ -4,6 +4,8 @@ import { getSecurityHeaders } from "./lib/security/headers";
 
 const nextConfig: NextConfig = {
   agentRules: false,
+  // Next's development request log is separate from the hosting provider's access log.
+  logging: { incomingRequests: { ignore: [/^\/api\/auth(?:\/|\?|$)/] } },
   // Match the largest existing API contract (Hamad's eight image attachments).
   // Each route still enforces its own smaller limit against actual body bytes.
   // The default 10 MiB proxy buffer otherwise truncates valid 12 MiB uploads.
@@ -22,6 +24,13 @@ const nextConfig: NextConfig = {
       {
         source: "/(.*)",
         headers: getSecurityHeaders(),
+      },
+      {
+        source: "/api/auth/:path*",
+        headers: [
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "Cache-Control", value: "private, no-store" },
+        ],
       },
       {
         // Service worker must always revalidate and never be cached by a proxy.

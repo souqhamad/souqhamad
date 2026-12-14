@@ -18,18 +18,18 @@ import {
 } from '@/lib/auth/session';
 import { persistGoogleUserRegistration } from '@/lib/auth/google';
 import {
-  createMobileAuthBridgeUrl,
   createMobileAuthErrorCallbackUrl,
   createMobileAuthTicket,
   isMobileAuthStateValid,
   parseMobileAuthState,
 } from '@/lib/auth/mobile-oauth';
 import { getAppBaseUrl } from '@/lib/app-url';
+import { noStoreHeaders } from '@/lib/api/no-store';
+import { rejectOversizedRequest } from '@/lib/api/request-size';
 
 type GoogleTokenResponse = {
   access_token?: string;
   error?: string;
-  error_description?: string;
 };
 
 type GoogleUserInfo = {
@@ -54,7 +54,7 @@ function redirectAfterGoogleAuth(
 ) {
   const response = NextResponse.redirect(
     new URL(sanitizeAuthReturnTo(returnTo), getAppBaseUrl(request)),
-    { headers: { 'Cache-Control': 'no-store' } },
+    { headers: { ...noStoreHeaders, 'Referrer-Policy': 'no-referrer' } },
   );
 
   if (sessionCookie) {
@@ -74,10 +74,39 @@ function redirectToMobileAuthError(error: string) {
   return response;
 }
 
-export async function GET(request: Request) {
-  const url = new URL(request.url);
-  const code = url.searchParams.get('code');
-  const state = url.searchParams.get('state');
+function escapeHtml(value: string) {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function continueMobileAuthPost(request: Request, ticket: string) {
+  const action = new URL('/api/auth/mobile/callback', getAppBaseUrl(request)).toString();
+  const response = new Response(
+    `<!doctype html><html lang="en"><meta charset="utf-8"><title>Continue sign-in</title>` +
+    `<form id="continue" method="post" action="${escapeHtml(action)}">` +
+    `<input type="hidden" name="ticket" value="${escapeHtml(ticket)}">` +
+    `<noscript><button type="submit">Continue to Souq Hamad</button></noscript></form>` +
+    `<script>document.getElementById('continue').submit()</script></html>`,
+    {
+      headers: {
+        ...noStoreHeaders,
+        'Content-Type': 'text/html; charset=utf-8',
+        'Referrer-Policy': 'no-referrer',
+        'Set-Cookie': clearOauthStateCookie(),
+      },
+    },
+  );
+  return response;
+}
+
+async function handleCallback(request: Request, params: URLSearchParams) {
+  // GET remains available for a callback already in progress during deployment.
+  const code = params.get('code');
+  const state = params.get('state');
   const mobileState = parseMobileAuthState(state);
   const browserState = parseOauthState(state);
   const browserReturnTo = browserState?.returnTo ?? '/';
@@ -151,9 +180,8 @@ export async function GET(request: Request) {
         grant_type: 'authorization_code',
       }),
     });
-  } catch (error) {
-    const errorName = error instanceof Error ? error.name : 'UnknownError';
-    console.warn(`[google_auth] token_exchange_request_failed=${errorName}`);
+  } catch {
+    console.warn('[google_auth] token_exchange_request_failed');
 
     if (mobileState) {
       return redirectToMobileAuthError('google_token_exchange_failed');
@@ -167,16 +195,9 @@ export async function GET(request: Request) {
     | null;
 
   if (!tokenResponse.ok || !tokenJson?.access_token) {
-    const providerError =
-      typeof tokenJson?.error === 'string' ? tokenJson.error : 'unknown';
-    const providerDescription =
-      typeof tokenJson?.error_description === 'string'
-        ? tokenJson.error_description.replace(/[\r\n]+/g, ' ').slice(0, 180)
-        : 'none';
-
-    console.warn(
-      `[google_auth] token_exchange_failed status=${tokenResponse.status} error=${providerError} description=${providerDescription}`,
-    );
+    // Provider error fields can echo the authorization code or user input.
+    const providerError = tokenJson?.error === 'invalid_grant' ? 'invalid_grant' : 'provider_error';
+    console.warn(`[google_auth] token_exchange_failed status=${tokenResponse.status} reason=${providerError}`);
 
     if (mobileState) {
       return redirectToMobileAuthError(
@@ -257,8 +278,7 @@ export async function GET(request: Request) {
       });
     }
 
-    const errorName = error instanceof Error ? error.name : 'UnknownError';
-    console.error(`[google_auth] registration_failed=${errorName}`);
+    console.error('[google_auth] registration_failed');
 
     if (mobileState) {
       return redirectToMobileAuthError('google_registration_failed');
@@ -270,17 +290,33 @@ export async function GET(request: Request) {
   }
 
   if (mobileState) {
-    const response = NextResponse.redirect(
-      createMobileAuthBridgeUrl(
-        createMobileAuthTicket(registeredUser),
-        getAppBaseUrl(request),
-      ),
-    );
-
-    response.headers.append('Set-Cookie', clearOauthStateCookie());
-    return response;
+    return continueMobileAuthPost(request, createMobileAuthTicket(registeredUser));
   }
 
   const sessionCookie = createSessionCookie(registeredUser, scope);
   return redirectAfterGoogleAuth(request, browserDestination(browserReturnTo, registeredUser), { sessionCookie });
+}
+
+export async function GET(request: Request) {
+  return handleCallback(request, new URL(request.url).searchParams);
+}
+
+export async function POST(request: Request) {
+  if (!/^application\/x-www-form-urlencoded(?:;|$)/i.test(request.headers.get('content-type') ?? '')) {
+    return Response.json({ error: 'invalid_google_callback' }, { status: 400, headers: noStoreHeaders });
+  }
+  const oversized = await rejectOversizedRequest(request, 8192);
+  if (oversized) return oversized;
+  let params: URLSearchParams;
+  try {
+    const form = await request.formData();
+    params = new URLSearchParams();
+    for (const key of ['code', 'state', 'error', 'error_description'] as const) {
+      const value = form.get(key);
+      if (typeof value === 'string') params.set(key, value);
+    }
+  } catch {
+    return Response.json({ error: 'invalid_google_callback' }, { status: 400, headers: noStoreHeaders });
+  }
+  return handleCallback(request, params);
 }

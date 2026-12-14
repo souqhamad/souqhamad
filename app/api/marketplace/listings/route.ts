@@ -14,6 +14,7 @@ import {
 import { getMaxListingImagesPerListing } from '@/agent/marketplace/listing-image-limits';
 import { reserveIdempotencyKey } from '@/lib/api/idempotency';
 import { listingCreationErrorResponse } from '@/lib/api/listing-creation-error';
+import { observeRejection } from '@/lib/api/rejection-log';
 import { noStoreHeaders } from '@/lib/api/no-store';
 import { enforceApiRateLimit } from '@/lib/api/rate-limit';
 import { rejectOversizedRequest } from '@/lib/api/request-size';
@@ -127,6 +128,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  return observeRejection('listing_submit', await submitListing(request));
+}
+
+async function submitListing(request: Request) {
   const session = getAuthSession(request);
 
   if (!session) {

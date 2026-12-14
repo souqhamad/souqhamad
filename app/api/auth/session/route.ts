@@ -95,9 +95,8 @@ export async function GET(request: Request) {
           });
         }
       }
-    } catch (error) {
-      const errorName = error instanceof Error ? error.name : 'UnknownError';
-      console.error(`[auth_session] profile_lookup_failed=${errorName}`);
+    } catch {
+      console.error('[auth_session] profile_lookup_failed');
     }
   }
 

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { noStoreHeaders } from '@/lib/api/no-store';
+import { observeRejection } from '@/lib/api/rejection-log';
 import { rejectOversizedRequest } from '@/lib/api/request-size';
 import { getAuthSession, isSessionVersionCurrent } from '@/lib/auth/session';
 import { changeInterval, maskPhone, phoneGateEnabled, verifiedContact } from '@/lib/auth/phone-verification';
@@ -42,7 +43,8 @@ async function handle(request: Request) {
     return reply({ verified: true });
   } catch (error) {
     const failure = error instanceof OtpFailure ? error : new OtpFailure('unavailable', 503);
-    return reply({ error: failure.code, message: failure.message }, failure.status, failure.retry);
+    return observeRejection('phone_verification',
+      reply({ error: failure.code, message: failure.message }, failure.status, failure.retry));
   }
 }
 

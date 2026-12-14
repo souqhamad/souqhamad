@@ -1,3 +1,4 @@
+import { observeRejection } from '@/lib/api/rejection-log';
 import { getAuthSession } from '@/lib/auth/session';
 import { enforceApiRateLimit, getApiRateLimitClientId } from '@/lib/api/rate-limit';
 import { acquireRealtimeConnection, realtimeConnectionLifetimeMs } from '@/lib/realtime/stream-limits';
@@ -27,7 +28,7 @@ export async function GET(request: Request) {
     namespace: 'realtime_stream', actorId: session?.user.id,
     maxRequests: 30, windowMs: 60_000,
   });
-  if (rateLimitResponse) return rateLimitResponse;
+  if (rateLimitResponse) return observeRejection('realtime_stream', rateLimitResponse);
   const context = await resolveRealtimeSubscriberContext(session).catch(() => undefined);
   if (context === undefined) return Response.json({ error: 'realtime_unavailable' }, {
     status: 503, headers: { 'Cache-Control': 'private, no-store' },
@@ -40,9 +41,9 @@ export async function GET(request: Request) {
     parseLastEventId(url.searchParams.get('lastEventId'));
   const releaseConnection = acquireRealtimeConnection(context.userId
     ? `user:${context.userId}` : `client:${getApiRateLimitClientId(request)}`);
-  if (!releaseConnection) return Response.json({ error: 'realtime_capacity_exceeded' }, {
+  if (!releaseConnection) return observeRejection('realtime_stream', Response.json({ error: 'realtime_capacity_exceeded' }, {
     status: 429, headers: { 'Cache-Control': 'private, no-store', 'Retry-After': '5' },
-  });
+  }));
   let cleanup: (() => void) | undefined;
   let flushStream: () => Promise<void> = async () => {};
   const stream = new ReadableStream<Uint8Array>({
