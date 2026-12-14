@@ -376,7 +376,7 @@ test('admin listings search supports listing id lookup', () => {
   const page = readProjectFile('app', 'admin', 'listings', 'page.tsx');
 
   assert.match(route, /id:\s*\{\s*contains:\s*query,\s*mode:\s*'insensitive' as const\s*\}/);
-  assert.match(page, /placeholder="[^"]*رقم الإعلان/);
+  assert.match(page, /placeholder=\{adminAccessRole === 'moderator' \? '[^']*رقم الإعلان[^']*' : '[^']*رقم الجوال[^']*رقم الإعلان/);
 });
 
 test('admin listings offer permanent deletion only for deleted listings', () => {

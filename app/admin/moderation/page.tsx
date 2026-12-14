@@ -1,6 +1,7 @@
 'use client';
 
 import { adminSignInHref } from '@/lib/auth/admin-sign-in';
+import { contactSearchHeaders } from '@/lib/admin/contact-search';
 
 import { AdminPageHeading } from '@/components/admin/page-heading';
 import { displayValue, TechnicalDetails } from '@/components/admin/record-details';
@@ -583,7 +584,12 @@ function AdminModerationPageContent() {
   const params = useSearchParams();
   const focusedReportId = params.get('reportId') ?? '';
   const focusedSource = params.get('sourceType') ?? '';
-  const [filters, setFilters] = useState<Filters>(() => linkedFilters(params, ['type', 'status', 'listingId', 'reporterId', 'targetUserId']));
+  const [filters, setFilters] = useState<Filters>(() => {
+    const initial = linkedFilters(params, ['type', 'status', 'listingId', 'reporterId', 'targetUserId']);
+    // Old bookmarks must still show retained profile reports under "all".
+    if (initial.type === 'Profile' || initial.type === 'UserReport') delete initial.type;
+    return initial;
+  });
   const search = new URLSearchParams(filters).toString();
   const reportsOnly = Boolean(focusedReportId || search);
   const selectedType = focusedReportId ? focusedSource : filters.type;
@@ -655,8 +661,11 @@ function AdminModerationPageContent() {
       }
       if (!request.isCurrent()) return;
 
-      const focusQuery = focusedReportId ? `&reportId=${encodeURIComponent(focusedReportId)}&sourceType=${encodeURIComponent(focusedSource)}` : search ? `&${search}` : '';
-      const response = await fetch(`/api/admin/moderation?page=${page}&limit=20${focusQuery}`, {
+      const params = new URLSearchParams(focusedReportId
+        ? { reportId: focusedReportId, sourceType: focusedSource } : search);
+      const headers = contactSearchHeaders('moderation', params);
+      const response = await fetch(`/api/admin/moderation?page=${page}&limit=20${params.size ? '&' + params : ''}`, {
+        headers,
         cache: 'no-store',
         signal: request.signal,
       });
@@ -668,7 +677,7 @@ function AdminModerationPageContent() {
       }
 
       if (response.status === 403) {
-        setNotice('هذه الصفحة مخصصة للمسؤول فقط.');
+        setNotice(Object.keys(headers).length ? 'البحث برقم الجوال متاح للمالك والمدير فقط.' : 'هذه الصفحة مخصصة للمسؤول فقط.');
         setQueue({ listings: [], reports: [], userReports: [] });
         return;
       }
@@ -1041,19 +1050,19 @@ function AdminModerationPageContent() {
 
         {!focusedReportId && <RecordFilters label="تصفية البلاغات" values={filters} onApply={setFilters} instant={['type']}
           primary={[
-            { name: 'query', label: 'بحث في البلاغات', type: 'search', placeholder: 'معرّف أو سبب أو تفاصيل البلاغ' },
+            { name: 'query', label: 'بحث في البلاغات', type: 'search', placeholder: adminAccessRole === 'moderator' ? 'معرّف أو سبب أو تفاصيل البلاغ' : 'رقم جوال أحد الطرفين أو معرّف أو سبب أو تفاصيل البلاغ' },
             { name: 'status', label: 'حالة البلاغ', options: { '': 'كل الحالات', ...reportLabels } },
             { name: 'type', label: 'نوع البلاغ', options: {
               '': 'كل الأنواع', Report: 'بلاغات الإعلانات',
-              ...Object.fromEntries(userReportSections.map(section => [section.kind, section.title])),
-              ...(filters.type === 'UserReport' ? { UserReport: 'بلاغات المحادثات وبلاغات المعلنين السابقة' } : {}),
+              Conversation: 'بلاغات المحادثات',
             } },
             { name: 'sort', label: 'الترتيب داخل كل قسم', options: { '': 'الترتيب المعتاد', newest: 'الأحدث إنشاءً', oldest: 'الأقدم إنشاءً', updated: 'آخر تحديث' } },
           ]}
           extra={[
             { name: 'reason', label: 'سبب البلاغ' }, ...dateFields,
             { name: 'listingId', label: 'معرّف الإعلان المطابق' },
-            { name: 'reporterId', label: 'معرّف مقدّم البلاغ' }, { name: 'targetUserId', label: 'معرّف المبلّغ عنه أو صاحب الإعلان' },
+            { name: 'reporterId', label: adminAccessRole === 'moderator' ? 'معرّف مقدّم البلاغ' : 'معرّف مقدّم البلاغ أو رقم جواله' },
+            { name: 'targetUserId', label: adminAccessRole === 'moderator' ? 'معرّف المبلّغ عنه أو صاحب الإعلان' : 'معرّف المبلّغ عنه أو صاحب الإعلان أو رقم جواله' },
           ]} dateHint="تاريخ تقديم البلاغ" />}
         {isAdminAccessAllowed && !reportsOnly && <ListingVideosPanel />}
         {!focusedReportId && <>

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { contactSearchHeaders } from '@/lib/admin/contact-search';
+import { phoneDigest } from '@/lib/auth/phone-verification';
+import { GET as listListings } from '@/app/api/admin/listings/route';
 import test, { type TestContext } from 'node:test';
 import { PATCH as editListing } from '@/app/api/admin/listings/[listingId]/route';
 import { accountAction } from '@/lib/admin/account-status';
@@ -65,6 +68,76 @@ async function fixture(t: TestContext) {
   return { owner, seller, request };
 }
 
+
+test('PostgreSQL phone search scopes accounts, listings, fees, both report parties and audit actions before pagination', async t => {
+  if (!permittedDatabase()) return t.skip('Requires the named disposable loopback PostgreSQL test database.');
+  const { request, owner, seller } = await fixture(t);
+  const key = randomBytes(32).toString('hex');
+  for (const [name, value] of Object.entries({ PHONE_INDEX_KEY: key, SMARTSTORE_PHONE_VERIFICATION: 'true' })) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous; });
+  }
+  const numbers = ['+966500000081', '+966500000082'];
+  for (const [index, user] of [seller, owner].entries()) {
+    await prisma.user.update({ where: { id: user.id }, data: {
+      phoneNumber: numbers[index], phoneVerifiedAt: new Date(),
+      verifiedPhoneHash: phoneDigest('destination', numbers[index]),
+    } });
+  }
+  const listing = await prisma.listing.create({ data: {
+    sellerId: seller.id, title: 'Phone search desk', category: 'furniture', status: 'published',
+  } });
+  await prisma.commission.create({ data: { sellerId: seller.id, listingId: listing.id, commissionAmount: 9, status: 'due' } });
+  await prisma.report.create({ data: { listingId: listing.id, reporterId: owner.id, reason: 'other' } });
+  const chat = await prisma.conversation.create({ data: { buyerId: owner.id, sellerId: seller.id, listingId: listing.id } });
+  await prisma.userReport.create({ data: { conversationId: chat.id, reporterId: owner.id, targetUserId: seller.id, reason: 'other' } });
+  await prisma.adminAuditLog.createMany({ data: [
+    { targetType: 'listing', targetId: listing.id, adminId: owner.id, action: 'update_listing' },
+    { targetType: 'user', targetId: seller.id, adminId: owner.id, action: 'delete_user',
+      metadata: { operation: 'admin_user_delete', mode: 'soft' } },
+  ] });
+  const routes = { users: listUsers, listings: listListings, moderation: listReports, commissions: listFees, 'audit-log': listAudit };
+  const get = async (section: keyof typeof routes, filters: Record<string, string>) => {
+    const params = new URLSearchParams(filters);
+    const headers = contactSearchHeaders(section, params);
+    const req = request('/api/admin/' + section + '?' + params, 'GET');
+    for (const [name, value] of Object.entries(headers)) req.headers.set(name, value);
+    const response = await routes[section](req);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    for (const number of numbers) assert.ok(!JSON.stringify(result).includes(number));
+    return result;
+  };
+  const query = '٠٥٠ ٠٠٠ ٠٠٨١';
+  assert.equal((await get('users', { query })).users[0].id, seller.id);
+  assert.equal((await get('users', { query, userId: numbers[1] })).pagination.total, 0);
+  assert.equal((await get('listings', { query, status: 'published' })).listings[0].id, listing.id);
+  assert.equal((await get('listings', { query: 'desk', seller: '00966500000081' })).pagination.total, 1);
+  assert.equal((await get('listings', { query, seller: numbers[1] })).pagination.total, 0);
+  assert.deepEqual((await get('commissions', { query })).summary, { totalDue: 9, totalPaid: 0, totalRecords: 1 });
+  assert.equal((await get('commissions', { query: 'desk', sellerId: numbers[0] })).summary.totalRecords, 1);
+  assert.equal((await get('commissions', { query, sellerId: numbers[1] })).summary.totalRecords, 0);
+  for (const phone of numbers) assert.equal((await get('moderation', { query: phone })).totals.reports, 2);
+  assert.equal((await get('moderation', { query, type: 'Conversation' })).totals.reports, 1);
+  assert.equal((await get('moderation', { query, type: 'Profile' })).totals.reports, 0);
+  assert.equal((await get('moderation', { reporterId: numbers[1], targetUserId: query })).totals.reports, 2);
+  assert.equal((await get('moderation', { reporterId: query })).totals.reports, 0);
+  assert.equal((await get('moderation', { query, targetUserId: numbers[1] })).totals.reports, 0);
+  const audit = await get('audit-log', { query, admin: numbers[1], limit: '1' });
+  assert.equal(audit.pagination.total, 2);
+  assert.equal(audit.records.length, 1);
+  assert.equal((await get('audit-log', { query, action: 'account:disable' })).pagination.total, 1);
+  assert.equal((await get('audit-log', { query, targetType: 'listing' })).pagination.total, 1);
+  assert.equal((await get('audit-log', { query, targetType: 'commission' })).pagination.total, 0);
+  assert.equal((await get('audit-log', { query, action: 'account:permanent' })).pagination.total, 0);
+  assert.equal((await get('audit-log', { query, admin: query })).pagination.total, 0);
+  assert.equal((await get('audit-log', { query: '+966500000083' })).pagination.total, 0);
+  await prisma.user.update({ where: { id: seller.id }, data: { deletedAt: new Date(), closedBy: 'admin' } });
+  assert.equal((await get('users', { query, includeDeleted: '1', status: 'disabled' })).pagination.total, 1);
+  assert.equal((await get('users', { query, includeDeleted: '1', status: 'active' })).pagination.total, 0);
+  assert.equal((await get('audit-log', { query, action: 'account:disable' })).pagination.total, 1);
+});
 
 test('PostgreSQL filters actual account states, report targets, commission summaries and audit history before pagination', async t => {
   if (!permittedDatabase()) return t.skip('Requires the named disposable loopback PostgreSQL test database.');

@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useEffect, useRef, useState } from 'react';
+import { normalizeContactPhoneNumber } from '@/lib/auth/contact-profile';
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -52,10 +53,15 @@ const sections = [
   { href: '/admin/site-message', label: 'رسائل التطبيق', icon: Megaphone, ownerOnly: true },
 ];
 
+// Hand the search to the customers page in memory, never via a deep link.
+export const QuickCustomerSearch = createContext<{ phone: string; actorId: string } | null>(null);
+
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchText, setSearchText] = useState('');
+  const [customerSearch, setCustomerSearch] = useState<{ phone: string; actorId: string } | null>(null);
   const [expanded, setExpanded] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [previousPath, setPreviousPath] = useState(pathname);
@@ -64,7 +70,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const { session, setSession } = useAuthSession();
   const menuButton = useRef<HTMLButtonElement>(null);
   const drawer = useRef<HTMLElement>(null);
-  const { adminAccessRole, isAdminAccessAllowed, isAdminAccessChecking, verifyAdminAccess } =
+  const { adminAccessRole, adminUserId, isAdminAccessAllowed, isAdminAccessChecking, verifyAdminAccess } =
     useAdminAccess('moderator');
   useEffect(() => {
     void verifyAdminAccess();
@@ -72,6 +78,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   if (previousPath !== pathname) {
     setPreviousPath(pathname);
     setMobileOpen(false);
+    if (pathname !== '/admin/users') setCustomerSearch(null);
   }
   useEffect(() => {
     if (!mobileOpen) return;
@@ -111,6 +118,8 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const title =
     sections.find((section) => section.href === pathname)?.label ?? 'الإدارة';
   const canManage = adminAccessRole === 'admin' || adminAccessRole === 'owner';
+  const normalized = normalizeContactPhoneNumber(searchText);
+  const phone = canManage && normalized.ok && normalized.phoneNumber;
   const signOut = async () => {
     if (signingOut) return;
     setSigningOut(true);
@@ -275,7 +284,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               size="icon"
               title="البحث في أقسام الإدارة"
               aria-label="البحث في أقسام الإدارة"
-              onClick={() => setSearchOpen(true)}
+              onClick={() => { setSearchText(''); setSearchOpen(true); }}
             >
               <Search className="size-4" />
             </Button>
@@ -286,7 +295,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             <AdminReportNotifications canManage={canManage} />
             <Button variant="outline" size="icon" aria-label="تسجيل الخروج" title="تسجيل الخروج" onClick={() => void signOut()}><LogOut className="size-4" /></Button>
           </header>
-          <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
+          <Dialog open={searchOpen} onOpenChange={open => { setSearchOpen(open); if (!open) setSearchText(''); }}>
             <DialogContent
               dir="rtl"
               className="p-3"
@@ -295,14 +304,26 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               <DialogTitle className="sr-only">
                 الوصول السريع لأقسام الإدارة
               </DialogTitle>
-              <Command>
+              <Command shouldFilter={!phone}>
                 <CommandInput
-                  placeholder="بحث في أقسام الإدارة"
+                  value={searchText}
+                  onValueChange={setSearchText}
+                  placeholder={canManage ? 'اسم القسم أو رقم جوال العميل' : 'بحث في أقسام الإدارة'}
                   aria-label="بحث في أقسام الإدارة"
                 />
                 <CommandList>
                   <CommandEmpty>لا توجد أقسام مطابقة.</CommandEmpty>
-                  {sections
+                  {phone && adminUserId ? (
+                    <CommandItem value="customer-by-phone" onSelect={() => {
+                      setCustomerSearch({ phone, actorId: adminUserId });
+                      setSearchText('');
+                      setSearchOpen(false);
+                      router.push('/admin/users');
+                    }}>
+                      <Users className="size-4" />
+                      البحث عن العميل برقم الجوال
+                    </CommandItem>
+                  ) : sections
                     .filter((section) => ('ownerOnly' in section && section.ownerOnly)
                       ? adminAccessRole === 'owner'
                       : section.staff || canManage)
@@ -319,7 +340,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                         {label}
                       </CommandItem>
                     ))}
-                  {canManage && (
+                  {canManage && !phone && (
                     <CommandItem
                       value="التقويم الإداري"
                       onSelect={() => {
@@ -342,7 +363,9 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         inert={mobileOpen || undefined}
       >
         {signOutNotice && <p role="alert" className="admin-notice">{signOutNotice}</p>}
-        {children}
+        <QuickCustomerSearch.Provider value={customerSearch?.actorId === adminUserId ? customerSearch : null}>
+          {children}
+        </QuickCustomerSearch.Provider>
       </div>
     </div>
   );

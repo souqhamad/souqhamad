@@ -24,6 +24,7 @@ import { ActionConfirmDialog } from '@/components/action-confirm-dialog';
 import { FloatingActionNotice } from '@/components/floating-action-notice';
 import { SaudiRiyalAmount } from '@/components/saudi-riyal-amount';
 import { useAdminAccess } from '../use-admin-access';
+import { contactSearchHeaders } from '@/lib/admin/contact-search';
 
 type CommissionRecord = {
   id: string;
@@ -116,8 +117,11 @@ export default function AdminCommissionsPage() {
       }
       if (!request.isCurrent()) return;
 
-      const search = new URLSearchParams(filters).toString();
+      const params = new URLSearchParams(filters);
+      const headers = contactSearchHeaders('commissions', params);
+      const search = params.toString();
       const response = await fetch(`/api/admin/commissions?page=${page}&limit=20${search ? '&' + search : ''}`, {
+        headers,
         cache: 'no-store',
         signal: request.signal,
       });
@@ -295,13 +299,13 @@ export default function AdminCommissionsPage() {
 
         <RecordFilters label="تصفية رسوم المنصة" values={filters ?? {}} onApply={setFilters}
           primary={[
-            { name: 'query', label: 'بحث', type: 'search', placeholder: 'عنوان الإعلان أو معرّف السجل أو الإعلان أو المعلن' },
+            { name: 'query', label: 'بحث', type: 'search', placeholder: 'رقم الجوال أو عنوان الإعلان أو معرّف السجل أو الإعلان أو المعلن' },
             { name: 'status', label: 'حالة الرسوم', options: { '': 'كل الحالات', ...statusLabels } },
             { name: 'sort', label: 'الترتيب', options: { '': 'آخر تحديث', newest: 'الأحدث إنشاءً', oldest: 'الأقدم إنشاءً', highest: 'الأعلى رسومًا', lowest: 'الأقل رسومًا' } },
           ]}
           extra={[
             { name: 'min', label: 'أقل رسوم', type: 'number' }, { name: 'max', label: 'أعلى رسوم', type: 'number' },
-            ...dateFields, { name: 'sellerId', label: 'معرّف المعلن المطابق' }, { name: 'listingId', label: 'معرّف الإعلان المطابق' },
+            ...dateFields, { name: 'sellerId', label: 'معرّف المعلن أو رقم جواله' }, { name: 'listingId', label: 'معرّف الإعلان المطابق' },
           ]} dateHint="تاريخ إنشاء سجل الرسوم" />
         <section className="admin-statistics sm:grid-cols-3">
           <div>

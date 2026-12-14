@@ -22,6 +22,7 @@ export function commissionWhere(f: CommissionFilters): Prisma.CommissionWhereInp
   return {
     ...(f.status && { status: f.status }),
     ...(f.sellerId && { sellerId: f.sellerId }),
+    ...(f.sellers && { seller: { is: { AND: f.sellers } } }),
     ...(f.listingId && { listingId: f.listingId }),
     ...(period(f) && { createdAt: period(f) }),
     ...((f.min != null || f.max != null) && { commissionAmount: { gte: f.min, lte: f.max } }),
@@ -38,6 +39,8 @@ export function commissionOrder(sort: CommissionFilters['sort']): Prisma.Commiss
 }
 
 export function filterCommissions<T extends CommissionRecord & { listing: { title?: string } | null }>(rows: T[], f: CommissionFilters) {
+  // The file store has no authoritative account/phone index.
+  if (f.sellers?.length) return [];
   const range = period(f);
   return rows.filter(row =>
     (!f.status || row.status === f.status) && (!f.sellerId || row.sellerId === f.sellerId) &&
@@ -67,13 +70,20 @@ export function reportWhere(f: ReportFilters) {
     ...(f.status && { status: f.status }),
     ...(f.reason && { reason: containsText(f.reason) }),
     ...(f.reporterId && { reporterId: f.reporterId }),
+    ...(f.reporter && { reporter: { is: f.reporter } }),
     ...(period(f) && { createdAt: period(f) }),
   };
   const search = f.query && containsText(f.query);
   const base = search ? [{ id: search }, { reporterId: search }, { reason: search }, { details: search }] : [];
   const reports: Prisma.ReportWhereInput = f.type && f.type !== 'Report' ? { id: { in: [] } } : {
     ...common,
-    ...(f.targetUserId && { listing: { sellerId: f.targetUserId } }),
+    ...((f.targetUserId || f.target) && { listing: {
+      ...(f.targetUserId && { sellerId: f.targetUserId }),
+      ...(f.target && { seller: { is: f.target } }),
+    } }),
+    ...(f.participant && { AND: { OR: [
+      { reporter: { is: f.participant } }, { listing: { seller: { is: f.participant } } },
+    ] } }),
     ...(f.listingId && { listingId: f.listingId }),
     ...(search && { OR: [...base, { listingId: search }, { listing: { title: search } }] }),
   };
@@ -82,9 +92,15 @@ export function reportWhere(f: ReportFilters) {
   };
   const userReports: Prisma.UserReportWhereInput = f.type === 'Report' ? { id: { in: [] } } : {
     ...common,
-    ...(f.type === 'Conversation' && { AND: fromConversation }),
+    AND: [
+      ...(f.type === 'Conversation' ? [fromConversation] : []),
+      ...(f.participant ? [{ OR: [
+        { reporter: { is: f.participant } }, { targetUser: { is: f.participant } },
+      ] }] : []),
+    ],
     ...(f.type === 'Profile' && { NOT: fromConversation }),
     ...(f.targetUserId && { targetUserId: f.targetUserId }),
+    ...(f.target && { targetUser: { is: f.target } }),
     ...(f.listingId && { conversation: { listingId: f.listingId } }),
     ...(search && { OR: [...base, { targetUserId: search }, { conversationId: search },
       { conversation: { listingId: search } }] }),
@@ -96,6 +112,7 @@ type MemoryReport = (ReportRecord & { listing: { title?: string; sellerId: strin
   | (UserReportRecord & { conversation: { listingId: string } | null });
 
 export function filterReports<T extends MemoryReport>(rows: T[], f: ReportFilters) {
+  if (f.participant || f.reporter || f.target) return [];
   const range = period(f);
   const filtered = rows.filter(row => {
     const listing = 'listing' in row;

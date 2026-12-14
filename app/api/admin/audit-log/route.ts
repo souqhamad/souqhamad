@@ -1,4 +1,6 @@
 import { containsText } from '@/lib/admin/record-queries';
+import { readContactSearch } from '@/lib/admin/contact-search';
+import { auditContactWhere, contactWhere, invalidContactSearch } from '@/lib/admin/contact-lookup';
 import { accountAction, accountActions } from '@/lib/admin/account-status';
 import type { AdminAuditAction, Prisma } from '@prisma/client';
 
@@ -42,6 +44,8 @@ export async function GET(request: Request) {
   }
 
   const url = new URL(request.url);
+  const phones = readContactSearch('audit-log', request, url.searchParams);
+  if (!phones) return invalidContactSearch();
   const query = url.searchParams.get('query')?.trim();
   const admin = url.searchParams.get('admin')?.trim();
   const actionValue = url.searchParams.get('action')?.trim() as AdminAuditAction | undefined;
@@ -59,7 +63,7 @@ export async function GET(request: Request) {
     return Response.json({ error: 'invalid_date_range' }, { status: 400, headers: noStoreHeaders });
   }
   const pagination = parsePaginationFromRequest(request, { defaultLimit: 25, maxLimit: 50 });
-  const where: Prisma.AdminAuditLogWhereInput = {
+  const filters: Prisma.AdminAuditLogWhereInput = {
     ...(actionValue && auditActions.has(actionValue) ? { action: actionValue } : {}),
     ...(targetId ? { targetId } : {}),
     ...(subtype === 'unlink' || subtype === 'allow' ? {
@@ -100,6 +104,14 @@ export async function GET(request: Request) {
         }
       : {}),
   };
+
+  const where: Prisma.AdminAuditLogWhereInput = phones.query || phones.admin ? {
+    AND: [
+      filters,
+      ...(phones.admin ? [{ admin: { is: contactWhere(phones.admin) } }] : []),
+      ...(phones.query ? [await auditContactWhere(phones.query, { targetType, subtype })] : []),
+    ],
+  } : filters;
 
   const [records, total] = await Promise.all([
     prisma.adminAuditLog.findMany({

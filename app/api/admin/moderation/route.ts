@@ -1,8 +1,10 @@
-import { filterValues, reportFilters } from '@/lib/admin/record-filters';
+import { filterValues, reportFilters, type ReportFilters } from '@/lib/admin/record-filters';
+import { readContactSearch } from '@/lib/admin/contact-search';
+import { contactWhere, invalidContactSearch } from '@/lib/admin/contact-lookup';
 import { assertStaffMutationAccess, withStaffMutationProtection } from '@/lib/auth/staff-mutation';
 import { listModerationQueuePage } from '@/agent/marketplace/repository';
 import { noStoreHeaders } from '@/lib/api/no-store';
-import { hasVerifiedModeratorAccess } from '@/lib/auth/authorization';
+import { hasVerifiedAdminAccess, hasVerifiedModeratorAccess } from '@/lib/auth/authorization';
 import { getAuthSession } from '@/lib/auth/session';
 import { parsePaginationFromRequest } from '@/lib/pagination';
 import {
@@ -51,8 +53,17 @@ export async function GET(request: Request) {
     );
   }
   const params = new URL(request.url).searchParams;
+  const phones = readContactSearch('moderation', request, params);
+  if (!phones) return invalidContactSearch();
+  if (Object.keys(phones).length && !(await hasVerifiedAdminAccess(session))) {
+    return Response.json({ error: 'admin_required' }, { status: 403, headers: noStoreHeaders });
+  }
   const parsed = reportFilters.safeParse(filterValues(params));
   if (!parsed.success) return Response.json({ error: 'invalid_report_filter' }, { status: 400, headers: noStoreHeaders });
+  const filters: ReportFilters = parsed.data;
+  if (phones.query) filters.participant = contactWhere(phones.query);
+  if (phones.reporterId) filters.reporter = contactWhere(phones.reporterId);
+  if (phones.targetUserId) filters.target = contactWhere(phones.targetUserId);
   const reportId = params.get('reportId');
   const sourceType = params.get('sourceType');
   if (
@@ -70,7 +81,7 @@ export async function GET(request: Request) {
       reportId
         ? { reportId, sourceType: sourceType as 'Report' | 'UserReport' }
         : undefined,
-      parsed.data,
+      filters,
     ),
     {
       headers: noStoreHeaders,
