@@ -50,6 +50,7 @@ async function prepare(
               activeUsers: 7,
               publishedListings: 15,
               openReports: 4,
+              cleanup: { lastActivity: '2026-12-14T10:00:00Z', counts: { conversations: 2, visits: 135 }, incomplete: false },
               appUsage: {
                 today: 11, last7Days: 17, last30Days: 35,
                 platforms: {
@@ -76,6 +77,10 @@ test('admin workspace renders real payloads, charts and read-only calendar on al
       page.getByRole('region', { name: 'تنبيهات إدارية' }),
     ).toBeVisible();
     await expect(page.locator('.apexcharts-canvas')).toBeVisible();
+    const cleanup = page.locator('details').filter({ hasText: 'التنظيف التلقائي' });
+    await cleanup.locator('summary').click();
+    await expect(cleanup.getByRole('term')).toHaveText(['المحادثات', 'تفاصيل الزيارات']);
+    await expect(cleanup.getByRole('definition')).toHaveText(['٢', '١٣٥']);
     await expect(
       page.getByText('أدلة لم يكتمل حفظها', { exact: true }),
     ).toBeVisible();
@@ -97,6 +102,7 @@ test('admin workspace renders real payloads, charts and read-only calendar on al
     ).toBeInViewport();
   }
   await page.goto('/admin?view=calendar');
+  await expect(page.getByText('التنظيف التلقائي', { exact: false })).toHaveCount(0);
   await expect(page.locator('.admin-calendar')).toBeVisible();
   const saturday = await page.locator('.admin-calendar').getByText('السبت', { exact: true }).filter({ visible: true }).first().boundingBox();
   const sunday = await page.locator('.admin-calendar').getByText('الأحد', { exact: true }).filter({ visible: true }).first().boundingBox();
@@ -114,6 +120,22 @@ test('admin workspace renders real payloads, charts and read-only calendar on al
       .last(),
   ).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test('scheduled cleanup is identified separately from staff actions in the existing audit log', async ({ page, baseURL }) => {
+  await prepare(page, baseURL!);
+  await page.route('**/api/admin/audit-log**', route => route.fulfill({ json: {
+    records: [{
+      id: 'scheduled', action: 'maintenance_cleanup', targetType: 'maintenance', targetId: 'scheduled_cleanup',
+      metadata: { operation: 'scheduled_cleanup', counts: { conversations: 2 }, incomplete: false },
+      createdAt: new Date().toISOString(), admin: null,
+    }],
+    pagination: { page: 1, limit: 20, hasMore: false, total: 1 },
+  } }));
+  await page.goto('/admin/audit-log');
+  const entry = page.getByRole('article').filter({ hasText: 'التنظيف التلقائي' });
+  await expect(entry.getByText('النظام', { exact: true })).toBeVisible();
+  await expect(entry).not.toContainText('المنفّذ غير متوفر');
 });
 
 test('activity defaults to native app usage and keeps website traffic and rolling unique periods separate', async ({ page, baseURL }) => {

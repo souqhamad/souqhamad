@@ -2,7 +2,9 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
+import { utcTimestamp } from '@/lib/db/utc-timestamp';
 import { enqueueImageObjectCleanup } from '@/agent/marketplace/image-object-cleanup';
+import { tryLockRetentionEntities } from '@/agent/marketplace/retention-locks';
 
 export const maintenanceScopes = ['closed_reports', 'closed_user_reports', 'search_state', 'purge_deleted_listings'] as const;
 export type MaintenanceScope = typeof maintenanceScopes[number];
@@ -18,7 +20,7 @@ export class MaintenanceError extends Error {
   constructor(public code: string, public status = 409) { super(code); }
 }
 function source(scope: MaintenanceScope, asOf: Date): Prisma.Sql {
-  const cutoff = retentionCutoff(asOf);
+  const cutoff = utcTimestamp(retentionCutoff(asOf));
   if (scope === 'closed_reports' || scope === 'closed_user_reports') {
     const report = scope === 'closed_reports';
     const table = report ? Prisma.sql`"Report"` : Prisma.sql`"UserReport"`;
@@ -39,7 +41,7 @@ function source(scope: MaintenanceScope, asOf: Date): Prisma.Sql {
       COALESCE((SELECT string_agg(md5(to_jsonb(c)::text), '' ORDER BY c.id) FROM "Conversation" c WHERE c."listingId"=l.id),'')) AS fingerprint,
     CASE WHEN EXISTS(SELECT 1 FROM "EvidenceCase" e WHERE e."listingId"=l.id AND e.status<>'disposed') THEN 'evidence'
       WHEN EXISTS(SELECT 1 FROM "Commission" c WHERE c."listingId"=l.id) THEN 'commission'
-      WHEN EXISTS(SELECT 1 FROM "User" u WHERE u.id=l."sellerId" AND u."archiveUntil">${asOf}) THEN 'account_archive'
+      WHEN EXISTS(SELECT 1 FROM "User" u WHERE u.id=l."sellerId" AND u."archiveUntil">${utcTimestamp(asOf)}) THEN 'account_archive'
       WHEN l."updatedAt">${cutoff} THEN 'retention'
       WHEN EXISTS(SELECT 1 FROM "Report" r WHERE r."listingId"=l.id AND r.status='open') THEN 'open_report'
       WHEN EXISTS(SELECT 1 FROM "Report" r WHERE r."listingId"=l.id AND r.status IN ('reviewed','dismissed') AND r."updatedAt">${cutoff}) THEN 'report_retention'
@@ -126,6 +128,61 @@ export async function getMaintenancePreview(actorId: string, selected?: Maintena
     return { counts: { deletedListings, deletedListingImages, closedReports, closedUserReports, searchStates, idempotencyKeys }, scopes, productionCleanupEnabled: true, maxBatchSize: maintenanceBatchSize };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 20_000, maxWait: 3000 });
 }
+// Both paths enqueue the same durable media cleanup in the deletion transaction.
+async function purgeDeletedListings(tx: Prisma.TransactionClient, ids: string[]) {
+  const images = await tx.listingImage.findMany({
+    where: { listingId: { in: ids } },
+    select: { id: true, originalUrl: true, displayUrl: true, thumbnailUrl: true },
+  });
+  for (const image of images) {
+    await enqueueImageObjectCleanup(tx, {
+      imageId: image.id, preserveForRecovery: true,
+      urls: [image.originalUrl, image.displayUrl, image.thumbnailUrl],
+    });
+  }
+  const { count } = await tx.listing.deleteMany({ where: { id: { in: ids }, status: 'deleted' } });
+  return { listings: count, imagesQueuedForStorageCleanup: images.length };
+}
+
+// The hourly job must not cascade into other features. Even a settled fee,
+// closed report or one remaining thread keeps its parent listing intact.
+function unreferencedListings(now: Date, id?: string) {
+  return Prisma.sql`SELECT l.id AS "listingId", l."sellerId" FROM "Listing" l
+    JOIN "User" u ON u.id = l."sellerId"
+    WHERE l.status='deleted' AND l."updatedAt" <= ${utcTimestamp(retentionCutoff(now))}
+      ${id ? Prisma.sql`AND l.id=${id}` : Prisma.empty}
+      AND (u."archiveUntil" IS NULL OR u."archiveUntil" <= ${utcTimestamp(now)})
+      AND u."closedBy" IS DISTINCT FROM 'admin'
+      AND NOT EXISTS (SELECT 1 FROM "EvidenceCase" e WHERE e."listingId"=l.id AND e.status<>'disposed')
+      AND NOT EXISTS (SELECT 1 FROM "Report" r WHERE r."listingId"=l.id)
+      AND NOT EXISTS (SELECT 1 FROM "Conversation" c WHERE c."listingId"=l.id)
+      AND NOT EXISTS (SELECT 1 FROM "Commission" c WHERE c."listingId"=l.id)
+      AND NOT EXISTS (SELECT 1 FROM "Favorite" f WHERE f."listingId"=l.id)
+      AND NOT EXISTS (SELECT 1 FROM "SimilarListingFollow" f WHERE f."listingId"=l.id)
+      AND NOT EXISTS (SELECT 1 FROM "FollowNotification" n WHERE n."listingId"=l.id)
+      AND NOT EXISTS (SELECT 1 FROM "ListingVideo" v WHERE v."listingId"=l.id)
+      AND NOT EXISTS (SELECT 1 FROM "ListingImageUpload" i WHERE i."listingId"=l.id AND i.status IN ('pending','processing'))
+    ORDER BY l."updatedAt", l.id LIMIT 10`;
+}
+
+export async function cleanupUnreferencedListings(now = new Date(), db = prisma) {
+  if (process.env.SMARTSTORE_MARKETPLACE_STORE !== 'database') return 0;
+  const rows = await db.$queryRaw<{ listingId: string; sellerId: string }[]>(unreferencedListings(now));
+  let deleted = 0;
+  for (const row of rows) {
+    deleted += await db.$transaction(async tx => {
+      if (!await tryLockRetentionEntities(tx, row)) return 0;
+      const [locked] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Listing"
+        WHERE id=${row.listingId} AND "sellerId"=${row.sellerId} FOR UPDATE SKIP LOCKED`;
+      if (!locked) return 0;
+      const [current] = await tx.$queryRaw<{ listingId: string }[]>(unreferencedListings(now, row.listingId));
+      if (!current) return 0;
+      return (await purgeDeletedListings(tx, [row.listingId])).listings;
+    });
+  }
+  return deleted;
+}
+
 export async function executeMaintenanceCleanup(input: { actorId: string; scope: MaintenanceScope; reason: string; previewToken: string }) {
   const claim = verifyMaintenancePreview(input.previewToken, input.actorId, input.scope);
   return prisma.$transaction(async tx => {
@@ -153,19 +210,7 @@ export async function executeMaintenanceCleanup(input: { actorId: string; scope:
     if (input.scope === 'closed_reports') deleted.closedReports = (await tx.report.deleteMany({ where: { id: { in: ids }, status: { in: ['reviewed','dismissed'] } } })).count;
     else if (input.scope === 'closed_user_reports') deleted.closedUserReports = (await tx.userReport.deleteMany({ where: { id: { in: ids }, status: { in: ['reviewed','dismissed'] } } })).count;
     else if (input.scope === 'purge_deleted_listings') {
-      const images = await tx.listingImage.findMany({
-        where: { listingId: { in: ids } },
-        select: { id: true, originalUrl: true, displayUrl: true, thumbnailUrl: true },
-      });
-      for (const image of images) {
-        await enqueueImageObjectCleanup(tx, {
-          imageId: image.id,
-          preserveForRecovery: true,
-          urls: [image.originalUrl, image.displayUrl, image.thumbnailUrl],
-        });
-      }
-      deleted.listings = (await tx.listing.deleteMany({ where: { id: { in: ids }, status: 'deleted' } })).count;
-      deleted.imagesQueuedForStorageCleanup = images.length;
+      Object.assign(deleted, await purgeDeletedListings(tx, ids));
     }
     else if (input.scope === 'search_state') {
       deleted.searchStates = (await tx.marketplaceSearchState.deleteMany({ where: { id: { in: current.rows.filter(r => r.kind === 'MarketplaceSearchState').map(r=>r.id) } } })).count;

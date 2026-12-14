@@ -102,6 +102,8 @@ are independent.
 | Evidence | Closure of the report. Reopening clears the closure deadline. Each explicit extension adds 30 days. |
 | Closed reports and deleted listings | Last update, subject to the existing evidence, archive, conversation and payment checks. |
 | Search state, completed requests and view receipts | Last update for search state and completed requests, creation for individual view receipts. |
+| Visitor details | After 30 days and the end of the corresponding Riyadh day. Daily totals are kept. |
+| Conversations hidden by both parties | The later hide. A new message clears both markers and cancels removal. |
 | Media and notification metadata | Completion of cleanup, or delivery job completion. Upload receipts must also be past transfer expiry for the full period. Pending video review uses the creation time. |
 | On-device Hamad history | Last update, checked on read. |
 
@@ -111,6 +113,22 @@ extensions and protected records can outlast this period. See
 [evidence handling](customer-evidence.md) for the separate owner action.
 The migration `20261213000000_unified_retention` updates both evidence
 triggers without rewriting stored deadlines or deleting existing records.
+
+The existing authenticated hourly image worker also handles database cleanup.
+Each pass processes at most 500 rows per operational table, 20 conversations,
+10 unreferenced deleted listings and 10 retired phone proofs. Pending requests,
+failed deliveries, active phone proofs and daily visit totals are excluded.
+Deleted listings with any conversation, report, commission, saved customer
+link, video, active upload or protected evidence stay in place. Image deletion
+uses the existing recovery-aware queue. Account, report, evidence, financial
+and staff audit records have no automatic disposal path in this job.
+
+The administrative overview totals the past 24 hours of scheduled cleanup.
+Only nonempty or incomplete passes create audit entries. These contain counts
+and a completion flag, without participant identifiers or message content.
+An empty window alone does not confirm worker health. An existing eligible
+backlog starts processing on the first scheduled call after deployment.
+
 OTP validity, change eligibility, signed URLs and rate limits have separate
 clocks. Externally managed backups have their own provider settings.
 
@@ -254,4 +272,6 @@ Without Redis credentials, the app still rate-limits chat requests in memory, wh
 `SMARTSTORE_RATE_LIMIT_REDIS_TIMEOUT_MS` keeps Redis failures from delaying
 customer requests for longer than the configured guardrail.
 
-Inbox hiding is per participant. Even two hides do not authorize scheduled deletion of messages.
+One participant hiding a conversation never removes the other participant's
+history. See [conversation retention](customer-evidence.md#conversation-and-video-retention)
+for the two-party retention period, cancellation and protection checks.

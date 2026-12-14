@@ -3,6 +3,20 @@ import type { PrismaClient } from '@prisma/client';
 import { authenticatedUserActiveWindowMs } from '@/lib/auth/session';
 import { prisma } from '@/lib/db/prisma';
 import { getAppUsageStats } from '@/lib/analytics/site-visits';
+import { summarizeCleanup } from './cleanup-stats';
+
+export async function getCleanupStats(now = new Date(), database: Pick<PrismaClient, 'adminAuditLog'> = prisma) {
+  if (process.env.SMARTSTORE_MARKETPLACE_STORE !== 'database') return null;
+  const rows = await database.adminAuditLog.findMany({
+    where: {
+      action: 'maintenance_cleanup', targetType: 'maintenance', targetId: 'scheduled_cleanup',
+      createdAt: { gte: new Date(now.getTime() - 86_400_000), lte: now },
+    },
+    select: { createdAt: true, metadata: true },
+    orderBy: { createdAt: 'desc' },
+  });
+  return summarizeCleanup(rows);
+}
 
 type OverviewDatabase = Pick<PrismaClient, 'user' | 'listing' | 'report' | 'userReport' | '$queryRaw'>;
 

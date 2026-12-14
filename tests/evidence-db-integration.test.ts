@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { cleanupHiddenConversations } from '@/agent/marketplace/conversation-retention';
-import { permanentListingBlocker } from '@/lib/admin/maintenance';
+import { cleanupUnreferencedListings, permanentListingBlocker } from '@/lib/admin/maintenance';
+import { cleanupOperationalRecords } from '@/lib/admin/scheduled-cleanup';
+import { retentionCutoff } from '@/lib/platform/retention';
 import { prisma } from '@/lib/db/prisma';
 import { actOnCaseEvidence, copyEvidenceAssets, evidenceHash, hasProtectedUserEvidence, readCaseEvidence } from '@/agent/marketplace/evidence';
 import { createSessionCookie } from '@/lib/auth/session';
@@ -729,6 +731,106 @@ test('legacy backfill labels surviving data and does not rewrite marketplace rec
   } finally { await cleanup(f); }
 });
 
+test('scheduled cleanup ages operational rows without touching daily totals, active or failed jobs', { skip: !enabled }, async () => {
+  const now = new Date('2004-04-01T12:00:00Z');
+  const cutoff = retentionCutoff(now);
+  const recent = new Date(cutoff.getTime() + 1);
+  const owner = randomUUID();
+  const rollback = new Error('discard isolated cleanup fixtures');
+  await assert.rejects(prisma.$transaction(async tx => {
+    const old = new Date('2004-03-01T12:00:00Z');
+    await tx.marketplaceSearchState.createMany({ data: [cutoff, recent].map((updatedAt, i) =>
+      ({ ownerKey: owner + i, createdAt: old, updatedAt })) });
+    await tx.apiIdempotencyKey.createMany({ data: ['completed','pending','completed'].map((status, i) =>
+      ({ namespace: 'test', actorKey: owner, key: String(i), status, createdAt: old, updatedAt: i === 2 ? recent : cutoff })) });
+    await tx.siteVisitUnique.createMany({ data: ['2004-03-01','2004-03-02'].map(day =>
+      ({ day, visitorId: owner, createdAt: old, lastSeenAt: old })) });
+    const total = await tx.siteVisitDaily.upsert({ where: { day_platform: { day: '2004-03-01', platform: 'web' } },
+      create: { day: '2004-03-01', visits: 13, uniqueVisitors: 8 }, update: {} });
+    await tx.notificationDeliveryJob.createMany({ data: [cutoff, recent, null, null].map((completedAt, i) =>
+      ({ id: owner + i, kind: 'test', payload: {}, completedAt, failedAt: i === 3 ? old : null })) });
+    const before = await tx.adminAuditLog.count();
+    const counts = await cleanupOperationalRecords(now, tx);
+    assert.ok(counts.searchStates && counts.requests && counts.visits && counts.receipts);
+    assert.deepEqual((await tx.marketplaceSearchState.findMany({ where: { ownerKey: { startsWith: owner } } })).map(x => x.ownerKey), [owner + 1]);
+    assert.deepEqual((await tx.apiIdempotencyKey.findMany({ where: { actorKey: owner } })).map(x => x.key).sort(), ['1','2']);
+    assert.deepEqual((await tx.siteVisitUnique.findMany({ where: { visitorId: owner } })).map(x => x.day), ['2004-03-02']);
+    assert.deepEqual(await tx.siteVisitDaily.findUnique({ where: { day_platform: { day: total.day, platform: total.platform } } }), total);
+    assert.deepEqual((await tx.notificationDeliveryJob.findMany({ where: { id: { startsWith: owner } } })).map(x => x.id).sort(),
+      [owner + 1, owner + 2, owner + 3]);
+    assert.equal(await tx.adminAuditLog.count(), before);
+    throw rollback;
+  }), error => error === rollback);
+});
+
+test('automatic listing cleanup cannot cascade into chats, favorites or fees and rechecks before deletion', { skip: !enabled }, async () => {
+  const f = await fixture();
+  const now = new Date();
+  const cutoff = retentionCutoff(now);
+  const imageId = randomUUID();
+  const listingId = f.listing.id;
+  let afterScan: (() => Promise<unknown>) | undefined;
+  const scoped = Object.create(prisma);
+  Object.defineProperty(scoped, '$queryRaw', { value: async (sql: Parameters<typeof prisma.$queryRaw>[0]) => {
+    const rows = await prisma.$queryRaw<Array<{ listingId: string }>>(sql);
+    if (afterScan) await afterScan();
+    return rows.filter(row => row.listingId === listingId);
+  } });
+  Object.defineProperty(scoped, '$transaction', { value: prisma.$transaction.bind(prisma) });
+  const clean = () => cleanupUnreferencedListings(now, scoped);
+  const update = (updatedAt: Date) => prisma.listing.update({ where: { id: listingId }, data: { status: 'deleted', updatedAt } });
+  try {
+    await update(cutoff);
+    assert.equal(await clean(), 0);
+    assert.equal(await prisma.conversation.count({ where: { listingId } }), 2);
+    await prisma.conversation.deleteMany({ where: { listingId } });
+    await update(new Date(cutoff.getTime() + 1));
+    assert.equal(await clean(), 0);
+    await update(cutoff);
+    const commission = await prisma.commission.create({ data: { listingId, sellerId: f.seller.id, status: 'paid' } });
+    assert.equal(await clean(), 0);
+    await prisma.commission.delete({ where: { id: commission.id } });
+    const favorite = await prisma.favorite.create({ data: { listingId, userId: f.buyer.id } });
+    assert.equal(await clean(), 0);
+    await prisma.favorite.delete({ where: { id: favorite.id } });
+    await prisma.user.update({ where: { id: f.seller.id }, data: { archiveUntil: new Date(now.getTime() + 1000) } });
+    assert.equal(await clean(), 0);
+    await prisma.user.update({ where: { id: f.seller.id }, data: { archiveUntil: null } });
+    afterScan = () => prisma.listing.update({ where: { id: listingId }, data: { status: 'published' } });
+    assert.equal(await clean(), 0);
+    afterScan = undefined;
+    await update(cutoff);
+    await prisma.listingImage.create({ data: { id: imageId, listingId, qualityScore: 80, status: 'approved',
+      originalUrl: 'test-original', displayUrl: 'test-display', thumbnailUrl: 'test-thumbnail' } });
+    assert.equal((await Promise.all([clean(), clean()])).reduce((a, b) => a + b), 1);
+    assert.equal(await prisma.listing.findUnique({ where: { id: listingId } }), null);
+    assert.equal((await prisma.imageObjectCleanup.findUniqueOrThrow({ where: { imageId } })).preserveForRecovery, true);
+    assert.ok(await prisma.user.findUnique({ where: { id: f.seller.id } }));
+  } finally {
+    await cleanup(f);
+    await prisma.imageObjectCleanup.deleteMany({ where: { imageId } });
+  }
+});
+
+test('retention preserves a closed report, its case and the deleted listing', { skip: !enabled }, async () => {
+  const f = await fixture();
+  const listingId = f.listing.id;
+  const now = new Date();
+  try {
+    await prisma.conversation.deleteMany({ where: { listingId } });
+    const report = await prisma.report.create({ data: { listingId, reporterId: f.buyer.id, reason: 'test',
+      status: 'dismissed', updatedAt: retentionCutoff(now) } });
+    await prisma.listing.update({ where: { id: listingId }, data: { status: 'deleted', updatedAt: retentionCutoff(now) } });
+    const scoped = Object.create(prisma);
+    Object.defineProperty(scoped, '$queryRaw', { value: async (sql: Parameters<typeof prisma.$queryRaw>[0]) =>
+      (await prisma.$queryRaw<Array<{ listingId: string }>>(sql)).filter(row => row.listingId === listingId) });
+    Object.defineProperty(scoped, '$transaction', { value: prisma.$transaction.bind(prisma) });
+    assert.equal(await cleanupUnreferencedListings(now, scoped), 0);
+    assert.ok(await prisma.report.findUnique({ where: { id: report.id } }));
+    assert.equal(await prisma.evidenceCase.count({ where: { listingId, sourceId: report.id } }), 1);
+  } finally { await cleanup(f); }
+});
+
 test('new messages restore hidden threads, and both hides must age before unprotected cleanup', { skip: !enabled }, async () => {
   const f = await fixture();
   const conversationId = f.conversation.id;
@@ -738,27 +840,47 @@ test('new messages restore hidden threads, and both hides must age before unprot
     data: { conversationId, senderId, status: 'blocked', type: 'conversation_hidden', body: 'conversation_hidden', createdAt: new Date(now + days * day) },
   });
   // Restrict the cleanup batch to this fixture even on a shared local test database.
+  let deliverDuringScan = false;
   const scoped = Object.create(prisma);
   Object.defineProperty(scoped, '$queryRaw', { value: async (sql: Parameters<typeof prisma.$queryRaw>[0]) => {
     const rows = await prisma.$queryRaw<Array<{ id: string }>>(sql);
+    if (deliverDuringScan && rows.some(row => row.id === conversationId)) {
+      await prisma.conversationMessage.create({ data: { conversationId, senderId: f.seller.id,
+        body: 'Reopen', createdAt: new Date(now + 40 * day) } });
+    }
     return rows.filter(row => row.id === conversationId);
   } });
   Object.defineProperty(scoped, '$transaction', { value: prisma.$transaction.bind(prisma) });
-  const clean = (days: number) => cleanupHiddenConversations(new Date(now + days * day), scoped);
+  const clean = (days: number, offsetMs = 0) => cleanupHiddenConversations(new Date(now + days * day + offsetMs), scoped);
   try {
     await hide(f.buyer.id, 1);
     assert.equal(await clean(40), 0);
     await hide(f.seller.id, 10);
     assert.equal(await clean(39), 0);
-    await prisma.conversationMessage.create({ data: { conversationId, senderId: f.seller.id, body: 'Reopen', createdAt: new Date(now + 11 * day) } });
+    assert.equal(await clean(40, -1), 0);
+    deliverDuringScan = true;
+    assert.equal(await clean(40), 0);
+    deliverDuringScan = false;
     assert.equal(await prisma.conversationMessage.count({ where: { conversationId, type: 'conversation_hidden' } }), 0);
     assert.equal(await clean(45), 0);
-    await hide(f.buyer.id, 12);
-    await hide(f.seller.id, 13);
+    await hide(f.buyer.id, 41);
+    await hide(f.seller.id, 42);
+    const restriction = await prisma.userBlock.create({ data: { blockerId: f.seller.id, blockedId: f.buyer.id,
+      reason: 'admin_moderation' } });
+    assert.equal(await clean(72), 0);
+    await prisma.userBlock.delete({ where: { id: restriction.id } });
+    await prisma.conversation.update({ where: { id: conversationId }, data: { status: 'closed' } });
+    assert.equal(await clean(72), 0);
+    await prisma.conversation.update({ where: { id: conversationId }, data: { status: 'open' } });
     const fee = await prisma.commission.create({ data: { listingId: f.listing.id, sellerId: f.seller.id } });
-    assert.equal(await clean(43), 0);
+    assert.equal(await clean(72), 0);
     await prisma.commission.update({ where: { id: fee.id }, data: { status: 'paid' } });
-    assert.equal(await clean(43), 1);
+    await prisma.$transaction(async tx => {
+      const pair = JSON.stringify([f.buyer.id, f.seller.id].sort());
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(771207, hashtext(${pair}))`;
+      assert.equal(await clean(72), 0);
+    });
+    assert.equal(await clean(72), 1);
     assert.equal(await prisma.conversationMessage.count({ where: { conversationId } }), 0);
     assert.ok(await prisma.conversation.findUnique({ where: { id: f.unrelated.id } }));
   } finally { await cleanup(f); }

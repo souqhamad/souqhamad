@@ -13,6 +13,7 @@ import {
 import { Button } from '@ui/button';
 import { SaudiRiyalAmount } from '@/components/saudi-riyal-amount';
 import type { AdminWorkspace } from '@/lib/admin/workspace';
+import { cleanupLabels, type CleanupStats } from '@/lib/admin/cleanup-stats';
 import type { AppUsageStats } from '@/lib/analytics/site-visits';
 import { WorkspaceCharts } from './workspace-charts';
 import { StatusDistribution } from './status-distribution';
@@ -52,8 +53,9 @@ const number = (value: number | string) =>
     Number(value),
   );
 
-export function WorkspaceDashboard({ appUsage, overviewLoading = false, onRefreshOverview }: {
+export function WorkspaceDashboard({ appUsage, cleanup, overviewLoading = false, onRefreshOverview }: {
   appUsage?: AppUsageStats;
+  cleanup?: CleanupStats | null;
   overviewLoading?: boolean;
   onRefreshOverview?: () => Promise<void>;
 }) {
@@ -284,6 +286,29 @@ export function WorkspaceDashboard({ appUsage, overviewLoading = false, onRefres
                   </section>
                 </div>
               </details>
+              {cleanup && (
+                <details className="admin-disclosure">
+                  <summary>التنظيف التلقائي خلال آخر ٢٤ ساعة</summary>
+                  <p className="text-xs text-muted-foreground">
+                    {cleanup.lastActivity
+                      ? `آخر نشاط مسجّل بتوقيت الرياض ${new Date(cleanup.lastActivity).toLocaleString('ar-SA-u-ca-gregory', {
+                          timeZone: 'Asia/Riyadh', dateStyle: 'short', timeStyle: 'short',
+                        })}`
+                      : 'لم تُسجّل عمليات تنظيف خلال هذه الفترة.'}
+                  </p>
+                  {cleanup.incomplete && (
+                    <p role="status" className="text-sm text-destructive">لم تكتمل بعض المهام خلال هذه الفترة. ستُعاد المحاولة تلقائيًا.</p>
+                  )}
+                  <dl className="grid gap-x-6 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                    {Object.entries(cleanup.counts).map(([key, count]) => (
+                      <div key={key} className="mt-3 flex justify-between gap-3 border-t pt-2">
+                        <dt>{cleanupLabels[key as keyof typeof cleanupLabels]}</dt>
+                        <dd className="font-semibold">{number(count)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </details>
+              )}
               <section className="admin-panel">
                 <h2 className="admin-panel-heading">العمولات الحالية</h2>
                 <div className="admin-panel-body overflow-x-auto">

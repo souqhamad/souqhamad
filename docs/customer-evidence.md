@@ -121,10 +121,15 @@ Keep independent disposal records and reconcile restored data before serving it.
 
 ## Conversation and video retention
 
-The existing internal image-upload cleanup job retries incomplete evidence
-copies. A hide removes a thread only from that participant's inbox. A new
-sent message or shared contact restores visibility. The scheduled job never
-purges chat history on the basis of one or both visibility markers.
+The existing hourly cleanup job retries incomplete evidence copies. One hide
+only removes the thread from that participant's inbox. After both participants
+hide it, 30 elapsed days must pass from the later hide before automatic removal.
+A new sent message or shared contact clears the markers and cancels removal.
+The job takes the same participant and listing locks as delivery and checks
+again before deletion. It skips restricted or closed threads, attached user
+reports, protected evidence, active archives, disabled accounts, recent or
+open listing reports and unsettled fees. A listing cannot be automatically
+purged while any thread remains. Report and evidence disposal stays manual.
 
 Approved videos use private evidence copies with checksum verification. A
 retired source remains protected until its outstanding copies are stored.
