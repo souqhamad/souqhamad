@@ -34,27 +34,41 @@ test('compact reports keep filters on return and explain protected deletion in d
   await controlledRealtime(page);
   const conversation = { id: 'chat', reason: 'conversation_report', createdAt: now, status: 'dismissed',
     conversationId: 'thread', conversation: { id: 'thread', listing: { title: 'محادثة الاختبار' }, messages: [] } };
-  const profile = { id: 'person', reason: 'profile_report', createdAt: now, status: 'open',
+  const profile = { id: 'person', reason: 'profile_report', createdAt: now, status: 'reviewed',
     targetUser: { name: 'معلن الاختبار' }, conversation: null };
+  const dismissed = { ...profile, id: 'second', status: 'dismissed', targetUser: { name: 'معلن ثان' } };
+  let retained = [profile, dismissed];
   await page.route('**/api/admin/moderation?**', async route => {
     const params = new URL(route.request().url()).searchParams;
     if (params.has('view')) return route.fallback();
-    const focused = params.get('reportId') === 'chat';
+    const focused = params.get('reportId');
     const kind = params.get('type');
+    const rows = [conversation, ...retained];
     return route.fulfill({ json: {
       listings: [], reports: !kind && !focused ? [report] : [],
-      userReports: focused || kind === 'Conversation' ? [conversation] : kind === 'Profile' ? [profile] : [conversation, profile],
+      userReports: focused ? rows.filter(row => row.id === focused)
+        : kind === 'Conversation' ? [conversation] : kind === 'Report' ? [] : rows,
       deletionBlocked: focused ? 'الأدلة محفوظة لحين انتهاء المهلة' : null,
     } });
   });
   await page.goto('/admin/moderation');
   const type = page.locator('select[name=type]');
-  await expect(page.getByRole('link', { name: /عرض التفاصيل/ })).toHaveCount(3);
+  await expect(page.getByRole('link', { name: /عرض التفاصيل/ })).toHaveCount(4);
   await expect(page.locator('.admin-evidence')).toHaveCount(0);
-  await type.selectOption('Profile');
-  await expect(page.getByRole('heading', { name: 'معلن الاختبار' })).toBeVisible();
+  await expect(type.locator('option')).toHaveText(['كل الأنواع', 'بلاغات الإعلانات', 'بلاغات المحادثات']);
+  const profiles = page.locator('#profile-reports');
+  await expect(profiles.getByRole('link', { name: /عرض التفاصيل/ })).toHaveCount(2);
+  await profiles.getByRole('link', { name: /معلن الاختبار/ }).click();
+  await expect(page).toHaveURL(/reportId=person/);
+  await expect(page.getByText('الأدلة محفوظة لحين انتهاء المهلة')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'حذف البلاغ' })).toBeDisabled();
+  await page.getByRole('link', { name: 'العودة إلى البلاغات' }).click();
+  await expect(type).toHaveValue('');
+  await type.selectOption('Report');
+  await expect(profiles).toHaveCount(0);
   await expect(page.locator('#conversation-reports')).toHaveCount(0);
   await type.selectOption('Conversation');
+  await expect(profiles).toHaveCount(0);
   await page.getByRole('link', { name: /محادثة الاختبار/ }).click();
   await expect(page).toHaveURL(/reportId=chat/);
   await expect(type).toHaveCount(0);
@@ -64,6 +78,13 @@ test('compact reports keep filters on return and explain protected deletion in d
   await expect(type).toHaveValue('Conversation');
   await expect(page.getByRole('link', { name: /عرض التفاصيل/ })).toHaveCount(1);
   await expect(page.getByRole('link', { name: /محادثة الاختبار/ })).toBeVisible();
+  await page.goto('/admin/moderation?type=Profile');
+  await expect(type).toHaveValue('');
+  await expect(profiles.getByRole('link', { name: /عرض التفاصيل/ })).toHaveCount(2);
+  retained = [];
+  await page.reload();
+  await expect(page.getByRole('link', { name: /عرض التفاصيل/ })).toHaveCount(2);
+  await expect(page.locator('#profile-reports, a[href="#profile-reports"]')).toHaveCount(0);
 });
 
 test('a late moderation read cannot replace the newer queue after another realtime update', async ({ page, baseURL }) => {

@@ -4,6 +4,9 @@ import test, { type TestContext } from 'node:test';
 import { GET as getListings } from '@/app/api/admin/listings/route';
 import { GET as getAuditLog } from '@/app/api/admin/audit-log/route';
 import { GET as getCommissions } from '@/app/api/admin/commissions/route';
+import { GET as getUsers } from '@/app/api/admin/users/route';
+import { GET as getReports } from '@/app/api/admin/moderation/route';
+import { contactSearchHeaders } from '@/lib/admin/contact-search';
 import { adminListingStatusOptions } from '@/lib/admin/listing-status';
 import { ListingStatus } from '@prisma/client';
 import { createSignedSession } from '@/lib/auth/session';
@@ -31,6 +34,34 @@ function environment(t: TestContext) {
     headers: { Authorization: `Bearer ${token}` },
   });
 }
+
+test('phone filters reject malformed requests and are restricted to account administrators', async t => {
+  const request = environment(t);
+  const routes = { users: getUsers, listings: getListings, moderation: getReports, commissions: getCommissions, 'audit-log': getAuditLog };
+  for (const [section, read] of Object.entries(routes)) {
+    const req = request('/api/admin/' + section);
+    req.headers.set('X-Admin-Contact-Search', 'invalid');
+    assert.equal((await read(req)).status, 400, section);
+  }
+  mockDatabaseMethod(t, prisma.user, 'findUnique', async () => ({ ...activeStaffAccount, role: 'moderator' }));
+  const token = createSignedSession({ id: 'moderator', email: 'moderator@example.test' });
+  for (const [section, read] of Object.entries(routes)) {
+    const req = new Request('https://example.test/api/admin/' + section, {
+      headers: { Authorization: 'Bearer ' + token, 'X-Admin-Contact-Search': '+966500000081' },
+    });
+    assert.equal((await read(req)).status, 403, section);
+  }
+});
+
+test('normalizing phone filters preserves text, IDs, operator scope and pagination', () => {
+  const params = new URLSearchParams({ query: 'سيارة', reporterId: '۰۵۰۰۰۰۰۰۸۱', targetUserId: '00966 50 000 0082',
+    listingId: 'listing-3', page: '2' });
+  assert.deepEqual(contactSearchHeaders('moderation', params), {
+    'X-Admin-Contact-Search-reporterId': '+966500000081',
+    'X-Admin-Contact-Search-targetUserId': '+966500000082',
+  });
+  assert.deepEqual(Object.fromEntries(params), { query: 'سيارة', listingId: 'listing-3', page: '2' });
+});
 
 test('admin listing pages return exactly their limit without repeating the lookahead record', async t => {
   const request = environment(t);

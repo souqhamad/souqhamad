@@ -1,4 +1,6 @@
 import type { Prisma } from '@prisma/client';
+import { readContactSearch } from '@/lib/admin/contact-search';
+import { contactWhere, invalidContactSearch } from '@/lib/admin/contact-lookup';
 import { createListingImageDeliveryUrls } from '@/agent/marketplace/listing-image-delivery';
 import { getPublishedListingVideo } from '@/agent/marketplace/listing-video';
 import { hasVerifiedAdminAccess, hasVerifiedModeratorAccess } from '@/lib/auth/authorization';
@@ -142,6 +144,11 @@ export async function GET(request: Request) {
       } : null,
     }, { headers: noStoreHeaders });
   }
+  const phones = readContactSearch('listings', request, url.searchParams);
+  if (!phones) return invalidContactSearch();
+  if (Object.keys(phones).length && !(await hasVerifiedAdminAccess(session))) {
+    return Response.json({ error: 'admin_required' }, { status: 403, headers: noStoreHeaders });
+  }
   const query = url.searchParams.get('query')?.trim();
   const requestedStatus = url.searchParams.get('status')?.trim() || 'all';
   const status = adminListingStatusOptions.find(option => option.value === requestedStatus)?.value;
@@ -172,10 +179,13 @@ export async function GET(request: Request) {
     defaultLimit: 24,
     maxLimit: 48,
   });
+  const conditions: Prisma.ListingWhereInput[] = [];
+  if (carModel) conditions.push({ attributes: { path: [marketplaceCarModelAttribute], equals: carModel } });
+  for (const phone of Object.values(phones)) conditions.push({ seller: { is: contactWhere(phone) } });
   const where: Prisma.ListingWhereInput = {
     ...(category ? { category } : {}),
     ...(categoryOption ? { attributes: { path: [marketplaceCategoryOptionAttribute], equals: categoryOption } } : {}),
-    ...(carModel ? { AND: [{ attributes: { path: [marketplaceCarModelAttribute], equals: carModel } }] } : {}),
+    ...(conditions.length && { AND: conditions }),
     ...(sellerId ? { sellerId } : {}),
     ...(listingId ? { id: listingId } : {}),
     ...(city ? { city } : {}),

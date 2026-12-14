@@ -49,7 +49,10 @@ export const commissionFilters = z.object({
   max: amount.optional(),
   sort: z.enum(['updated', 'newest', 'oldest', 'highest', 'lowest']).default('updated'),
 }).refine(validPeriod).refine(f => f.min == null || f.max == null || f.min <= f.max);
-export type CommissionFilters = z.infer<typeof commissionFilters>;
+// Internal constraints are derived by authenticated routes only. Never parse
+// these from the query string or return them with the results.
+type Contact = { verifiedPhoneHash: string } | { phoneNumber: string };
+export type CommissionFilters = z.infer<typeof commissionFilters> & { sellers?: Contact[] };
 
 export const reportFilters = z.object({
   ...common,
@@ -62,4 +65,8 @@ export const reportFilters = z.object({
   listingId: z.string().max(128).optional(),
   sort: z.enum(['newest', 'oldest', 'updated']).optional(),
 }).refine(validPeriod);
-export type ReportFilters = z.infer<typeof reportFilters>;
+export type ReportFilters = z.infer<typeof reportFilters> & {
+  participant?: Contact;
+  reporter?: Contact;
+  target?: Contact;
+};

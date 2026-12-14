@@ -1,16 +1,17 @@
 'use client';
 
-import { normalizeContactPhoneNumber } from '@/lib/auth/contact-profile';
+import { contactSearchHeaders } from '@/lib/admin/contact-search';
 import { adminSignInHref } from '@/lib/auth/admin-sign-in';
 
 import { AdminPageHeading } from '@/components/admin/page-heading';
+import { QuickCustomerSearch } from '@/components/admin/admin-shell';
 import { AdminRecordPreview } from '@/components/admin/record-preview';
 import { AdminResultsTable } from '@/components/admin/results-table';
 import { TechnicalDetails } from '@/components/admin/record-details';
 import { useAdminRequest } from '@/components/admin/use-admin-request';
 import { commitUserEdit, createUserDraft, reconcileUserEdit, userEditIsDirty, type UserDraft, type UserEdit } from '@/components/admin/user-edits';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -111,6 +112,7 @@ function normalizeRole(role: string): UserDraft['role'] {
 
 export default function AdminUsersPage() {
   const router = useRouter();
+  const quickSearch = useContext(QuickCustomerSearch);
   const {
     adminAccessNotice,
     adminUserId,
@@ -176,14 +178,10 @@ export default function AdminUsersPage() {
           params.set('includeDeleted', '1');
         }
 
-        const normalized = normalizeContactPhoneNumber(appliedQuery);
-        const contact = normalized.ok && normalized.phoneNumber;
-        if (appliedQuery && !contact) {
-          params.set('query', appliedQuery);
-        }
-
+        if (appliedQuery) params.set('query', appliedQuery);
+        const headers = contactSearchHeaders('users', params);
         const response = await fetch(`/api/admin/users?${params}`, {
-          ...(contact ? { headers: { 'X-Admin-Contact-Search': contact } } : {}),
+          headers,
           cache: 'no-store',
           signal: request.signal,
         });
@@ -240,10 +238,12 @@ export default function AdminUsersPage() {
     let cancelled = false;
     queueMicrotask(() => {
       if (!cancelled) {
-        const linkedQuery =
-          new URLSearchParams(window.location.search).get('query')?.trim() ?? '';
-        setFilters(linkedFilters(new URLSearchParams(window.location.search), ['status', 'recent', 'userId']));
-        setAppliedQuery(linkedQuery);
+        const params = new URLSearchParams(window.location.search);
+        setFilters(quickSearch ? {} : linkedFilters(params, ['status', 'recent', 'userId']));
+        setAppliedQuery(quickSearch?.phone ?? params.get('query')?.trim() ?? '');
+        setSelectedId(null);
+        setUsers([]);
+        setPagination(null);
         setIsLinkedQueryReady(true);
       }
     });
@@ -251,7 +251,7 @@ export default function AdminUsersPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [quickSearch]);
 
   useEffect(() => {
     if (!isLinkedQueryReady) {
@@ -632,7 +632,7 @@ export default function AdminUsersPage() {
             { name: 'dateField', label: 'نوع التاريخ', options: { '': 'التسجيل', activity: 'آخر نشاط', closed: 'الإغلاق' } },
             ...dateFields,
             { name: 'recent', label: 'النشاط الأخير', options: { '': 'الكل', '1': 'نشاط خلال 14 يومًا' } },
-            { name: 'userId', label: 'معرّف الحساب المطابق' },
+            { name: 'userId', label: 'معرّف الحساب أو رقم الجوال' },
           ]} dateHint="التواريخ حسب الحقل المحدد" />
         <Link className="text-sm text-primary underline" href="/admin/audit-log?action=account:permanent" prefetch={false}>
           سجل الحذف الإداري النهائي

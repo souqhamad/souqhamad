@@ -1,4 +1,4 @@
-import { maskPhone, openPhone, phoneGateEnabled } from '@/lib/auth/phone-verification';
+import { maskPhone, openPhone, phoneDigest, phoneGateEnabled } from '@/lib/auth/phone-verification';
 import { accountRetention } from '@/lib/admin/account-retention';
 import { retentionDeadline } from '@/lib/platform/retention';
 import { hasProtectedUserEvidence } from '@/agent/marketplace/evidence';
@@ -340,13 +340,17 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
     const unlink = parsed.data.unlinkPhone !== undefined;
     if (unlink) {
       if (userId === session.user.id || isConfiguredAdminEmail(previous.email) || previous.closedBy === 'self' ||
-          !previous.phoneNumber || !previous.verifiedPhoneHash ||
-          previous.phoneVerifiedAt?.toISOString() !== parsed.data.unlinkPhone) {
+          !previous.phoneNumber || !previous.verifiedPhoneHash || !previous.phoneVerifiedAt ||
+          previous.phoneVerifiedAt.toISOString() !== parsed.data.unlinkPhone) {
         return Response.json({ error: 'phone_state_changed', message: 'تعذّر فك الارتباط. حدّث ملف العميل وتحقق من حالة الرقم.' },
           { status: 409, headers: noStoreHeaders });
       }
       // Preserve the encrypted proof and existing holds. Cancel challenges created
       // before this decision, retaining the provider's short reservation window.
+      if (phoneGateEnabled()) await tx.phoneVerification.updateMany({
+        where: { userId, retireAt: null, verifiedAt: previous.phoneVerifiedAt },
+        data: { unlinkPhoneHash: phoneDigest('admin-unlink', previous.phoneNumber) },
+      });
       await tx.phoneVerification.updateMany({
         where: { userId, retireAt: null }, data: { retireAt: retentionDeadline(now) },
       });

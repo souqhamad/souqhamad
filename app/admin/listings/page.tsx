@@ -44,6 +44,7 @@ import { useSmartstoreRealtime } from '@/lib/realtime/use-smartstore-realtime';
 import { Button } from '@ui/button';
 import { Input } from '@ui/input';
 import { useAdminAccess } from '../use-admin-access';
+import { contactSearchHeaders } from '@/lib/admin/contact-search';
 
 type AdminListing = {
   attributes?: Record<string, unknown>;
@@ -507,7 +508,9 @@ function AdminListingsPageContent() {
           }
         }
 
+        const headers = contactSearchHeaders('listings', params);
         const response = await fetch(`/api/admin/listings?${params}`, {
+          headers,
           cache: 'no-store',
           signal: request.signal,
         });
@@ -519,7 +522,9 @@ function AdminListingsPageContent() {
         }
 
         if (response.status === 403) {
-          setNotice('هذه الصفحة مخصصة للفريق الإداري فقط.');
+          setListings([]);
+          setPagination(null);
+          setNotice(Object.keys(headers).length ? 'البحث برقم الجوال متاح للمالك والمدير فقط.' : 'هذه الصفحة مخصصة للفريق الإداري فقط.');
           return;
         }
 
@@ -1030,7 +1035,7 @@ function AdminListingsPageContent() {
               name="listingSearch"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="ابحث برقم الإعلان أو العنوان أو المعلن أو المدينة"
+              placeholder={adminAccessRole === 'moderator' ? 'ابحث برقم الإعلان أو العنوان أو المعلن أو المدينة' : 'رقم الجوال، رقم الإعلان، العنوان، المعلن أو المدينة'}
               aria-label="بحث الإعلانات"
             />
             <select
@@ -1068,7 +1073,7 @@ function AdminListingsPageContent() {
               <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 <div className="admin-field"><span>المدينة</span><CitySelector name="listingCityFilter" value={extraFilters.city} allValue="" allLabel="كل المدن" placeholder="كل المدن"
                   onValueChange={city => setExtraFilters(current => ({ ...current, city }))} /></div>
-                <label className="admin-field">المعلن<Input value={extraFilters.seller} maxLength={254} placeholder="الاسم أو البريد أو رقم الحساب"
+                <label className="admin-field">المعلن<Input value={extraFilters.seller} maxLength={254} placeholder={adminAccessRole === 'moderator' ? 'الاسم أو البريد أو رقم الحساب' : 'الاسم أو البريد أو المعرّف أو رقم الجوال'}
                   onChange={event => setExtraFilters(current => ({ ...current, seller: event.target.value }))} /></label>
                 <label className="admin-field">تاريخ الإنشاء من<Input type="date" value={extraFilters.from}
                   onChange={event => setExtraFilters(current => ({ ...current, from: event.target.value }))} /></label>

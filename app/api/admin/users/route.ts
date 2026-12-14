@@ -1,5 +1,6 @@
-import { normalizeContactPhoneNumber } from '@/lib/auth/contact-profile';
-import { maskPhone, phoneDigest, phoneGateEnabled } from '@/lib/auth/phone-verification';
+import { readContactSearch } from '@/lib/admin/contact-search';
+import { contactWhere, invalidContactSearch } from '@/lib/admin/contact-lookup';
+import { maskPhone, phoneGateEnabled } from '@/lib/auth/phone-verification';
 import type { Prisma } from '@prisma/client';
 
 import { noStoreHeaders } from '@/lib/api/no-store';
@@ -93,12 +94,12 @@ export async function GET(request: Request) {
   }
 
   const url = new URL(request.url);
+  const phones = readContactSearch('users', request, url.searchParams);
+  if (!phones) return invalidContactSearch();
   const parsed = userFilters.safeParse(filterValues(url.searchParams));
   if (!parsed.success) return Response.json({ error: 'invalid_user_filters' }, { status: 400, headers: noStoreHeaders });
   const f = parsed.data;
   const { query, role } = f;
-  const input = normalizeContactPhoneNumber(request.headers.get('X-Admin-Contact-Search') ?? '');
-  const phone = input.ok && input.phoneNumber;
   const owners = getConfiguredAdminEmails();
   const includeSoftDeleted = url.searchParams.get('includeDeleted') === '1';
   const pagination = parsePaginationFromRequest(request, {
@@ -108,6 +109,7 @@ export async function GET(request: Request) {
   const range = period(f);
   const dateField = f.dateField === 'activity' ? 'lastActiveAt' : f.dateField === 'closed' ? 'deletedAt' : 'createdAt';
   const conditions: Prisma.UserWhereInput[] = [];
+  if (phones.userId) conditions.push(contactWhere(phones.userId));
   if (f.userId) conditions.push({ id: f.userId });
   if (range) conditions.push({ [dateField]: range });
   if (f.recent) conditions.push({ lastActiveAt: { gte: new Date(Date.now() - authenticatedUserActiveWindowMs) } });
@@ -130,7 +132,7 @@ export async function GET(request: Request) {
       ? { lastActiveAt: { sort: f.sort === 'recent' ? 'desc' : 'asc', nulls: 'last' } }
       : { createdAt: f.sort === 'newest' ? 'desc' : 'asc' };
   const where: Prisma.UserWhereInput = {
-    ...(phone ? (phoneGateEnabled() ? { verifiedPhoneHash: phoneDigest('destination', phone) } : { phoneNumber: phone }) : {}),
+    ...(phones.query && contactWhere(phones.query)),
     ...(includeSoftDeleted ? {} : { deletedAt: null }),
     ...(conditions.length ? { AND: conditions } : {}),
     ...(query

@@ -347,6 +347,18 @@ for (const actor of ['owner', 'admin'] as const) {
     assert.equal(entries.length, 1);
     assert.equal(entries[0].metadata.reason, reason);
     assert.equal(JSON.stringify(entries).includes(number), false);
+    const unlinks = async (phone: string) => {
+      const search = req(token, '/api/admin/audit-log?action=account:unlink');
+      search.headers.set('X-Admin-Contact-Search', phone);
+      const response = await auditLog(search);
+      assert.equal(response.status, 200);
+      const result = await response.json();
+      assert.equal(JSON.stringify(result).includes('unlinkPhoneHash'), false);
+      assert.equal(JSON.stringify(result).includes(number), false);
+      return result.records.map((row: { id: string }) => row.id);
+    };
+    assert.deepEqual(await unlinks(number), [entries[0].id]);
+    assert.deepEqual(await unlinks(fixturePhone(62)), []);
     if (disabled) {
       assert.equal((await patch(token, restore)).status, 200);
       assert.equal((await get()).deletedAt, null);
@@ -358,6 +370,9 @@ for (const actor of ['owner', 'admin'] as const) {
     await prisma.phoneChallenge.updateMany({ where: { userId: seller.id }, data: { expiresAt: new Date(0) } });
     assert.equal((await verify(b, await requestCode(b, number))).status, 200);
     assert.equal((await get()).verifiedPhoneHash, null);
+    assert.deepEqual(await unlinks(number), [entries[0].id]);
+    await prisma.phoneVerification.update({ where: { id: proof.id }, data: { retireAt: new Date(0) } });
+    assert.deepEqual(await unlinks(number), []);
   });
 
   test('PostgreSQL ' + actor + ' can authorize a fresh registration only for the matching permanent deletion', config, async t => {

@@ -173,6 +173,8 @@ model PhoneVerification {
   maskedPhone String
   verifiedAt  DateTime
   retireAt    DateTime?
+  unlinkPhoneHash String?
+  @@index([unlinkPhoneHash, retireAt])
   @@index([userId, verifiedAt])
   @@index([retireAt])
 }

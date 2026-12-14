@@ -7,6 +7,8 @@ import { useAdminRequest } from '@/components/admin/use-admin-request';
 
 import { useCallback, useEffect, useState } from 'react';
 import { accountAction, accountActions } from '@/lib/admin/account-status';
+import { contactSearchHeaders } from '@/lib/admin/contact-search';
+import { retentionDays } from '@/lib/platform/policies';
 import { dateFields, RecordFilters, useLinkedFilters } from '@/components/admin/record-filters';
 
 import { Button } from '@ui/button';
@@ -144,7 +146,8 @@ export default function AdminAuditLogPage() {
       for (const [key, value] of Object.entries(filters)) {
         if (value.trim()) params.set(key, value.trim());
       }
-      const response = await fetch(`/api/admin/audit-log?${params}`, { cache: 'no-store', signal: request.signal });
+      const headers = contactSearchHeaders('audit-log', params);
+      const response = await fetch(`/api/admin/audit-log?${params}`, { headers, cache: 'no-store', signal: request.signal });
       if (!request.isCurrent()) return;
       if (!response.ok) {
         setNotice(response.status === 403 ? 'لا تملك صلاحية عرض السجل.' : response.status === 400 ? 'اختر نطاق تاريخ صحيحًا بتوقيت السعودية.' : 'تعذر تحميل سجل الإدارة.');
@@ -182,8 +185,8 @@ export default function AdminAuditLogPage() {
 
         <RecordFilters label="تصفية سجل الإدارة" values={filters ?? {}} onApply={next => { setPage(1); setFilters(next); }}
           primary={[
-            { name: 'query', label: 'المعرّف أو النوع أو بريد الحساب المحذوف', type: 'search' },
-            { name: 'admin', label: 'المشرف: اسم أو بريد' },
+            { name: 'query', label: 'بحث في السجل', type: 'search', placeholder: 'رقم الجوال أو المعرّف أو النوع أو بريد الحساب المحذوف' },
+            { name: 'admin', label: 'منفّذ الإجراء', placeholder: 'الاسم أو البريد أو رقم الجوال' },
             { name: 'action', label: 'نوع العملية', options: { '': 'كل العمليات',
               ...Object.fromEntries(Object.entries(accountActions).map(([key, value]) => ['account:' + key, value])), ...actionLabels } },
             { name: 'sort', label: 'الترتيب', options: { '': 'الأحدث أولًا', oldest: 'الأقدم أولًا' } },
@@ -193,6 +196,16 @@ export default function AdminAuditLogPage() {
             { name: 'targetId', label: 'معرّف السجل المطابق' }, ...dateFields,
           ]} dateHint="تاريخ العملية" />
 
+        {filters?.action === 'account:unlink' && (
+          <p className="text-sm text-muted-foreground">
+            يمكن البحث برقم الجوال الكامل عن عمليات فك الارتباط المسجّلة بعد تفعيل هذه الميزة لمدة {retentionDays} يومًا. للعمليات الأقدم استخدم معرّف الحساب.
+          </p>
+        )}
+        {filters?.action === 'account:permanent' && (
+          <p className="text-sm text-muted-foreground">
+            للعثور على حساب محذوف نهائيًا، ابحث بالبريد الإلكتروني أو معرّف الحساب. يُزال ارتباط الجوال عند الحذف.
+          </p>
+        )}
         <div className="min-h-4 text-xs text-muted-foreground">{new Intl.NumberFormat('ar-SA').format(pagination.total)} عملية</div>
         <div className="relative grid min-h-[22rem] content-start divide-y divide-slate-300/70 dark:divide-slate-700/70" aria-busy={loading}>
           {loading ? (
