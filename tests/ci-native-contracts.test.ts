@@ -60,7 +60,7 @@ function requiredRun(job: Job, predicate: (step: Step) => boolean, purpose: stri
 test('native backend CI is mandatory and uses an ephemeral loopback PostgreSQL service instead of hosted secrets', () => {
   const job = workflow.jobs['mobile-contracts'];
   assert.ok(job, 'The mobile contracts job must exist');
-  assert.equal(job['runs-on'], 'ubuntu-latest');
+  assert.equal(job['runs-on'], 'ubuntu-24.04', 'Keep the mobile contracts runner pinned for Playwright and FFmpeg');
   assert.equal(job.if, undefined, 'Native backend coverage must not require an optional repository variable');
   assert.notEqual(job['continue-on-error'], true);
   const postgres = job.services?.postgres;

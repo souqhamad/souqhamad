@@ -153,7 +153,9 @@ jobs:
 
   mobile-contracts:
     name: Mobile And PostgreSQL Contracts
-    runs-on: ubuntu-latest
+    # Playwright's --with-deps apt source currently returns 403 on Ubuntu 26.04.
+    # Pin this job to the supported 24.04 runner until the 26.04 package feed is available.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
       postgres:
