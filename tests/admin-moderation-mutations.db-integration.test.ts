@@ -95,7 +95,13 @@ test('PostgreSQL separates profiles, conversations and listings and exposes prot
   assert.deepEqual(ads.reports.map(r => r.id), [ad.id]);
   assert.deepEqual(ads.userReports, []);
   const view = await listModerationQueuePage({}, { reportId: chat.id, sourceType: 'UserReport' });
-  assert.equal(view.userReports[0].conversation?.messages[0].body, 'Test evidence');
+  assert.deepEqual(view.userReports[0].conversation?.messages, []);
+  const summary = view.userReports[0].conversation;
+  assert.ok(summary && 'listing' in summary);
+  assert.equal(summary.listing.id, listingId);
+  assert.equal('reporter' in view.userReports[0], false);
+  assert.equal('targetUser' in view.userReports[0], false);
+  assert.ok(!JSON.stringify(view).includes('Test evidence'));
   const closed = await listModerationQueuePage({}, { reportId: removed.id, sourceType: 'UserReport' });
   assert.ok('deletionBlocked' in closed && closed.deletionBlocked);
   await prisma.report.update({ where: { id: ad.id }, data: { status: 'dismissed' } });
@@ -127,7 +133,7 @@ test('PostgreSQL concurrent report resolutions preserve one decision and one aud
   const saved = await prisma.report.findUniqueOrThrow({ where: { id: report.id } });
   const audits = await prisma.adminAuditLog.findMany({ where: { targetType: 'report', targetId: report.id } });
   assert.equal(audits.length, 1);
-  assert.deepEqual(audits[0].metadata, { previousStatus: 'open', nextStatus: saved.status, listingId: listing.id, reporterId: f.buyer.id });
+  assert.deepEqual(audits[0].metadata, { previousStatus: 'open', nextStatus: saved.status, listingId: listing.id });
 });
 
 test('PostgreSQL report listing actions commit the decision listing and both audits together', { timeout: 20_000 }, async t => {

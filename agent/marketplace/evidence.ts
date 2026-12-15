@@ -12,14 +12,15 @@ import { hasVerifiedAdminAccess, isPlatformOwner } from '@/lib/auth/authorizatio
 import type { AuthSession } from '@/lib/auth/session';
 import { noStoreHeaders } from '@/lib/api/no-store';
 import { createAdminAuditLog } from '@/lib/admin/audit';
-import { redactEvidenceCredentials } from '@/lib/security/evidence-redaction';
+import { caseHistory, scopeEvidence, sharedOwner, relatedConversations } from './evidence-scope';
+import { downloadEvidence } from './evidence-archive';
 import { deleteEvidenceObject, readEvidenceObject, readEvidenceSource, storeEvidenceObject } from './object-storage';
 import { enqueueEvidenceObjectCleanup } from './image-object-cleanup';
-import { loadEvidencePrint, printSchema } from './evidence-print';
+import { loadEvidencePrint, printSchema, relatedSchema } from './evidence-print';
 
 export type EvidenceSource = 'Report' | 'UserReport';
 const activeCases = { status: { not: 'disposed' } };
-const evidenceActions = new Set(['evidence_print', 'evidence_retry', 'evidence_extend', 'evidence_hold', 'evidence_release', 'evidence_dispose']);
+const evidenceActions = new Set(['evidence_related','evidence_download','evidence_print', 'evidence_retry', 'evidence_extend', 'evidence_hold', 'evidence_release', 'evidence_dispose']);
 
 function evidenceEnabled() {
   return process.env.SMARTSTORE_MARKETPLACE_STORE === 'database';
@@ -31,7 +32,7 @@ export function evidenceHash(data: Buffer) {
 
 // Bind the normal phone check to the exact rows seen by the capture trigger.
 // Only a boolean and row version travel back, scoped to this transaction.
-export async function prepareEvidencePhones(tx: Prisma.TransactionClient, reporter: string, target: string) {
+export async function prepareEvidencePhones(tx: Prisma.TransactionClient, reporter: string, target = reporter) {
   const rows = await tx.$queryRaw<Array<{
     id: string; version: string; deletedAt: Date | null; phoneNumber: string | null;
     phoneVerifiedAt: Date | null; verifiedPhoneHash: string | null;
@@ -74,7 +75,14 @@ export async function lockUserEvidenceEntities(tx: Prisma.TransactionClient, use
 }
 
 export async function hasProtectedUserEvidence(userId: string, tx: Prisma.TransactionClient = prisma) {
-  return Boolean(await tx.evidenceCase.findFirst({ where: { ...activeCases, participantIds: { has: userId } }, select: { id: true } }));
+  if (await tx.evidenceCase.findFirst({ where: { ...activeCases, participantIds: { has: userId } }, select: { id: true } })) return true;
+  // A submitted listing report is still protected from a cascading User
+  // deletion, although the submitter is not part of the listing evidence.
+  const [linked] = await tx.$queryRaw<Array<{ present: boolean }>>`
+    SELECT EXISTS (SELECT 1 FROM "Report" r JOIN "EvidenceCase" e
+      ON e."sourceType"='Report' AND e."sourceId"=r.id
+      WHERE r."reporterId"=${userId} AND e.status<>'disposed') AS present`;
+  return Boolean(linked?.present);
 }
 
 export function evidenceMutationResponse(error: unknown) {
@@ -95,6 +103,13 @@ export async function copyEvidenceAssets(sourceType: EvidenceSource, sourceId: s
   if (!evidenceEnabled()) return;
   const evidenceCase = await prisma.evidenceCase.findUnique({ where: { sourceType_sourceId: { sourceType, sourceId } } });
   if (!evidenceCase || ['disposed', 'disposing'].includes(evidenceCase.status)) return;
+  const master = sharedOwner(evidenceCase.snapshot);
+  if (master) {
+    const owner = await prisma.evidenceCase.findUnique({ where: { id: master }, select: { sourceType: true, sourceId: true, listingId: true } });
+    if (owner?.sourceType === 'Report' && owner.listingId === evidenceCase.listingId)
+      await copyEvidenceAssets('Report', owner.sourceId, onCopyFailure);
+    return;
+  }
   const assets = await prisma.evidenceAsset.findMany({ where: { caseId: evidenceCase.id, status: { not: 'stored' } }, orderBy: { id: 'asc' } });
   for (const asset of assets) {
     // A durable lease permits recovery after a process exits during an upload.
@@ -138,7 +153,10 @@ export async function copyEvidenceAssets(sourceType: EvidenceSource, sourceId: s
   await prisma.$transaction(async tx => {
     await lockEvidenceWrites(tx);
     const pending = await tx.evidenceAsset.count({ where: { caseId: evidenceCase.id, status: { not: 'stored' } } });
-    await tx.evidenceCase.updateMany({ where: { id: evidenceCase.id, status: { notIn: ['disposed', 'disposing'] } }, data: { captureStatus: pending ? 'incomplete' : 'complete' } });
+    await tx.evidenceCase.updateMany({ where: {
+      listingId: evidenceCase.listingId, status: { notIn: ['disposed','disposing'] },
+      OR: [{ id: evidenceCase.id }, { sourceType: 'Report', snapshot: { path: ['sharedCaseId'], equals: evidenceCase.id } }],
+    }, data: { captureStatus: pending ? 'incomplete' : 'complete' } });
   });
 }
 
@@ -184,15 +202,19 @@ export async function readCaseEvidence(sourceType: EvidenceSource, sourceId: str
   if (!evidenceEnabled()) return Response.json({ error: 'database_evidence_required' }, { status: 503, headers: noStoreHeaders });
   const evidenceCase = await prisma.evidenceCase.findUnique({ where: { sourceType_sourceId: { sourceType, sourceId } } });
   if (!evidenceCase) return Response.json({ error: 'evidence_not_found' }, { status: 404, headers: noStoreHeaders });
-  if (evidenceCase.status !== 'disposed' && evidenceCase.captureStatus !== 'complete') scheduleEvidenceCopy(sourceType, sourceId);
-  if (evidenceCase.status !== 'disposed') {
-    const [integrity] = await prisma.$queryRaw<Array<{ valid: boolean }>>`SELECT encode(sha256(convert_to(snapshot::text,'UTF8')),'hex') = "snapshotHash" AS valid FROM "EvidenceCase" WHERE id = ${evidenceCase.id}`;
-    if (!integrity?.valid) return Response.json({ error: 'evidence_integrity_failed' }, { status: 409, headers: noStoreHeaders });
+  if (evidenceCase.status === 'disposed' || evidenceCase.status === 'disposing') {
+    return Response.json({ evidenceCase: { status: evidenceCase.status, snapshot: {} }, assets: [], events: [],
+      page: 1, hasMore: false }, { headers: noStoreHeaders });
   }
+  if (evidenceCase.captureStatus !== 'complete') scheduleEvidenceCopy(sourceType, sourceId);
+  const scoped = await scopeEvidence(prisma, evidenceCase);
+  if (!scoped) return Response.json({ error: 'evidence_integrity_failed' }, { status: 409, headers: noStoreHeaders });
+  const { snapshot, owner } = scoped;
   const url = new URL(request.url);
   const assetId = url.searchParams.get('asset');
   if (assetId) {
-    const asset = await prisma.evidenceAsset.findFirst({ where: { id: assetId, caseId: evidenceCase.id, status: 'stored' } });
+    if (sourceType !== 'Report') return Response.json({ error: 'asset_unavailable' }, { status: 404, headers: noStoreHeaders });
+    const asset = await prisma.evidenceAsset.findFirst({ where: { id: assetId, caseId: owner.id, status: 'stored' } });
     if (!asset || ['disposed', 'disposing'].includes(evidenceCase.status)) return Response.json({ error: 'asset_unavailable' }, { status: 404, headers: noStoreHeaders });
     await caseEvent(prisma, evidenceCase.id, actorId, 'asset.viewed', { assetId });
     const data = await readEvidenceObject(asset.objectKey);
@@ -200,41 +222,62 @@ export async function readCaseEvidence(sourceType: EvidenceSource, sourceId: str
     return new Response(new Uint8Array(data), { headers: { ...noStoreHeaders, 'Content-Type': asset.mediaType ?? 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" } });
   }
   const page = Math.max(1, Math.min(100_000, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1));
-  const snapshot = redactEvidenceCredentials(evidenceCase.snapshot) as Record<string, Prisma.JsonValue>;
-  const messages = Array.isArray(snapshot.messages) ? snapshot.messages : [];
-  const [assets, events] = await Promise.all([
-    prisma.evidenceAsset.findMany({ where: { caseId: evidenceCase.id }, orderBy: { id: 'asc' }, select: { id: true, status: true, mediaType: true, sha256: true, attempts: true, lastError: true } }),
-    prisma.evidenceEvent.findMany({ where: { caseId: evidenceCase.id }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], skip: (page - 1) * 50, take: 51 }),
+  const messages = snapshot.messages ?? [];
+  const [assets, history, disposalBlocked] = await Promise.all([
+    sourceType === 'Report' ? prisma.evidenceAsset.findMany({ where: { caseId: owner.id },
+      orderBy: [{ createdAt: 'asc' },{ id: 'asc' }], select: { id: true, status: true, mediaType: true } }) : [],
+    caseHistory(prisma, evidenceCase, page), disposalReason(prisma, evidenceCase),
   ]);
   await caseEvent(prisma, evidenceCase.id, actorId, 'case.viewed', { page });
-  const disposalBlocked = await disposalReason(prisma, evidenceCase);
-  return Response.json({ disposalBlocked, evidenceCase: { ...evidenceCase, snapshot: { ...snapshot, messages: messages.slice((page - 1) * 50, page * 50) } }, assets, events: events.slice(0, 50).map(event => ({ ...event, payload: redactEvidenceCredentials(event.payload) })), page, hasMore: messages.length > page * 50 || events.length > 50 }, { headers: noStoreHeaders });
+  return Response.json({ disposalBlocked, evidenceCase: {
+    status: evidenceCase.status, captureStatus: owner.captureStatus, retainUntil: evidenceCase.retainUntil,
+    legalHold: evidenceCase.legalHold, closedAt: evidenceCase.closedAt,
+    snapshot: { ...snapshot, messages: messages.slice((page-1)*50,page*50) },
+  }, assets, events: history.events.slice(0,50), decisions: history.decisions, page,
+    hasMore: messages.length > page * 50 || history.events.length > 50 }, { headers: noStoreHeaders });
 }
 
 export async function actOnCaseEvidence(sourceType: EvidenceSource, sourceId: string, session: AuthSession, payload: unknown) {
   if (!payload || typeof payload !== 'object' || !('action' in payload) || typeof payload.action !== 'string' || !evidenceActions.has(payload.action)) return null;
   if (!evidenceEnabled()) return Response.json({ error: 'database_evidence_required' }, { status: 503 });
   const action = payload.action;
+  if (action === 'evidence_related') {
+    const parsed = relatedSchema.safeParse(payload);
+    if (sourceType !== 'UserReport' || !parsed.success) return Response.json({ error: 'invalid_request' }, { status: 400, headers: noStoreHeaders });
+    const { ids, page = 1 } = parsed.data;
+    const data = await prisma.$transaction(async tx => {
+      await assertStaffMutationAccess(tx, session, 'moderator');
+      const item = await tx.evidenceCase.findUnique({ where: { sourceType_sourceId: { sourceType,sourceId } } });
+      if (!item || !(await scopeEvidence(tx,item))) return null;
+      const rows = await relatedConversations(tx,item,ids,page);
+      if (!rows) return null;
+      await caseEvent(tx,item.id,session.user.id,'case.related_viewed',{ ids: ids ?? [],page });
+      return { threads: rows.slice(0,20), hasMore: rows.length > 20 };
+    }, { isolationLevel: 'RepeatableRead' });
+    return Response.json(data ?? { error: 'related_unavailable' }, { status: data ? 200 : 409, headers: noStoreHeaders });
+  }
   if (action === 'evidence_dispose' && !isPlatformOwner(session)) return Response.json({ error: 'owner_required' }, { status: 403, headers: noStoreHeaders });
   if (action !== 'evidence_retry' && !(await hasVerifiedAdminAccess(session))) {
     return Response.json({ error: action === 'evidence_print' ? 'admin_required' : 'owner_required' }, { status: 403, headers: noStoreHeaders });
   }
-  if (action === 'evidence_print') {
+  if (action === 'evidence_print' || action === 'evidence_download') {
+    const download = action === 'evidence_download';
     const parsed = printSchema.safeParse(payload);
     if (!parsed.success) return Response.json({ error: 'invalid_print_request' }, { status: 400, headers: noStoreHeaders });
     const { authority, reference, purpose, sections } = parsed.data;
-    const request = { authority, reference, purpose, sections };
+    const request = { authority, reference, purpose, sections, ...(parsed.data.relatedIds?.length && { relatedIds: parsed.data.relatedIds }) };
     // One consistent cut across all pages. Never fetch media under a DB lock.
     const result = await prisma.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM "EvidenceCase" WHERE "sourceType" = ${sourceType} AND "sourceId" = ${sourceId} FOR SHARE`;
       await assertStaffMutationAccess(tx, session, 'admin');
-      const data = await loadEvidencePrint(tx, sourceType, sourceId, request);
-      if (!data.error) await caseEvent(tx, data.caseId, session.user.id, 'case.print_prepared', request);
+      const data = await loadEvidencePrint(tx, sourceType, sourceId, request, download);
+      if (!data.error) await caseEvent(tx, data.caseId, session.user.id, download ? 'case.download_prepared' : 'case.print_prepared', request);
       return data;
     }, { isolationLevel: 'RepeatableRead' });
     if (result.error) return Response.json({ error: result.error }, {
       status: result.error.endsWith('_not_found') ? 404 : 409, headers: noStoreHeaders,
     });
+    if (download) return downloadEvidence(result.json, result.assets);
     return new Response(result.json, { headers: { ...noStoreHeaders, 'Content-Type': 'application/json; charset=utf-8' } });
   }
   const reason = 'reason' in payload && typeof payload.reason === 'string' ? payload.reason.trim().slice(0, 500) : '';

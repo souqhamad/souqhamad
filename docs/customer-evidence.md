@@ -13,10 +13,22 @@ conversations. Neither may hide a thread or delete messages for themselves
 or everyone while the restriction is active. Customer blocks and simply
 opening a report leave the existing deletion rules in place.
 
-Cases contain the listing, its current images, the reporting customer's related
-conversation(s), all surviving messages at capture time, necessary participant
-identity and associated commission records. Other buyers' conversations are
-excluded. Deleted content that predates capture cannot be reconstructed.
+For a listing report the first case captures the listing, advertiser, original
+images and approved video. Reports on the same material and advertiser version
+reference that immutable capture. Each submission retains its own statement,
+decision and retention deadline. The operational report keeps its reporter link
+for duplicate prevention and access checks. The listing evidence, letter and
+export exclude reporter profiles, private threads and financial records.
+Free text can still contain personal information supplied by its author.
+
+The queue groups listing reports before pagination. A reviewer can decide one
+submission or explicitly select the open submissions about that version. Changes
+to that group require a fresh review. The count alone triggers no action.
+
+Conversation cases remain independent. Capture covers only the two participants,
+their available text and contact shares in that thread and the listing reference.
+Later messages and changes to the listing are not added. Deleted content that
+predates capture cannot be reconstructed.
 
 Existing reports are backfilled from surviving data during the additive
 migration. Their opening event is marked `legacy`; these snapshots must not be
@@ -25,7 +37,7 @@ represented as the original state at the historical report time.
 ### Participant status at capture
 
 New listing and conversation reports retain the account creation time,
-account state and contact verification status and date for both parties. The
+account state and contact verification status and date for the advertiser or both conversation participants. The
 server checks the current contact using the same verifier as the phone gate.
 The insert transaction passes only the outcome and the participant row version
 to the trigger. A missing or stale proof for an otherwise verified record gives
@@ -35,13 +47,17 @@ before deploying the server that supplies the transaction-local results.
 
 ### Official requests
 
-From the report details, open **الأدلة المحفوظة** then **طباعة ملف البلاغ لجهة مختصة**.
-The platform owner or an administrator must independently authenticate the
-request, record the authority, reference and purpose, then select only the
-requested sections. The base packet includes the report text and outcome.
-Select history as well as the relevant sections for subsequent changes. Review
-free text and media for unrelated personal information before any disclosure.
-Use the complete selection only for a request covering the entire case.
+From the report details, open **فتح ملف الأدلة والخطاب**. The platform
+owner or an administrator must independently authenticate the request,
+record the authority, reference and purpose and select the requested
+sections of the Arabic letter. The letter includes the report and any
+other available statements for the same listing version. Review free
+text and media for personal information before any disclosure.
+
+Staff can request surviving conversations between the same pair up to the
+first recorded restriction or, without one, the time of the report. Access is
+audited. Only explicitly selected conversations may accompany the letter,
+up to 20 per request. They do not change the saved evidence or the download.
 
 The existing report PATCH prepares a consistent record across all pages and
 records preparation in the case timeline and admin audit. A preparation record
@@ -49,12 +65,14 @@ does not certify printing, delivery or receipt. No email is sent. Record any
 actual disclosure separately with its date, purpose, method and scope. Support
 email coordinates requests and is not an automatic destination for evidence.
 
-The SHA-256 digest identifies the stored source snapshot, not the rendered
-document. The browser loads archived images through authenticated, checksum-
-verified reads. Videos appear as inventory entries with their file hashes.
-An incomplete media archive blocks a packet that includes media. For a failed
-image load, resolve the problem and reopen the preview. A hold does not prevent
-authorized review. Disposal in progress or completed blocks preparation.
+The printable letter carries the platform logo and repeated watermark. It
+excludes technical payloads and digests. A separate audited action prepares
+a ZIP on demand with case.json, manifest.json and verified archived media.
+Snapshot digests refer to stored originals. The manifest checks the bytes of
+the exported files. The ZIP excludes storage credentials and unrelated records.
+The browser loads images through authenticated, checksum-verified reads.
+An incomplete archive blocks preparation when media are requested. A hold
+permits authorized review. Disposal in progress or completed blocks preparation.
 
 ## Deployment order
 
@@ -80,8 +98,9 @@ review rollback compatibility before production deployment.
 Snapshot and image-copy jobs are committed together with the report. A short,
 transaction-scoped advisory lock per listing/user coordinates capture and relevant writes;
 unrelated listings are not globally serialized. Network IO never runs while that lock is held. Assess contention under the site's
-expected write workload in staging. Original snapshots are immutable. Subsequent
-changes are append-only case events while the case is open. Closure stops the collection of subsequent customer activity. DB guards cover direct/bulk/admin deletes,
+expected write workload in staging. Original snapshots are immutable. Case events track
+report status changes, evidence access and retention actions. The new capture
+rules do not subscribe to ongoing customer activity. DB guards cover direct/bulk/admin deletes,
 not just buttons. Database owners can override database protections and must have
 separately controlled access.
 
@@ -107,7 +126,7 @@ owner's separate disposal action requires a reason and exact confirmation.
 The owner must wait for closure, expiry, release of holds, complete media
 capture, resolution of linked active cases and settlement of outstanding fees.
 Deleting a closed report also requires completed disposal of any attached case
-and expiry of the report retention period. The same listing protections apply
+and expiry of the report retention period. A shared capture must outlive every dependent case. Dispose of eligible dependent cases first. The same listing protections apply
 to individual permanent removal and bulk maintenance.
 Account deletion does not trigger evidence disposal.
 Files are deleted first, then the snapshot, asset metadata and event payloads are
@@ -133,7 +152,7 @@ purged while any thread remains. Report and evidence disposal stays manual.
 
 Approved videos use private evidence copies with checksum verification. A
 retired source remains protected until its outstanding copies are stored.
-Existing open cases can capture currently available approved videos only.
+Only the video approved at capture time is included in a new listing version.
 Previously deleted media cannot be reconstructed.
 
 ## Verification

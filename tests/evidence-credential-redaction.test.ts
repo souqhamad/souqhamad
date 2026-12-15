@@ -25,11 +25,12 @@ test('actual evidence responses omit historical credentials in snapshots and eve
     else process.env.SMARTSTORE_MARKETPLACE_STORE = previousStore;
   });
   const secret = { ciphertext: 'historical-private-ciphertext' };
-  const snapshot = { participants: [{ id: 'account', name: 'Retained user', appleAuthorizationTokens: [secret] }], messages: [{ id: 'message', body: 'Retained message' }] };
+  const snapshot = { listing: {id:'ad',sellerId:'account'}, participants: [{ id: 'account', name: 'Retained user', appleAuthorizationTokens: [secret] }], messages: [{ id: 'message', body: 'Retained message' }] };
   mockDatabaseMethod(t, prisma.evidenceCase, 'findUnique', async () => ({ id: 'case', sourceType: 'Report', sourceId: 'report', status: 'open', captureStatus: 'complete', snapshot, snapshotHash: 'original-integrity-hash' }));
   t.mock.method(prisma, '$queryRaw', async () => [{ valid: true }]);
   mockDatabaseMethod(t, prisma.evidenceAsset, 'findMany', async () => []);
   mockDatabaseMethod(t, prisma.evidenceEvent, 'findMany', async () => [{ id: 'event', action: 'User.update', payload: { before: { id: 'account', appleAuthorizationTokens: [secret] }, after: { id: 'account', name: 'Retained update' } } }]);
+  mockDatabaseMethod(t, prisma.adminAuditLog, 'findMany',async()=>[]);
   mockDatabaseMethod(t, prisma.evidenceEvent, 'create', async () => ({ id: 'view-event' }));
   mockDatabaseMethod(t, prisma.user, 'findUnique', async () => ({ id: 'moderator' }));
   mockDatabaseMethod(t, prisma.adminAuditLog, 'create', async () => ({ id: 'audit' }));
@@ -38,8 +39,9 @@ test('actual evidence responses omit historical credentials in snapshots and eve
   const body = await response.json();
   assert.ok(!JSON.stringify(body).includes('appleAuthorizationTokens'));
   assert.ok(!JSON.stringify(body).includes(secret.ciphertext));
-  assert.equal(body.evidenceCase.snapshotHash, 'original-integrity-hash');
-  assert.equal(body.evidenceCase.snapshot.messages[0].body, 'Retained message');
-  assert.equal(body.events[0].payload.after.name, 'Retained update');
+  assert.equal(body.evidenceCase.snapshotHash, undefined);
+  assert.equal(body.evidenceCase.snapshot.participants[0].name,'Retained user');
+  assert.deepEqual(body.evidenceCase.snapshot.messages, []);
+  assert.equal(body.events[0].payload,undefined);
   assert.deepEqual(snapshot.participants[0].appleAuthorizationTokens, [secret]);
 });

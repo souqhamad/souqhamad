@@ -9,6 +9,7 @@
 .toolbar {
   position: sticky;
   top: 0;
+  z-index: 4;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -28,29 +29,91 @@
   line-height: 1.7;
   color-scheme: light;
 }
-.paper header { border-bottom: 3px solid #24594a; padding-bottom: 1em; }
-.paper h1 { font-size: 1.7em; font-weight: 800; }
-.paper h2, .paper footer {
-  margin-top: 1.5em;
-  padding: .4em 0;
-  border-top: 1px solid #80968f;
-  font-size: 1.15em;
-  font-weight: 700;
-  break-after: avoid;
+.paper { position: relative; isolation: isolate; }
+.text { position: relative; z-index: 1; }
+.watermarks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  align-items: center;
+  justify-items: center;
+  z-index: 0;
 }
+.watermarks img {
+  width: min(45mm, 65%);
+  height: auto;
+  filter: brightness(0) saturate(100%);
+  opacity: .048;
+  transform: translateY(-8mm) rotate(-25deg);
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+.watermarks img:nth-child(even) { transform: translateY(8mm) rotate(-25deg); }
+.paper header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1em;
+  border-bottom: 3px solid #24594a;
+  padding-bottom: 1em;
+  margin-bottom: 1.4em;
+}
+.paper header img { width: 18mm; border-radius: 4mm; }
+.paper header strong { color: #24594a; }
+.date { margin-inline-start: auto; font-size: .9em; }
+.to { font-weight: 700; }
+.paper h1 { font-size: 1.55em; font-weight: 800; }
+.paper h2 {
+  margin-block: 1.2em .45em;
+  padding: .15em .7em;
+  border-inline-start: 3px solid #24594a;
+  font-size: 1.12em;
+  font-weight: 700;
+  color: #194d3c;
+}
+.references { display: flex; flex-wrap: wrap; column-gap: 1.5em; font-size: .94em; }
 .paper h3 { font-weight: 700; color: #24594a; }
-.paper footer { font-size: .9em; font-weight: normal; }
-.paper article { padding-block: .6em; border-bottom: 1px solid #ccd8d4; }
-.paper article, .paper footer, .paper img { break-inside: avoid; }
-.paper dl { margin-block: .5em; }
-.paper dt { float: right; clear: right; width: 30%; color: #425951; font-weight: 600; }
-.paper dd { margin-inline-start: 32%; min-height: 1.8em; white-space: pre-wrap; }
-.paper dd:has(> dl) { clear: both; margin: 0; padding-inline-start: 1em; border-inline-start: 2px solid #ccd8d4; }
-.paper dl::after { content: ''; display: block; clear: both; }
-.paper pre { white-space: pre-wrap; font: inherit; font-size: .92em; }
-.paper img { width: 100%; height: auto; max-height: 120mm; object-fit: contain; }
+.paper footer {
+  margin-top: 1.6em;
+  padding-top: .9em;
+  border-top: 1px solid #80968f;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1em;
+}
+.paper footer div { width: 44mm; display: grid; justify-items: center; gap: 2mm; }
+.paper footer span {
+  width: 31mm;
+  height: 25mm;
+  border: 1px dashed #b5c6be;
+  display: grid;
+  place-items: center;
+  font-size: .85em;
+  color: #576962;
+}
+.paper article { padding-block: .45em; }
+.statement {
+  display: grid;
+  grid-template-columns: 2.4em 1fr auto;
+  gap: .5em;
+  border-bottom: 1px solid #ccd8d4;
+}
+.statement time { font-size: .86em; }
+.statement bdi { white-space: pre-wrap; }
+.paper figure { text-align: center; margin-block: 1em; }
+.paper figure img { margin: auto; width: 100%; height: auto; max-height: 110mm; object-fit: contain; }
+.paper dl, .paper dd { margin: 0; }
+.paper dl { display: block; }
+.paper dt { color: #425951; font-weight: 600; }
+.paper h2, .paper h3, .references { break-after: avoid; }
+.paper article, .paper footer, .paper figure, .paper dl > div { break-inside: avoid; }
 .warning { padding: .75rem; color: #83291b; background: #fff5ef; }
 @media print {
+  @page { size: A4; margin: 16mm; }
   body:has(> .preview) > :not(.preview), .toolbar, .preview[data-ready="false"] .paper {
     display: none !important;
   }
@@ -65,5 +128,7 @@
     padding: 0 !important;
     margin: 0 !important;
   }
-  .paper { font-size: 10pt; }
+  .paper { font-size: 10.5pt; isolation: auto; }
+  .watermarks { position: fixed; }
+  .annex { break-before: page; }
 }

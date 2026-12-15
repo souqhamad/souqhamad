@@ -60,9 +60,10 @@ the new shell. These do not constitute live production database verification.
 
 The overview no longer repeats the sidebar navigation or logo header. Existing
 administrative pages use a shared heading and consistent record/filter layouts.
-Evidence, conversations and audit metadata have readable field labels and event
-titles; original identifiers, payloads and hashes remain in collapsed technical
-details. No evidence is discarded or rewritten by presentation components.
+Report details link to a separate evidence view within the moderation route.
+The evidence view and printable Arabic letter show available, labelled fields.
+Technical records are available only through the separate scoped case download
+for authorized staff. Presentation components preserve stored evidence.
 
 Presentation checks are deliberately scoped: `tests/admin-record-details.test.ts`
 and `e2e/admin-page-presentation.spec.ts`, plus the existing evidence browser

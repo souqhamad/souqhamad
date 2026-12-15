@@ -1,112 +1,107 @@
 'use client';
 
 import { retentionDays } from '@/lib/platform/policies';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Image from 'next/image';
-import {
-  Archive,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-  LockKeyhole,
-  RefreshCw,
-  ShieldCheck,
-  Trash2,
-} from 'lucide-react';
+import { Clock, LockKeyhole, RefreshCw, Trash2 } from 'lucide-react';
 import { Button } from '@ui/button';
 import { useAdminAccess } from '@/app/admin/use-admin-access';
+import type { PrintSection, PrintRow as Row } from '@/lib/admin/evidence-print';
 import { EvidencePrint } from './evidence-print';
-import {
-  RecordDetails,
-  TechnicalDetails,
-  evidenceEventLabel,
-} from '@/components/admin/record-details';
+import { Ad, History, Messages, People, Submission, caseDate } from './case-content';
 
-type Row = Record<string, unknown>;
 type EvidenceView = {
   evidenceCase: {
-    id: string;
-    status: string;
-    captureStatus: string;
-    snapshotHash: string;
-    retainUntil: string | null;
-    legalHold: boolean;
-    snapshot: {
-      listing?: Row;
-      report?: Row;
-      participants?: Row[];
-      messages?: Row[];
-      conversations?: Row[];
-      commissions?: Row[];
-    };
+    status: string; captureStatus: string; retainUntil?: string; legalHold: boolean;
+    snapshot: { report?: Row; capturedAt?: string; listingId?: string; listing?: Row; participants?: Row[]; messages?: Row[] };
   };
   disposalBlocked?: string | null;
-  assets: Array<{ id: string; mediaType?: string | null; status: string; lastError: string | null }>;
-  events: Array<{
-    id: string;
-    action: string;
-    actorId: string | null;
-    createdAt: string;
-    payload: unknown;
-  }>;
-  page: number;
-  hasMore: boolean;
+  assets: Array<{ id: string; mediaType?: string | null; status: string }>;
+  events: Row[]; decisions?: Row[]; page: number; hasMore: boolean;
 };
+type Thread = { id: string; listingId: string; createdAt: string; messages?: Row[] };
 
-const text = (value: unknown) =>
-  value == null
-    ? ''
-    : typeof value === 'object'
-      ? JSON.stringify(value)
-      : String(value);
-const date = (value: unknown) =>
-  typeof value === 'string' ? new Date(value).toLocaleString('ar-SA') : '';
-const statusLabels: Record<string, string> = {
-  open: 'مفتوحة',
-  closed: 'مغلقة',
-  disposing: 'الإتلاف غير مكتمل',
-  disposed: 'أُتلفت الأدلة',
-  pending: 'جارٍ حفظ الأدلة',
-  complete: 'الأدلة مكتملة',
-  incomplete: 'حفظ الأدلة غير مكتمل',
-  stored: 'محفوظة',
-  copying: 'جارٍ النسخ',
-  failed: 'تعذّر الحفظ',
-};
-
-export function EvidencePanel({
-  reportId,
-  sourceType,
-  canManage,
-  onChange,
-}: {
-  reportId: string;
-  sourceType: 'Report' | 'UserReport';
-  canManage: boolean;
-  onChange?: () => void;
+function Related({ endpoint,selected,onSelect,canManage }: {
+  endpoint: string; selected: string[]; onSelect: (ids:string[])=>void; canManage: boolean;
 }) {
-  const { isAdminAccessAllowed: canDispose } = useAdminAccess('owner');
-  const endpoint = `/api/admin/moderation/${sourceType === 'Report' ? 'reports' : 'user-reports'}/${encodeURIComponent(reportId)}`;
-  const [data, setData] = useState<EvidenceView | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [reason, setReason] = useState('');
-  const [confirmation, setConfirmation] = useState('');
-  async function load(page = 1) {
+  const [threads,setThreads] = useState<Thread[]>();
+  const [next,setNext] = useState(1);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState('');
+  async function request(id?:string) {
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(`${endpoint}?page=${page}`, {
-        cache: 'no-store',
-      });
-      if (!response.ok) throw new Error('تعذّر عرض الأدلة المحفوظة.');
-      setData(await response.json());
-    } catch (error) {
-      setError(error instanceof Error ? error.message : 'تعذّر الاتصال.');
-    } finally {
-      setBusy(false);
-    }
+      const response = await fetch(endpoint,{ method:'PATCH',cache:'no-store',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({action:'evidence_related',...(id?{ids:[id]}:{page:next})}) });
+      if (!response.ok) throw new Error();
+      const data = await response.json() as {threads:Thread[];hasMore:boolean};
+      if (id) setThreads(current=>current?.map(t=>t.id===id?data.threads[0]:t));
+      else {
+        setThreads(current=>[...(current??[]),...data.threads]);
+        setNext(data.hasMore?next+1:0);
+      }
+    } catch { setError('تعذّر استرجاع المحادثات المتاحة بين الطرفين.'); }
+    finally { setBusy(false); }
   }
+  return <section className="grid min-w-0 gap-3">
+    {!threads && <Button disabled={busy} variant="outline" onClick={()=>void request()}>محادثات أخرى بين الطرفين</Button>}
+    {threads && <h2 className="font-bold">محادثات أخرى بين الطرفين</h2>}
+    {threads && <p className="text-xs text-muted-foreground">تُعرض الرسائل المتاحة حتى التقييد الإداري، أو حتى وقت البلاغ عند عدم التقييد. يُسجّل الاطلاع دون تغيير الأصل.</p>}
+    {threads?.length===0 && <p>لا توجد محادثات أخرى ضمن هذا النطاق.</p>}
+    {threads?.map(t=><article key={t.id} className="grid min-w-0 gap-3 rounded-lg border p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span>إعلان <bdi>{t.listingId}</bdi> · {caseDate(t.createdAt)}</span>
+        {!t.messages && <Button disabled={busy} variant="outline" onClick={()=>void request(t.id)}>عرض الرسائل</Button>}
+      </div>
+      {!!t.messages?.length && <>
+        <div className="max-h-80 overflow-auto"><Messages rows={t.messages}/></div>
+        {canManage && <label className="flex gap-2"><input type="checkbox" checked={selected.includes(t.id)}
+          disabled={selected.length>=20 && !selected.includes(t.id)}
+          onChange={e=>onSelect(e.target.checked?[...selected,t.id]:selected.filter(i=>i!==t.id))}/>
+          إرفاق هذه المحادثة بالخطاب فقط</label>}
+      </>}
+    </article>)}
+    {threads && next>0 && <Button disabled={busy} onClick={()=>void request()}>المزيد</Button>}
+    {error && <p role="alert" className="text-destructive">{error}</p>}
+  </section>;
+}
+
+export function EvidencePanel({ reportId,sourceType,canManage,onChange,chat,status,statements }: {
+  status:string; statements?:Array<{ id:string; sameVersion:boolean; details?:string; reason:string; createdAt:string; status:string }>;
+  reportId: string; sourceType: 'Report'|'UserReport'; canManage:boolean; onChange?:()=>void; chat:boolean;
+}) {
+  const { isAdminAccessAllowed: canDispose } = useAdminAccess('owner');
+  const endpoint = `/api/admin/moderation/${sourceType === 'Report' ? 'reports' : 'user-reports'}/${encodeURIComponent(reportId)}`;
+  const [data,setData] = useState<EvidenceView|null>(null);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState('');
+  const [reason,setReason] = useState('');
+  const [confirmation,setConfirmation] = useState('');
+  const [selected,setSelected] = useState<string[]>([]);
+  const [limit,setLimit] = useState(15);
+  const [tab,setTab] = useState('summary');
+  async function load(page=1) {
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch(endpoint+'?page='+page,{cache:'no-store'});
+      if (!response.ok) throw new Error();
+      const result = await response.json() as EvidenceView;
+      setData(prev=>page===1 || !prev ? result : { ...result, decisions: prev.decisions,
+        events:[...prev.events,...result.events], evidenceCase:{...result.evidenceCase,snapshot:{
+          ...result.evidenceCase.snapshot, messages:[...(prev.evidenceCase.snapshot.messages??[]),...(result.evidenceCase.snapshot.messages??[])],
+        }} });
+    } catch { setError('تعذّر عرض الأدلة المحفوظة. تحقّق من صلاحيتك وأعد المحاولة.'); }
+    finally { setBusy(false); }
+  }
+  useEffect(()=>{
+    let active = true;
+    queueMicrotask(()=>{ if (active) void load(); });
+    return ()=>{ active=false; };
+    // The parent keys this component by report and access role.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[endpoint]);
   async function act(action: string) {
     setBusy(true);
     setError('');
@@ -127,6 +122,8 @@ export function EvidencePanel({
         );
       }
       await load();
+      setTab('summary');
+      setSelected([]);
       onChange?.();
       setReason('');
       setConfirmation('');
@@ -137,223 +134,75 @@ export function EvidencePanel({
     }
   }
   const current = data?.evidenceCase;
-  const listing = current?.snapshot.listing;
-  const participants = current?.snapshot.participants ?? [];
-  const person = (id: unknown) => {
-    const participant = participants.find((row) => row.id === id);
-    return participant
-      ? text(participant.name || participant.email) || 'حساب مسجل'
-      : id
-        ? 'حساب مسجل'
-        : 'غير مسجل';
-  };
-  return (
-    <div className="admin-evidence" dir="rtl">
-      <Button
-        type="button"
-        variant="outline"
-        className="justify-self-start"
-        disabled={busy}
-        onClick={() => void load()}
-      >
-        <ShieldCheck className="size-4" />
-        {busy ? 'جارٍ التحميل...' : 'الأدلة المحفوظة'}
-      </Button>
-      {error && (
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
-      )}
-      {data && current && (
-        <>
-          {canManage && ['open', 'closed'].includes(current.status) && (
-            <EvidencePrint key={endpoint} endpoint={endpoint} />
-          )}
-          {data.events.some(
-            (event) =>
-              event.action === 'case.opened' &&
-              (event.payload as { legacy?: boolean } | null)?.legacy,
-          ) && (
-            <p className="text-xs text-(color:--admin-warning)">
-              حُفظت هذه القضية القديمة من البيانات المتبقية وقت الترحيل، وليست
-              نسخة مؤكدة من وقت البلاغ الأصلي.
-            </p>
-          )}
-          <div className="admin-evidence-summary">
-            <span data-admin-status={current.status} className="admin-status">
-              القضية: {statusLabels[current.status] ?? current.status}
-            </span>
-            <span data-admin-status={current.captureStatus} className="admin-status" role="status">
-              {statusLabels[current.captureStatus] ?? current.captureStatus}
-            </span>
-            {current.retainUntil && (
-              <span>الاحتفاظ حتى: {date(current.retainUntil)}</span>
-            )}
-            {current.legalHold && (
-              <span className="text-(color:--admin-warning)">
-                الإتلاف معلّق
-              </span>
-            )}
-          </div>
-          {current.status !== 'disposed' && (
-            <>
-              <details className="admin-disclosure">
-                <summary>الإعلان وقت البلاغ</summary>
-                <div className="admin-disclosure-body">
-                  {listing ? (
-                    <RecordDetails value={listing} />
-                  ) : (
-                    <p>لا يوجد إعلان مرتبط.</p>
-                  )}
-                </div>
-              </details>
-              <details className="admin-disclosure">
-                <summary>{data.assets.some(asset => asset.mediaType === 'video/mp4') ? 'الوسائط المحفوظة' : 'الصور المحفوظة'} ({data.assets.length})</summary>
-                <div className="admin-disclosure-body grid grid-cols-2 gap-3 sm:grid-cols-3">
-                  {data.assets.map((asset, index) => (
-                    <figure key={asset.id} className="min-w-0">
-                      {asset.status === 'stored' && asset.mediaType === 'video/mp4' ? (
-                        <video controls preload="none" className="aspect-[4/3] w-full rounded-md border bg-background"
-                          aria-label={`مقطع محفوظ ضمن الأدلة ${index + 1}`}
-                          src={`${endpoint}?asset=${encodeURIComponent(asset.id)}`} />
-                      ) : asset.status === 'stored' ? (
-                        <Image
-                          src={`${endpoint}?asset=${encodeURIComponent(asset.id)}`}
-                          alt={`صورة محفوظة ضمن الأدلة ${index + 1}`}
-                          width={240}
-                          height={180}
-                          unoptimized
-                          className="aspect-[4/3] w-full rounded-md border bg-background object-contain"
-                        />
-                      ) : (
-                        <div className="grid aspect-[4/3] place-items-center rounded-md border text-xs">
-                          {statusLabels[asset.status] ?? asset.status}
-                        </div>
-                      )}
-                      <figcaption className="mt-2 text-xs text-muted-foreground">
-                        {asset.mediaType === 'video/mp4' ? 'المقطع' : 'الصورة'} {index + 1} ·{' '}
-                        {statusLabels[asset.status] ?? asset.status}
-                      </figcaption>
-                    </figure>
-                  ))}
-                </div>
-              </details>
-              <details className="admin-disclosure">
-                <summary>المحادثة المحفوظة</summary>
-                <div className="admin-disclosure-body admin-scroll-records">
-                  {current.snapshot.messages?.length ? (
-                    current.snapshot.messages.map((message) => (
-                      <div key={text(message.id)} className="admin-message">
-                        <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
-                          <strong>{person(message.senderId)}</strong>
-                          <time>{date(message.createdAt)}</time>
-                        </div>
-                        <p className="mt-2 whitespace-pre-wrap break-words">
-                          {text(message.body)}
-                        </p>
-                        <TechnicalDetails
-                          title="بيانات الرسالة الأصلية"
-                          value={message}
-                        />
-                      </div>
-                    ))
-                  ) : (
-                    <p className="text-muted-foreground">
-                      لا توجد رسائل محفوظة.
-                    </p>
-                  )}
-                </div>
-              </details>
-              <details className="admin-disclosure">
-                <summary>الأطراف وبيانات البلاغ</summary>
-                <div className="admin-disclosure-body grid gap-5">
-                  <section>
-                    <h3 className="mb-3 font-semibold">الأطراف</h3>
-                    <RecordDetails value={participants} />
-                  </section>
-                  <section>
-                    <h3 className="mb-3 font-semibold">بيانات البلاغ</h3>
-                    <RecordDetails value={current.snapshot.report} />
-                  </section>
-                  <section>
-                    <h3 className="mb-3 font-semibold">العمولات المرتبطة</h3>
-                    <RecordDetails
-                      value={current.snapshot.commissions}
-                      empty="لا توجد عمولات محفوظة ضمن هذه القضية."
-                    />
-                  </section>
-                </div>
-              </details>
-            </>
-          )}
-          <details className="admin-disclosure">
-            <summary>سجل القضية</summary>
-            <ol
-              className="admin-disclosure-body admin-scroll-records"
-              aria-label="أحداث القضية"
-            >
-              {data.events.map((event) => (
-                <li key={event.id} className="admin-timeline-event">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <strong>{evidenceEventLabel(event.action)}</strong>
-                    <time className="text-xs text-muted-foreground">
-                      {date(event.createdAt)}
-                    </time>
-                  </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    المنفذ: {person(event.actorId)}
-                  </p>
-                  {event.action !== 'asset.viewed' &&
-                    event.action !== 'case.viewed' && (
-                      <div className="mt-3">
-                        <RecordDetails value={event.payload} />
-                      </div>
-                    )}
-                  <TechnicalDetails
-                    title="بيانات الحدث الأصلية"
-                    value={event}
-                  />
-                </li>
-              ))}
-            </ol>
-          </details>
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              aria-label="الصفحة السابقة للأدلة"
-              disabled={busy || data.page <= 1}
-              onClick={() => void load(data.page - 1)}
-            >
-              <ChevronRight className="size-4" />
-            </Button>
-            <span>{data.page}</span>
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              aria-label="الصفحة التالية للأدلة"
-              disabled={busy || !data.hasMore}
-              onClick={() => void load(data.page + 1)}
-            >
-              <ChevronLeft className="size-4" />
-            </Button>
-          </div>
-          {current.status !== 'disposed' && (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                className="justify-self-start"
-                disabled={busy || current.status === 'disposing'}
-                onClick={() => void act('evidence_retry')}
-              >
-                <RefreshCw className="size-4" />
-                إعادة محاولة حفظ الوسائط
-              </Button>
-              {canManage && (
-                <details className="admin-disclosure admin-danger-zone">
+  const snapshot = current?.snapshot;
+  const available: PrintSection[] = [];
+  if (snapshot?.participants?.length) available.push('participants');
+  if (snapshot?.listing) available.push('listing');
+  if (chat && (snapshot?.messages?.length || selected.length)) available.push('messages');
+  if (data?.assets.length) available.push('media');
+  if (data?.events.length || data?.decisions?.length) available.push('history');
+  const others = statements?.filter(row=>row.id!==reportId && row.sameVersion);
+  const tabs = [
+    ['summary','ملخص البلاغ'],
+    ...(others?.length ? [['statements','بلاغات النسخة ('+(others.length+1).toLocaleString('ar-SA')+')']] : []),
+    ...(snapshot?.listing ? [['listing','الإعلان']] : []),
+    ...(chat ? [['chat','المحادثة']] : []),
+    ...(data?.assets.length ? [['media','المرفقات']] : []),
+    ...(available.includes('history') ? [['history','سجل الإجراءات']] : []),
+    ...(canManage ? [['print','الخطاب والتنزيل'],['retention','الاحتفاظ والإتلاف']] : []),
+  ];
+  const retry = <Button variant="outline" disabled={busy} onClick={()=>void load()}><RefreshCw className="size-4"/>تحديث الملف</Button>;
+  if (!data || !current || !snapshot) return <div role="status">{error || 'جارٍ فتح ملف الأدلة…'}{error && retry}</div>;
+  if (current.status==='disposed') return <p>أُتلفت الأدلة بقرار المالك.</p>;
+  const disposing = current.status==='disposing';
+  const loadMore = data.hasMore && <Button variant="outline" disabled={busy} onClick={()=>void load(data.page+1)}>عرض المزيد</Button>;
+  return <div className="admin-evidence grid min-w-0 gap-4 text-sm leading-7">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span role="status">{disposing ? 'الإتلاف غير مكتمل' : current.captureStatus==='complete' ? 'اكتمل الحفظ' : 'حفظ الأدلة غير مكتمل'}
+        {snapshot.capturedAt && ' · '+caseDate(snapshot.capturedAt)}
+        {current.retainUntil && ' · محفوظ حتى '+caseDate(current.retainUntil)}
+        {current.legalHold && ' · الإتلاف معلّق'}</span>
+      {retry}
+    </div>
+    {data.events.some(e=>e.legacy===true) && <p className="admin-notice">حُفظت البيانات المتاحة عند ترحيل السجل القديم.</p>}
+    {error && <p role="alert" className="text-destructive">{error}</p>}
+    {!disposing && <nav aria-label="أقسام ملف الأدلة" className="flex flex-wrap gap-2">
+      {tabs.map(([key,name])=><Button key={key} variant={tab===key?'default':'outline'} aria-pressed={tab===key}
+        onClick={()=>setTab(key)}>{name}</Button>)}
+    </nav>}
+    <div className="min-w-0 rounded-lg border bg-card p-4">
+      {!disposing && <>
+        {tab==='summary' && <div className="grid gap-4">
+          {(snapshot.listingId || snapshot.listing?.id) ? <p>رقم الإعلان <bdi>{String(snapshot.listingId ?? snapshot.listing?.id)}</bdi></p> : null}
+          {snapshot.report && <Submission row={{...snapshot.report,status}}/>}
+          {!!snapshot.participants?.length && <People rows={snapshot.participants}/>}
+        </div>}
+        {tab==='statements' && !!others?.length && <section className="grid gap-4">
+          <h2 className="font-bold">بلاغات أخرى عن النسخة نفسها</h2>
+          {others.slice(0,limit).map(row=><Submission key={row.id} row={row}/>)}
+          {others.length>limit && <Button variant="outline" onClick={()=>setLimit(limit+20)}>المزيد</Button>}
+        </section>}
+        {tab==='listing' && snapshot.listing && <Ad row={snapshot.listing}/>}
+        {chat && <div hidden={tab!=='chat'}>
+          {!!snapshot.messages?.length && <><h2 className="font-bold">الرسائل المحفوظة وقت البلاغ</h2>
+            <div className="max-h-[55vh] overflow-auto"><Messages rows={snapshot.messages}/></div>{loadMore}</>}
+          <div className="mt-4"><Related endpoint={endpoint} selected={selected} onSelect={setSelected} canManage={canManage}/></div>
+        </div>}
+        {tab==='history' && <div className="grid gap-3">
+          {!!data.decisions?.length && <><h2 className="font-bold">القرارات الإدارية</h2><History rows={data.decisions}/></>}
+          <h2 className="font-bold">سجل الإجراءات</h2><History rows={data.events}/>{loadMore}
+        </div>}
+        {tab==='media' && <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+          {data.assets.map((a,i)=>a.status==='stored' ? a.mediaType==='video/mp4'
+            ? <video key={a.id} className="max-h-96 w-full" controls preload="metadata" src={endpoint+'?asset='+encodeURIComponent(a.id)}/>
+            : <Image key={a.id} unoptimized className="h-auto max-h-96 w-full object-contain" alt={'صورة الإعلان '+(i+1)}
+                src={endpoint+'?asset='+encodeURIComponent(a.id)} width={800} height={600}/>
+            : <p key={a.id}>{a.status==='failed'?'تعذّر حفظ المرفق':'جارٍ حفظ المرفق'}</p>)}
+          {current.captureStatus!=='complete' && <Button disabled={busy} onClick={()=>void act('evidence_retry')}>إعادة محاولة حفظ الوسائط</Button>}
+        </div>}
+        {canManage && tab==='print' && <EvidencePrint endpoint={endpoint} available={available} relatedIds={selected}/>}
+      </>}
+      {canManage && (disposing || tab==='retention') && <details open className="admin-disclosure admin-danger-zone">
                   <summary>إدارة الاحتفاظ والإتلاف</summary>
                   <div className="admin-disclosure-body grid gap-3 sm:grid-cols-2">
                     <label className="grid gap-1">
@@ -420,24 +269,7 @@ export function EvidencePanel({
                         : 'إتلاف الأدلة'}
                     </Button></>}
                   </div>
-                </details>
-              )}
-            </>
-          )}
-          {current.snapshotHash && (
-            <details className="admin-technical">
-              <summary>
-                <Archive className="inline size-3" /> بيانات التحقق من سلامة
-                الأدلة
-              </summary>
-              <p className="mt-2 text-xs text-muted-foreground">SHA-256</p>
-              <code className="admin-hash" dir="ltr">
-                {current.snapshotHash}
-              </code>
-            </details>
-          )}
-        </>
-      )}
+                </details>}
     </div>
-  );
+  </div>;
 }

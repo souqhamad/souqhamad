@@ -33,7 +33,7 @@ test('compact reports keep filters on return and explain protected deletion in d
   await prepare(page, baseURL!);
   await controlledRealtime(page);
   const conversation = { id: 'chat', reason: 'conversation_report', createdAt: now, status: 'dismissed',
-    conversationId: 'thread', conversation: { id: 'thread', listing: { title: 'محادثة الاختبار' }, messages: [] } };
+    conversationId: 'thread', conversation: { id: 'thread', listing: { id: '42' }, messages: [] } };
   const profile = { id: 'person', reason: 'profile_report', createdAt: now, status: 'reviewed',
     targetUser: { name: 'معلن الاختبار' }, conversation: null };
   const dismissed = { ...profile, id: 'second', status: 'dismissed', targetUser: { name: 'معلن ثان' } };
@@ -69,7 +69,7 @@ test('compact reports keep filters on return and explain protected deletion in d
   await expect(page.locator('#conversation-reports')).toHaveCount(0);
   await type.selectOption('Conversation');
   await expect(profiles).toHaveCount(0);
-  await page.getByRole('link', { name: /محادثة الاختبار/ }).click();
+  await page.getByRole('link', { name: /محادثة الإعلان 42/ }).click();
   await expect(page).toHaveURL(/reportId=chat/);
   await expect(type).toHaveCount(0);
   await expect(page.getByText('الأدلة محفوظة لحين انتهاء المهلة')).toBeVisible();
@@ -77,7 +77,7 @@ test('compact reports keep filters on return and explain protected deletion in d
   await page.getByRole('link', { name: 'العودة إلى البلاغات' }).click();
   await expect(type).toHaveValue('Conversation');
   await expect(page.getByRole('link', { name: /عرض التفاصيل/ })).toHaveCount(1);
-  await expect(page.getByRole('link', { name: /محادثة الاختبار/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /محادثة الإعلان 42/ })).toBeVisible();
   await page.goto('/admin/moderation?type=Profile');
   await expect(type).toHaveValue('');
   await expect(profiles.getByRole('link', { name: /عرض التفاصيل/ })).toHaveCount(2);
@@ -162,11 +162,15 @@ type ModerationFlow = 'listing' | 'conversation' | 'delete-listing-report' | 'de
 const moderationFlows: ModerationFlow[] = ['listing', 'conversation', 'delete-listing-report', 'delete-conversation-report'];
 const uncertainResult = 'تعذر تأكيد نتيجة الإجراء. حدّث القائمة للتحقق قبل المحاولة مجددًا.';
 
+function flowHeading(flow: ModerationFlow, id: string, title: string) {
+  return flow==='conversation' || flow==='delete-conversation-report' ? 'محادثة الإعلان '+id : title;
+}
+
 function queueForFlow(flow: ModerationFlow, id: string, title: string, missing = false) {
   const conversation = {
     id, reporterId: customer.id, targetUserId: 'reported-customer',
     reason: 'conversation_report', status: flow.startsWith('delete') ? 'reviewed' : 'open',
-    createdAt: now, conversation: { id: `conversation-${id}`, status: 'active', listing: { id: listing.id, title }, messages: [] },
+    createdAt: now, conversation: { id: `conversation-${id}`, status: 'active', listing: { id }, messages: [] },
   };
   return {
     listings: !missing && flow === 'listing' ? [{ ...listing, id, title, status: 'pending' }] : [],
@@ -218,7 +222,7 @@ for (const flow of moderationFlows) {
     });
     try {
       await page.goto('/admin/moderation');
-      await expect(page.getByRole('heading', { name: 'إجراء تحت الاختبار', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: flowHeading(flow,'network-target','إجراء تحت الاختبار'), exact: true })).toBeVisible();
       await startModerationFlow(page, flow);
       await started.promise;
       await expect(flowActionButton(page, flow)).toBeDisabled();
@@ -256,11 +260,11 @@ for (const flow of moderationFlows) {
     });
     try {
       await page.goto(`/admin/moderation?reportId=target-A&sourceType=${flow === 'delete-listing-report' ? 'Report' : 'UserReport'}`);
-      await expect(page.getByRole('heading', { name: 'السجل السابق', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: flowHeading(flow,'target-A','السجل السابق'), exact: true })).toBeVisible();
       await startModerationFlow(page, flow);
       await firstStarted.promise;
       await page.getByRole('link', { name: 'عرض كل البلاغات', exact: true }).click();
-      await expect(page.getByRole('heading', { name: 'السجل الحالي', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: flowHeading(flow,'target-B','السجل الحالي'), exact: true })).toBeVisible();
       await startModerationFlow(page, flow);
       await secondStarted.promise;
       const firstFocusReads = reads.filter(id => id === 'target-A').length;
@@ -270,8 +274,8 @@ for (const flow of moderationFlows) {
       await (await firstResponse).finished();
       // Let the browser process the returned old response before observing the current action.
       await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-      await expect(page.getByRole('heading', { name: 'السجل الحالي', exact: true })).toBeVisible();
-      await expect(page.getByRole('heading', { name: 'السجل السابق', exact: true })).toHaveCount(0);
+      await expect(page.getByRole('heading', { name: flowHeading(flow,'target-B','السجل الحالي'), exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: flowHeading(flow,'target-A','السجل السابق'), exact: true })).toHaveCount(0);
       await expect(flowActionButton(page, flow)).toBeDisabled();
       expect(reads.filter(id => id === 'target-A')).toHaveLength(firstFocusReads);
       secondRelease.resolve();
@@ -295,9 +299,9 @@ for (const flow of moderationFlows) {
       return route.fallback();
     });
     await page.goto('/admin/moderation');
-    await expect(page.getByRole('heading', { name: 'السجل المحذوف', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: flowHeading(flow,'missing-target','السجل المحذوف'), exact: true })).toBeVisible();
     await startModerationFlow(page, flow);
-    await expect(page.getByRole('heading', { name: 'السجل المحذوف', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: flowHeading(flow,'missing-target','السجل المحذوف'), exact: true })).toHaveCount(0);
     await expect(page.locator('.viewport-notice[role="alert"]')).toContainText('لم يعد متاحًا');
   });
 }
