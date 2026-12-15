@@ -15,7 +15,9 @@ test('admin moderation exposes a complete listing report workflow', async () => 
   assert.match(source, /حذف الإعلان/);
   // Listing/report decisions now use one report request. Behavioral route,
   // PostgreSQL and browser cases verify its commit/rollback and stale conflict.
-  assert.match(source, /await moderateReport\(report\.id, action\)/);
+  assert.match(source, /await moderateReport\(report\.id, action, report\.groupKey\)/);
+  assert.match(source, /groupKey:\s*batch\s*\?\s*report\.groupKey\s*:\s*undefined/);
+  assert.match(source, /JSON\.stringify\(\{ action, groupKey \}\)/);
   const reportRoute = await readFile(
     new URL('../app/api/admin/moderation/reports/[reportId]/route.ts', import.meta.url), 'utf8',
   );

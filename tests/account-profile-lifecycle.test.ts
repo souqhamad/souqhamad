@@ -49,13 +49,21 @@ function database(t: TestContext, initial = [account()], commissions: Commission
   const locks: string[] = [];
   const audits: Array<{ metadata: Record<string, unknown> }> = [];
   const cleanups = new Map<string, Record<string, unknown>>();
-  const state = { transactionAttempts: 0, serializationConflicts: 0, retention: false,
+  const state = { transactionAttempts: 0, serializationConflicts: 0, retention: false, linkedListingReport: false,
     conflict: { code: 'P2034', meta: undefined as { code: string } | undefined } };
   const find = (where: { id?: string; email?: string }) => {
     const user = where.id ? users.get(where.id) : [...users.values()].find(user => user.email === where.email);
     return user ? { ...user } : null;
   };
   const db = {
+    $queryRaw: async (strings: TemplateStringsArray, ...params: unknown[]) => {
+      const sql = strings.join('?');
+      assert.match(sql, /FROM "Report" r JOIN "EvidenceCase" e/);
+      assert.match(sql, /e\."sourceType"='Report' AND e\."sourceId"=r\.id/);
+      assert.match(sql, /r\."reporterId"=\? AND e\.status<>'disposed'/);
+      assert.deepEqual(params, [identity.id]);
+      return [{ present: state.linkedListingReport }];
+    },
     $executeRaw: async (strings: TemplateStringsArray) => { locks.push(strings.join('?')); return 1; },
     user: {
       findUnique: async ({ where }: { where: { id?: string; email?: string } }) => find(where),
@@ -156,6 +164,15 @@ test('self deletion keeps permanent deletion for an account without evidence or 
   assert.equal((await DELETE(request('DELETE'))).status, 200);
   assert.equal(db.users.has(identity.id), false);
   assert.equal(db.audits[0].metadata.mode, 'permanent');
+});
+
+test('self deletion preserves a submitted listing report even when the reporter is absent from the evidence', async t => {
+  const db = database(t);
+  db.state.linkedListingReport = true;
+  assert.equal((await DELETE(request('DELETE'))).status, 200);
+  assert.ok(db.users.get(identity.id)?.deletedAt);
+  assert.ok(!db.writes.some(write => write.startsWith('user:delete:')));
+  assert.equal(db.audits[0].metadata.protectedEvidence, true);
 });
 
 test('self deletion still retains protected evidence without a commission', async t => {
