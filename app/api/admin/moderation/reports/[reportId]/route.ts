@@ -14,6 +14,7 @@ import { prisma } from '@/lib/db/prisma';
 const maxReportModerationActionRequestBytes = 4 * 1024;
 
 const reportActionSchema = z.object({
+  groupKey: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   action: z.enum(['review', 'dismiss', 'reject_listing', 'delete_listing']),
 });
 
@@ -98,6 +99,7 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
     session.user,
     parsed.data.action === 'delete_listing' ? 'deleted' : parsed.data.action === 'reject_listing' ? 'rejected' : undefined,
     tx => assertStaffMutationAccess(tx, session, 'moderator'),
+    parsed.data.groupKey,
   );
 
   if (result.status === 'not_found') {
@@ -110,7 +112,9 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
     return Response.json({ error: 'listing_not_found' }, { status: 404 });
   }
 
-  return Response.json(result);
+  return Response.json({ status: result.status, report: result.report && {
+    id: result.report.id, status: result.report.status, listingId: result.report.listingId,
+  } });
 }
 
 export async function DELETE(request: Request, context: RouteContext) {

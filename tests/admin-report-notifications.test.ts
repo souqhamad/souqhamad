@@ -1,3 +1,4 @@
+import { mockDatabaseMethod } from './helpers/mock-database-method';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -30,7 +31,8 @@ test('notification inbox is bounded and includes profile reports but excludes sh
   assert.deepEqual(parameters, [3, 2]);
   assert.match(sql, /NOT EXISTS/);
   assert.match(sql, /notification\.viewed/);
-  assert.doesNotMatch(sql, /conversationId.*IS NOT NULL/);
+  assert.doesNotMatch(sql.split('WHERE c.')[1], /conversationId.*IS NOT NULL/);
+  assert.doesNotMatch(sql, /ul\.title/);
   assert.match(sql, /target.name/);
   assert.match(sql, /r\.status = 'open' OR u\.status = 'open'/);
   assert.doesNotMatch(sql, /UPDATE|DELETE|snapshot/);
@@ -240,11 +242,12 @@ test('focused report navigation excludes the listing review queue and preserves 
       id: 'conversation-report',
     });
     calls.length = 0;
+    mockDatabaseMethod(t,prisma.report,'groupBy',async(args:unknown)=>{ calls.push(args); return []; });
     await listModerationQueuePage();
     assert.equal(reviewQueries.length, 1);
     assert.deepEqual((reviewQueries[0] as { where: unknown }).where, { status: 'pending' });
-    assert.equal('where' in (calls[0] as object), false);
-    assert.equal('where' in (calls[1] as object), false);
+    assert.ok(calls.some(call=>(call as {by?:string[]}).by?.includes('listingId')));
+    assert.ok(calls.some(call=>!('where' in (call as object))));
   } finally {
     [
       prisma.listing.findMany,

@@ -19,7 +19,7 @@ import {
 import { useSmartstoreRealtime } from '@/lib/realtime/use-smartstore-realtime';
 import { userReportKind } from '@/lib/admin/report-kind';
 import type { ReportNotification } from '@/lib/admin/report-notifications';
-import { EvidencePanel } from '@/app/admin/moderation/evidence-panel';
+import { reasonLabel } from '@/app/admin/moderation/case-content';
 import { AdminRecordPreview } from './record-preview';
 import { displayValue } from './record-details';
 
@@ -204,7 +204,7 @@ export function AdminReportNotifications({
                       {item.title ? ` · ${item.title}` : ''}
                     </strong>
                     <span className="text-xs text-muted-foreground">
-                      {displayValue(item.reason, 'reason')}
+                      {reasonLabel(item.reason)}
                     </span>
                     <time
                       className="text-xs text-muted-foreground"
@@ -267,7 +267,7 @@ export function AdminReportNotifications({
             <h2 className="text-base font-bold">
               {selected.title ?? 'البلاغ'}
             </h2>
-            <p className="text-sm">{displayValue(selected.reason, 'reason')}</p>
+            <p className="text-sm">{reasonLabel(selected.reason)}</p>
             {selected.details && (
               <p className="whitespace-pre-wrap break-words text-sm">
                 {selected.details}
@@ -276,13 +276,12 @@ export function AdminReportNotifications({
             <p className="text-xs text-muted-foreground">
               تم الاطلاع على الإشعار للجميع. حالة البلاغ لم تتغير.
             </p>
-            <EvidencePanel
-              reportId={selected.sourceId}
-              sourceType={selected.sourceType}
-              canManage={canManage}
-            />
+            <Button asChild className="min-h-12 font-bold">
+              <Link href={`/admin/moderation?reportId=${encodeURIComponent(selected.sourceId)}&sourceType=${selected.sourceType}&view=evidence`}
+                prefetch={false} onClick={()=>setSelected(null)}>فتح ملف الأدلة والخطاب</Link>
+            </Button>
             <div className="admin-actions">
-              {selected.listingId && (
+              {canManage && selected.sourceType==='Report' && selected.listingId && (
                 <Button asChild variant="outline">
                   <Link
                     href={`/admin/listings?listingId=${encodeURIComponent(selected.listingId)}`}

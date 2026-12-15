@@ -64,15 +64,25 @@ test('database review queue pages only pending listings in stable order', async 
     queries.push(args);
     return [];
   }) as unknown as typeof prisma.listing.findMany;
-  const originalReportFind = prisma.report.findMany;
+  const originalGroupBy = prisma.report.groupBy;
+  const groups: Prisma.ReportGroupByArgs[] = [];
   const originalUserReportFind = prisma.userReport.findMany;
-  prisma.report.findMany = t.mock.fn(async () => []) as typeof prisma.report.findMany;
+  prisma.report.groupBy = t.mock.fn(async (args: Prisma.ReportGroupByArgs) => {
+    groups.push(args);
+    return [];
+  }) as unknown as typeof prisma.report.groupBy;
   prisma.userReport.findMany = t.mock.fn(async () => []) as typeof prisma.userReport.findMany;
   const previous = process.env.SMARTSTORE_MARKETPLACE_STORE;
   process.env.SMARTSTORE_MARKETPLACE_STORE = 'database';
   try {
     const result = await listModerationQueuePage({ page: 2, limit: 5 });
     assert.deepEqual(result.listings, []);
+    assert.deepEqual(result.reports, []);
+    assert.equal(groups.length, 1);
+    assert.deepEqual(groups[0].by, ['listingId']);
+    assert.deepEqual(groups[0].orderBy, [{ _max: { createdAt: 'desc' } }, { listingId: 'asc' }]);
+    assert.equal(groups[0].skip, 5);
+    assert.equal(groups[0].take, 6);
     assert.equal(queries.length, 1);
     const [query] = queries;
     assert.deepEqual(query.where, { status: 'pending' });
@@ -81,7 +91,7 @@ test('database review queue pages only pending listings in stable order', async 
     assert.equal(query.take, 6);
   } finally {
     prisma.listing.findMany = originalListingFind;
-    prisma.report.findMany = originalReportFind;
+    prisma.report.groupBy = originalGroupBy;
     prisma.userReport.findMany = originalUserReportFind;
     if (previous === undefined) delete process.env.SMARTSTORE_MARKETPLACE_STORE;
     else process.env.SMARTSTORE_MARKETPLACE_STORE = previous;

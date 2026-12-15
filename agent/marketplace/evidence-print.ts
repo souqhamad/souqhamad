@@ -1,117 +1,73 @@
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
-import { sectionKeys, type PrintRequest, type PrintSection } from '@/lib/admin/evidence-print';
+import { sectionKeys, type PrintRequest } from '@/lib/admin/evidence-print';
 import { userReportKind } from '@/lib/admin/report-kind';
-import { isEvidenceCredential } from '@/lib/security/evidence-redaction';
 import type { EvidenceSource } from './evidence';
+import { scopeEvidence, caseHistory, relatedConversations } from './evidence-scope';
 
 const officialText = z.string().trim().min(2).max(120).regex(/^[^\p{Cc}\p{Cf}]+$/u);
+const relatedIds = z.array(z.string().trim().min(1).max(128)).max(20)
+  .refine(ids => new Set(ids).size === ids.length);
+export const relatedSchema = z.strictObject({ action: z.literal('evidence_related'),
+  page: z.number().int().min(1).max(10000).optional(), ids: relatedIds.optional() });
 export const printSchema = z.strictObject({
-  action: z.literal('evidence_print'),
-  reference: officialText,
-  authority: officialText,
-  purpose: officialText,
+  action: z.enum(['evidence_print','evidence_download']),
+  reference: officialText, authority: officialText, purpose: officialText,
   sections: z.array(z.enum(sectionKeys)).max(sectionKeys.length)
     .refine(keys => new Set(keys).size === keys.length),
-});
-
-// Keep credentials, signed links, binary data and operational storage details
-// out of the print document. Media bytes come only from the checked asset API.
-const privateFields = new Set([
-  'sessionVersion', 'picture', 'originalUrl', 'displayUrl', 'thumbnailUrl',
-  'sourceUrl', 'objectKey', 'sourceKey', 'leaseToken', 'searchText', 'idempotencyKey',
-]);
-const contactFields = new Set(['phoneNumber', 'email', 'phoneVerifiedAt', 'phoneVerified', 'phoneUpdatedAt']);
-const identityFields = new Set(['senderId', 'buyerId', 'sellerId', 'reporterId', 'targetUserId', 'userId', 'actorId']);
-const caseActions = new Set([
-  'case.opened', 'case.viewed', 'notification.viewed', 'evidence_retry',
-  'evidence_hold', 'evidence_release', 'evidence_extend', 'case.owner_disposal_authorized',
-]);
-
-const eventSection: Record<string, PrintSection> = {
-  User: 'participants', Listing: 'listing', ListingImage: 'media', asset: 'media',
-  Conversation: 'messages', ConversationMessage: 'messages', Commission: 'commissions',
-};
-
-// An event can contain a complete before/after copy of a record. Selecting
-// history alone must not restore the sections the administrator left out.
-function eventData(action: string, payload: Prisma.JsonValue, selected: Set<PrintSection>) {
-  const entity = action.split('.')[0];
-  if (Object.hasOwn(eventSection, entity)) {
-    if (!selected.has(eventSection[entity])) return null;
-  } else if (entity === 'Report' || entity === 'UserReport') {
-    if (!selected.has('participants')) return null;
-  } else if (!caseActions.has(action)) return null;
-  return payload;
-}
+  relatedIds: relatedIds.optional(),
+}).refine(r => !r.relatedIds?.length || (r.action === 'evidence_print' && r.sections.includes('messages')));
 
 export async function loadEvidencePrint(
-  tx: Prisma.TransactionClient, sourceType: EvidenceSource, sourceId: string, request: PrintRequest,
+  tx: Prisma.TransactionClient, sourceType: EvidenceSource, sourceId: string, request: PrintRequest, download = false,
 ) {
-  const evidence = await tx.evidenceCase.findUnique({
-    where: { sourceType_sourceId: { sourceType, sourceId } },
-  });
-  if (!evidence) return { error: 'evidence_not_found' } as const;
-  if (!['open', 'closed'].includes(evidence.status)) return { error: 'evidence_unavailable' } as const;
-  const [integrity] = await tx.$queryRaw<Array<{ valid: boolean }>>`
-    SELECT encode(sha256(convert_to(snapshot::text,'UTF8')),'hex') = "snapshotHash" AS valid
-    FROM "EvidenceCase" WHERE id = ${evidence.id}`;
-  if (!integrity?.valid) return { error: 'evidence_integrity_failed' } as const;
-
-  const selected = new Set(request.sections);
+  const item = await tx.evidenceCase.findUnique({ where: { sourceType_sourceId: { sourceType, sourceId } } });
+  if (!item) return { error: 'evidence_not_found' } as const;
+  if (!['open','closed'].includes(item.status)) return { error: 'evidence_unavailable' } as const;
+  const selected = new Set(download ? sectionKeys : request.sections);
+  const scoped = await scopeEvidence(tx, item, selected.has('participants'));
+  if (!scoped) return { error: 'evidence_integrity_failed' } as const;
+  const { snapshot, owner } = scoped;
   const listing = sourceType === 'Report';
-  const report = listing
-    ? await tx.report.findUnique({ where: { id: sourceId } })
-    : await tx.userReport.findUnique({ where: { id: sourceId } });
+  const select = { id: true, status: true, reason: true, details: true, createdAt: true, updatedAt: true };
+  const report = listing ? await tx.report.findUnique({ where: { id: sourceId }, select })
+    : await tx.userReport.findUnique({ where: { id: sourceId }, select: { ...select, resolution: true, resolvedAt: true, conversationId: true } });
   if (!report) return { error: 'report_not_found' } as const;
-  const snapshot = evidence.snapshot as Prisma.JsonObject;
-  const caseId = evidence.id;
-  const history = selected.has('history');
-  const events = await tx.evidenceEvent.findMany({
-    where: { caseId, ...(!history && { action: 'case.opened' }) },
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-  });
-  const legacy = events.some(e => e.action === 'case.opened' && (e.payload as Prisma.JsonObject)?.legacy === true);
-  const decisions = history ? await tx.adminAuditLog.findMany({
-    where: { targetId: sourceId, targetType: listing ? 'report' : 'user_report' },
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    select: { id: true, action: true, adminId: true, createdAt: true, metadata: selected.has('participants') },
-  }) : undefined;
-  const assets = selected.has('media') ? await tx.evidenceAsset.findMany({
-    where: { caseId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    select: { id: true, status: true, sha256: true, byteLength: true, mediaType: true, createdAt: true },
-  }) : undefined;
-  if (assets && (evidence.captureStatus !== 'complete' || assets.some(a => a.status !== 'stored' || !a.sha256)))
+  const history = selected.has('history') ? await caseHistory(tx, item) : undefined;
+  const opened = await tx.evidenceEvent.findFirst({ where: { caseId: item.id, action: 'case.opened' }, select: { payload: true } });
+  const legacy = (opened?.payload as Prisma.JsonObject)?.legacy === true;
+  const assets = listing && selected.has('media') ? await tx.evidenceAsset.findMany({
+    where: { caseId: owner.id }, orderBy: [{ createdAt:'asc' },{ id:'asc' }],
+    select: { id: true, objectKey: true, mediaType: true, byteLength: true, sha256: true, status: true, createdAt: true },
+  }) : [];
+  if (listing && selected.has('media') && (owner.captureStatus !== 'complete' || assets.some(a => a.status !== 'stored' || !a.sha256)))
     return { error: 'evidence_media_incomplete' } as const;
-
+  const annexes = request.relatedIds?.length
+    ? await relatedConversations(tx, item, request.relatedIds, 1, selected.has('participants')) : [];
+  if (!annexes || annexes.some(t => !t.messages?.length)) return { error: 'related_unavailable' } as const;
+  const statements = listing && snapshot.listing ? await tx.$queryRaw<Array<{reason:string; details:string|null;createdAt:Date;status:string}>>`
+    SELECT r.reason, r.details, r."createdAt", r.status FROM "EvidenceCase" e
+    JOIN "Report" r ON e."sourceId"=r.id WHERE e."sourceType"='Report' AND e."listingId"=${item.listingId}
+      AND e.status IN ('open','closed') AND e.id <> ${item.id}
+      AND (e.id=${owner.id} OR e.snapshot->>'sharedCaseId'=${owner.id})
+    ORDER BY r."createdAt",r.id` : [];
   const packet = {
-    request, preparedAt: new Date().toISOString(), caseId, legacy,
+    request: { authority: request.authority, reference: request.reference, purpose: request.purpose, sections: [...selected] },
+    preparedAt: new Date().toISOString(), caseId: sourceId, legacy,
     kind: listing ? 'بلاغ إعلان' : userReportKind(report) === 'Conversation' ? 'بلاغ محادثة' : 'بلاغ حساب',
-    capturedAt: snapshot.capturedAt ?? null, snapshotHash: evidence.snapshotHash,
-    caseInfo: { status: evidence.status, captureStatus: evidence.captureStatus,
-      createdAt: evidence.createdAt, closedAt: evidence.closedAt, retainUntil: evidence.retainUntil,
-      legalHold: evidence.legalHold },
-    original: snapshot.report ?? {}, report,
-    ...(selected.has('participants') && { participants: snapshot.participants ?? [] }),
-    ...(selected.has('listing') && { listing: snapshot.listing ?? null }),
-    ...(selected.has('messages') && { conversations: snapshot.conversations ?? [], messages: snapshot.messages ?? [] }),
-    ...(selected.has('commissions') && { commissions: snapshot.commissions ?? [] }),
-    ...(assets && { assets, images: snapshot.images ?? [] }),
-    ...(history && { decisions, events: events.map(({ id, action, actorId, createdAt, payload }) => ({
-      id, action, actorId, createdAt, payload: eventData(action, payload, selected),
-    })) }),
+    capturedAt: snapshot.capturedAt,
+    ...(download && { snapshotHash: item.snapshotHash, contentSnapshotHash: owner.snapshotHash }),
+    caseInfo: { status: item.status, captureStatus: owner.captureStatus, createdAt: item.createdAt,
+      closedAt: item.closedAt, retainUntil: item.retainUntil, legalHold: item.legalHold },
+    original: snapshot.report, report: { ...report, conversationId: undefined },
+    ...(statements.length && { statements }),
+    participants: snapshot.participants, listingId: item.listingId ?? undefined,
+    ...(selected.has('listing') && { listing: snapshot.listing }),
+    ...(selected.has('messages') && { messages: snapshot.messages }),
+    ...(annexes.length && { annexes: annexes.map(({listingId,messages})=>({listingId,messages})) }),
+    ...(assets.length && { assets: assets.map(({id,mediaType,status,sha256,byteLength,createdAt}) =>
+      ({ id, mediaType, status, createdAt, ...(download && { sha256, byteLength }) })) }),
+    ...history,
   };
-  // This also covers contact_share.metadata.phoneNumber, including historical
-  // copies in message edits. Preserve authorship without revealing account IDs.
-  const includeParties = selected.has('participants');
-  const json = JSON.stringify(packet, (key, value) => {
-    if (isEvidenceCredential(key) || privateFields.has(key)) return undefined;
-    if (!includeParties) {
-      if (contactFields.has(key)) return undefined;
-      if (identityFields.has(key) && typeof value === 'string' && evidence.participantIds.includes(value))
-        return value === report.reporterId ? 'المبلّغ' : 'المبلّغ عنه';
-    }
-    return value;
-  });
-  return { json, caseId } as const;
+  return { json: JSON.stringify(packet), caseId: item.id, assets } as const;
 }

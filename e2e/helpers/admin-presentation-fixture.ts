@@ -108,7 +108,7 @@ export async function prepare(page: Page, baseURL: string, role = 'admin') {
           evidenceCase: {
             id: 'case',
             status: 'open',
-            captureStatus: 'complete',
+            captureStatus: 'incomplete',
             snapshotHash: 'a'.repeat(64),
             retainUntil: null,
             legalHold: false,

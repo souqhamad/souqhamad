@@ -24,6 +24,10 @@ export async function disposalReason(tx: Prisma.TransactionClient, current: Case
   if (deadline > now) return 'الأدلة محفوظة حتى ' + formatDeadline(deadline);
   if (current.captureStatus !== 'complete' || await tx.evidenceAsset.count({ where: { caseId: current.id, status: { not: 'stored' } } })) return 'لم يكتمل حفظ الأدلة.';
   if (current.listingId && await tx.commission.count({ where: { listingId: current.listingId, status: { notIn: ['paid', 'waived'] } } })) return 'توجد رسوم مرتبطة لم تُسوَّ بعد.';
+  if (current.listingId && await tx.evidenceCase.count({ where: {
+    sourceType: 'Report', listingId: current.listingId, status: { not: 'disposed' },
+    snapshot: { path: ['sharedCaseId'], equals: current.id },
+  } })) return 'هذه النسخة مشتركة. راجع إتلاف أدلة البلاغات المرتبطة بها أولًا.';
   const linked: Prisma.EvidenceCaseWhereInput[] = [];
   if (current.listingId) linked.push({ listingId: current.listingId });
   if (current.conversationIds.length) linked.push({ conversationIds: { hasSome: current.conversationIds } });

@@ -70,7 +70,7 @@ test('changed administration pages fit mobile tablet and desktop without duplica
   expect(errors).toEqual([]);
 });
 
-test('evidence remains readable and original technical values and write payloads are preserved', async ({
+test('evidence remains readable without raw technical data and preserves action payloads', async ({
   page,
   baseURL,
 }, testInfo) => {
@@ -79,37 +79,28 @@ test('evidence remains readable and original technical values and write payloads
   await page.goto('/admin/moderation');
   await page.getByRole('link', { name: /عرض التفاصيل/ }).click();
   await page
-    .getByRole('button', { name: 'الأدلة المحفوظة', exact: true })
+    .getByRole('link', { name: 'فتح ملف الأدلة والخطاب', exact: true })
     .click();
   await expect(
-    page.getByRole('status').filter({ hasText: 'الأدلة مكتملة' }),
+    page.getByRole('status').filter({ hasText: 'حفظ الأدلة غير مكتمل' }),
   ).toBeVisible();
-  await page.getByText('الإعلان وقت البلاغ', { exact: true }).click();
+  await page.getByRole('button',{name:'الإعلان',exact:true}).click();
   await expect(
     page
       .getByText('وصف الإعلان الأصلي', { exact: true })
       .filter({ visible: true })
       .first(),
   ).toBeVisible();
-  await page.getByText('الصور المحفوظة (1)', { exact: true }).click();
+  await page.getByRole('button',{name:'المرفقات',exact:true}).click();
   await expect(
-    page.getByRole('img', { name: 'صورة محفوظة ضمن الأدلة 1' }),
+    page.getByRole('img', { name: 'صورة الإعلان 1' }),
   ).toBeVisible();
-  await page.getByText('المحادثة المحفوظة', { exact: true }).click();
-  await expect(
-    page.getByText('رسالة محفوظة دون تغيير', { exact: true }),
-  ).toBeVisible();
-  await page.getByText('سجل القضية', { exact: true }).click();
-  const events = page.getByRole('list', { name: 'أحداث القضية' });
-  await expect(
-    events.getByText('عرض صورة محفوظة', { exact: true }),
-  ).toHaveCount(7);
-  await expect(events.locator('pre:visible')).toHaveCount(0);
-  await events
-    .getByText('بيانات الحدث الأصلية', { exact: true })
-    .nth(1)
-    .click();
-  await expect(events.locator('pre:visible')).toContainText('b'.repeat(64));
+  await expect(page.getByText('رسالة محفوظة دون تغيير')).toHaveCount(0);
+  await page.getByRole('button',{name:'سجل الإجراءات',exact:true}).click();
+  await expect(page.getByText('عرض مرفق',{exact:true})).toHaveCount(7);
+  await expect(page.locator('.admin-evidence pre, .admin-evidence code')).toHaveCount(0);
+  await expect(page.locator('.admin-evidence')).not.toContainText('b'.repeat(64));
+  await page.getByRole('button',{name:'المرفقات',exact:true}).click();
   expect(
     await page
       .locator('.admin-evidence')
@@ -124,7 +115,7 @@ test('evidence remains readable and original technical values and write payloads
     method: 'PATCH',
     body: { action: 'evidence_retry', reason: '', confirmation: '' },
   });
-  await page.getByText('إدارة الاحتفاظ والإتلاف', { exact: true }).click();
+  await page.getByRole('button',{name:'الاحتفاظ والإتلاف',exact:true}).click();
   await expect(
     page.getByRole('button', { name: 'إتلاف الأدلة', exact: true }),
   ).toHaveCount(0);

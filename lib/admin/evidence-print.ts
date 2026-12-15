@@ -1,9 +1,8 @@
 export const printSections = {
-  participants: 'الأطراف والتواصل والتوثيق',
+  participants: 'بيانات الحساب والتواصل والتوثيق',
   listing: 'الإعلان وتفاصيله',
   messages: 'المحادثات وجميع الرسائل وقت حفظ البلاغ',
-  media: 'الصور وبيانات المقاطع وبصمات الملفات',
-  commissions: 'الرسوم المرتبطة',
+  media: 'الصور والمقاطع المحفوظة',
   history: 'سجل القضية والقرارات والتغييرات',
 };
 export type PrintSection = keyof typeof printSections;
@@ -14,6 +13,7 @@ export type PrintRequest = {
   authority: string;
   purpose: string;
   sections: PrintSection[];
+  relatedIds?: string[];
 };
 
 export type PrintRow = Record<string, unknown>;
@@ -24,22 +24,19 @@ export type PrintPacket = {
   kind: string;
   legacy: boolean;
   capturedAt: string | null;
-  snapshotHash: string;
   caseInfo: PrintRow;
   report: PrintRow;
   original: PrintRow;
   participants?: PrintRow[];
   listing?: PrintRow | null;
-  conversations?: PrintRow[];
+  annexes?: Array<{listingId: string; messages: PrintRow[]}>;
+  listingId?: string;
+  statements?: PrintRow[];
   messages?: PrintRow[];
-  commissions?: PrintRow[];
-  images?: PrintRow[];
   assets?: Array<{
     id: string;
     mediaType: string | null;
     status: string;
-    sha256: string | null;
-    byteLength: number | null;
     createdAt: string;
   }>;
   events?: PrintRow[];

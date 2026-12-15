@@ -817,7 +817,8 @@ test('report targets, self reports, duplicate submission and two-sided inbox vis
   const viaChat = (token: string) => send(req(token, path, { action: 'report_user', details: 'تجربة 🔍' }), chat);
   const hide = (token: string) => hideChat(req(token, path, undefined, 'DELETE'), chat);
   const visible = async (id: string) => (await listUserConversationsPage(id)).items.some(row => row.id === thread.id);
-  const where = { participantIds: { has: buyer.id } };
+  // Listing evidence belongs to the advertiser. Only the conversation contains both accounts.
+  const where = { listingId: listing.id };
   try {
     for (const action of [report, direct, viaChat, hide]) {
       assert.equal((await action('')).status, 401);
@@ -856,6 +857,12 @@ test('report targets, self reports, duplicate submission and two-sided inbox vis
     assert.equal(await visible(seller.id), false);
     assert.ok(await prisma.conversationMessage.findUnique({ where: { id: original.id } }));
     assert.equal(await prisma.evidenceCase.count({ where }), 2);
+    const adCase = await prisma.evidenceCase.findFirstOrThrow({ where: { ...where, sourceType: 'Report' } });
+    const chatCase = await prisma.evidenceCase.findFirstOrThrow({ where: { ...where, sourceType: 'UserReport' } });
+    assert.deepEqual(adCase.participantIds, [seller.id]);
+    assert.ok(!JSON.stringify(adCase.snapshot).includes(buyer.id));
+    assert.deepEqual(chatCase.participantIds, [buyer.id, seller.id]);
+    assert.deepEqual(chatCase.conversationIds, [thread.id]);
     await prisma.conversationMessage.create({ data: { conversationId: thread.id, senderId: seller.id, body: 'new message' } });
     assert.equal(await visible(buyer.id), true);
     assert.equal(await visible(seller.id), true);

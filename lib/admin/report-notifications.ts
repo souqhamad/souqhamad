@@ -21,7 +21,7 @@ export async function listReportNotifications(
   database: PrismaClient = prisma,
 ) {
   const rows = await database.$queryRaw<ReportNotification[]>`
-    SELECT c.id, c."sourceType", c."sourceId", COALESCE(l.title, ul.title, target.name) AS title, u."conversationId",
+    SELECT c.id, c."sourceType", c."sourceId", CASE WHEN u."conversationId" IS NOT NULL THEN 'بلاغ محادثة' ELSE COALESCE(l.title, target.name) END AS title, u."conversationId",
       COALESCE(r.reason, u.reason) AS reason, COALESCE(r.details, u.details) AS details,
       COALESCE(r."createdAt", u."createdAt") AS "createdAt", c."listingId"
     FROM "EvidenceCase" c
@@ -29,7 +29,6 @@ export async function listReportNotifications(
     LEFT JOIN "UserReport" u ON c."sourceType" = 'UserReport' AND u.id = c."sourceId"
     LEFT JOIN "User" target ON target.id = u."targetUserId"
     LEFT JOIN "Listing" l ON l.id = r."listingId"
-    LEFT JOIN "Listing" ul ON ul.id = c."listingId"
     WHERE c."disposedAt" IS NULL AND (r.status = 'open' OR u.status = 'open')
       AND NOT EXISTS (SELECT 1 FROM "EvidenceEvent" e WHERE e."caseId" = c.id AND e.action = 'notification.viewed')
     ORDER BY "createdAt" DESC, c.id DESC

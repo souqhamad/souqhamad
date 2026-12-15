@@ -670,15 +670,27 @@ test('database listing reports remain unique under concurrent requests', async (
     assert.equal(followup.alreadyReported, false);
     assert.notEqual(followup.report?.id, results[0].report?.id);
     assert.equal(await prisma.report.count({ where: { listingId, reporterId: buyer, status: 'open' } }), 1);
+    const followupCase = await prisma.evidenceCase.findUniqueOrThrow({
+      where: { sourceType_sourceId: { sourceType: 'Report', sourceId: followup.report!.id } },
+    });
+    assert.equal((followupCase.snapshot as { sharedCaseId?: string }).sharedCaseId, 'Report:' + results[0].report!.id);
   } finally {
     if (listingId) {
-      const cases = await prisma.evidenceCase.findMany({ where: { listingId }, select: { id: true } });
-      const ids = cases.map(item => item.id);
-      await prisma.evidenceCase.updateMany({ where: { id: { in: ids } }, data: { status: 'disposing' } });
-      await prisma.evidenceEvent.deleteMany({ where: { caseId: { in: ids } } });
-      await prisma.evidenceAsset.deleteMany({ where: { caseId: { in: ids } } });
-      await prisma.evidenceCase.updateMany({ where: { id: { in: ids } }, data: { status: 'disposed', snapshot: {}, snapshotHash: '', participantIds: [], conversationIds: [], listingId: null } });
-      await prisma.evidenceCase.deleteMany({ where: { id: { in: ids } } });
+      // Release this fixture's dependent reports before their shared capture.
+      const cases = await prisma.evidenceCase.findMany({ where: { listingId }, select: { id: true, snapshot: true } });
+      for (const dependent of [true, false]) {
+        const ids = cases.filter(item => Boolean((item.snapshot as { sharedCaseId?: string }).sharedCaseId) === dependent)
+          .map(item => item.id);
+        if (!ids.length) continue;
+        const where = { id: { in: ids } };
+        await prisma.evidenceCase.updateMany({ where, data: { status: 'disposing' } });
+        await prisma.evidenceEvent.deleteMany({ where: { caseId: { in: ids } } });
+        await prisma.evidenceAsset.deleteMany({ where: { caseId: { in: ids } } });
+        await prisma.evidenceCase.updateMany({ where, data: {
+          status: 'disposed', snapshot: {}, snapshotHash: '', participantIds: [], conversationIds: [], listingId: null,
+        } });
+        await prisma.evidenceCase.deleteMany({ where });
+      }
       await prisma.listing.deleteMany({ where: { id: listingId } });
     }
     await prisma.user.deleteMany({ where: { id: { in: [seller.id, buyer] } } });

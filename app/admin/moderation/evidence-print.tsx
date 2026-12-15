@@ -1,74 +1,21 @@
 'use client';
 
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Image from 'next/image';
-import { Printer, X } from 'lucide-react';
+import { Download, Printer, X } from 'lucide-react';
 import { Button } from '@ui/button';
-import { displayValue, evidenceEventLabel, recordLabel } from '@/components/admin/record-details';
-import { printSections, sectionKeys, type PrintPacket, type PrintRow, type PrintSection } from '@/lib/admin/evidence-print';
+import { Ad, People, Submission, History, Messages, caseDate, reasonLabel } from './case-content';
+import { printSections, type PrintPacket, type PrintSection } from '@/lib/admin/evidence-print';
 import styles from './evidence-print.module.css';
-
-const fields: Record<string, string> = {
-  id: 'المعرّف', listingId: 'معرّف الإعلان', reporterId: 'المبلّغ', targetUserId: 'المبلّغ عنه',
-  buyerId: 'الطرف المهتم', sellerId: 'المعلن', senderId: 'المرسل', body: 'نص الرسالة',
-  conversationId: 'معرّف المحادثة', actorId: 'المنفّذ', resolvedBy: 'المعالج', adminId: 'المسؤول',
-  captureStatus: 'حالة الحفظ', type: 'النوع', attributes: 'السمات', metadata: 'بيانات إضافية',
-  payload: 'تفاصيل الحدث', byteLength: 'الحجم بالبايت', mediaType: 'نوع الملف', sha256: 'SHA-256',
-  isPrimary: 'الصورة الرئيسية', reasons: 'الأسباب', compliance: 'المراجعة', source: 'المصدر',
-};
-const dateTime = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', {
-  dateStyle: 'medium', timeStyle: 'medium', timeZone: 'Asia/Riyadh',
-});
-
-function fieldValue(key: string, value: unknown, depth = 0) {
-  if (key === 'payload' && value === null) return 'التفاصيل غير مدرجة في هذه النسخة';
-  if (depth < 2 && value && typeof value === 'object' && !Array.isArray(value) &&
-      ['payload', 'before', 'after', 'metadata'].includes(key)) {
-    return Object.keys(value).length ? <Fields row={value as PrintRow} depth={depth + 1} /> : 'لا توجد بيانات إضافية';
-  }
-  if (value && typeof value === 'object') return <pre dir="auto">{JSON.stringify(value, null, 2)}</pre>;
-  if (typeof value === 'string' && (key.endsWith('At') || key === 'retainUntil') && /^\d{4}-\d\d-\d\dT/.test(value)) {
-    // PostgreSQL emits UTC timestamps without an offset for timestamp columns.
-    const timestamp = new Date(/(Z|[+-]\d\d:\d\d)$/.test(value) ? value : value + 'Z');
-    if (Number.isFinite(timestamp.getTime())) return dateTime.format(timestamp);
-  }
-  if (key === 'captureStatus') return value === 'complete' ? 'مكتمل' : 'غير مكتمل';
-  if (key === 'status' && value === 'stored') return 'محفوظ';
-  if (key === 'status' && value === 'sent') return 'مرسلة';
-  if (key === 'phoneVerified' && value == null) return 'تعذّر الجزم وقت الحفظ';
-  return <bdi>{displayValue(value, key)}</bdi>;
-}
-
-function Fields({ row, depth = 0 }: { row: PrintRow; depth?: number }) {
-  return <dl>{Object.entries(row).map(([key, value]) => (
-    <Fragment key={key}>
-      <dt>{Object.hasOwn(fields, key) ? fields[key] : recordLabel(key)}</dt>
-      <dd>{fieldValue(key, value, depth)}</dd>
-    </Fragment>
-  ))}</dl>;
-}
-
-function Records({ title, rows, heading }: {
-  title: string; rows?: PrintRow[]; heading?: (row: PrintRow) => string;
-}) {
-  if (!rows) return null;
-  return <section>
-    <h2>{title} ({rows.length})</h2>
-    {!rows.length && <p>لا توجد سجلات محفوظة في هذا القسم.</p>}
-    {rows.map((row, i) => <article key={i}>
-      {heading && <h3>{heading(row)}</h3>}
-      <Fields row={row} />
-    </article>)}
-  </section>;
-}
 
 function Preview({ packet, endpoint, close }: { packet: PrintPacket; endpoint: string; close: () => void }) {
   const panel = useRef<HTMLDivElement>(null);
   const [loaded, setLoaded] = useState<Set<string>>(() => new Set());
   const [failed, setFailed] = useState(false);
   const images = packet.assets?.filter(asset => asset.mediaType !== 'video/mp4') ?? [];
-  const ready = !failed && loaded.size === images.length;
+  const ready = !failed && loaded.size === images.length + 7;
+  function loadedImage(id: string) { setLoaded(old => new Set(old).add(id)); }
   useEffect(() => {
     const root = panel.current!;
     const previous = document.activeElement;
@@ -88,125 +35,146 @@ function Preview({ packet, endpoint, close }: { packet: PrintPacket; endpoint: s
       onKeyDown={event => { if (event.key === 'Escape') close(); }}>
       <div className={styles.toolbar}>
         <Button type="button" onClick={() => window.print()} disabled={!ready}>
-          <Printer className="size-4" /> طباعة أو حفظ PDF
+          <Printer className="size-4" /> طباعة الخطاب أو حفظه
         </Button>
         <Button type="button" variant="outline" onClick={close}><X className="size-4" /> إغلاق المعاينة</Button>
       </div>
       {!ready && <p role="alert" className={styles.warning}>{failed
         ? 'تعذّر تحميل صورة محفوظة. أغلق المعاينة وأعد المحاولة قبل الطباعة.'
         : 'جارٍ تحميل صور الأدلة والتحقق منها…'}</p>}
-      <div className={styles.paper}>
-        <header>
-          <strong>سوق حمد · سرّي · للاستخدام الرسمي</strong>
-          <h1>ملف {packet.kind}</h1>
-          <p>رقم القضية <bdi dir="ltr">{packet.caseId}</bdi></p>
-          <p>أُعدّ في {fieldValue('preparedAt', packet.preparedAt)} · التواريخ بتوقيت الرياض</p>
-        </header>
-        <Fields row={{ authority: packet.request.authority, reference: packet.request.reference, purpose: packet.request.purpose }} />
-        <p>نطاق النسخة · بيانات البلاغ{packet.request.sections.map(key => '، ' + printSections[key])}</p>
-        {!packet.participants && <p>حُجبت حقول التواصل ومعرّفات الأطراف في هذه النسخة. قد ترد بيانات شخصية في النصوص والصور.</p>}
-        <h2>حالة القضية عند إعداد النسخة</h2>
-        <Fields row={packet.caseInfo} />
-        <h2>البلاغ ونتيجة المراجعة الحالية</h2>
-        <Fields row={packet.report} />
-        <h2>البلاغ عند حفظ الأدلة</h2>
-        {packet.legacy && <p className={styles.warning}>قضية قديمة أُعيد تكوينها من البيانات المتاحة وقت الترحيل. لا تثبت هذه النسخة الحالة وقت البلاغ الأصلي.</p>}
-        <p>وقت الحفظ · {fieldValue('capturedAt', packet.capturedAt)}</p>
-        <Fields row={packet.original} />
-        <Records title="الأطراف عند الحفظ" rows={packet.participants} heading={person =>
-          person.id === packet.original.reporterId ? 'المبلّغ' : 'المبلّغ عنه'} />
-        {packet.participants?.some(row => !Object.hasOwn(row, 'phoneVerified')) &&
-          <p>لم تُسجّل حقول التوثيق الإضافية في هذه النسخة القديمة.</p>}
-        <Records title="الإعلان عند الحفظ" rows={packet.listing === undefined ? undefined : packet.listing ? [packet.listing] : []} />
-        <Records title="المحادثات" rows={packet.conversations} />
-        <Records title="الرسائل عند الحفظ" rows={packet.messages} />
-        <Records title="الرسوم المرتبطة" rows={packet.commissions} />
-        <Records title="بيانات الصور عند الحفظ" rows={packet.images} />
-        {packet.assets && <section>
-          <h2>ملفات الأدلة المحفوظة ({packet.assets.length})</h2>
-          {packet.assets.map((asset, index) => <article key={asset.id}>
-            {asset.mediaType === 'video/mp4' ? <h3>مقطع فيديو · تُطبع بياناته وبصمته فقط</h3> :
-              <Image unoptimized loading="eager" width={800} height={520}
-                src={endpoint + '?asset=' + encodeURIComponent(asset.id)} alt={'صورة الدليل ' + (index + 1)}
-                onLoad={() => setLoaded(current => new Set(current).add(asset.id))}
-                onError={() => setFailed(true)} />}
-            <Fields row={asset} />
-          </article>)}
-        </section>}
-        <Records title="قرارات الإدارة المسجّلة على البلاغ" rows={packet.decisions} />
-        {packet.events && <p>يتضمن سجل القضية تفاصيل التغييرات في الأقسام المحددة فقط. قد تشمل بياناتها رسائل أضيفت بعد حفظ البلاغ.</p>}
-        <Records title="سجل القضية حتى إعداد النسخة" rows={packet.events} heading={event => evidenceEventLabel(String(event.action))} />
-        <footer>بصمة النسخة الأصلية المحفوظة في قاعدة البيانات (SHA-256)
-          <div dir="ltr">{packet.snapshotHash}</div>
-          <p>هذه البصمة تخص الأصل المحفوظ قبل اختيار الأقسام وحجب البيانات التشغيلية. النسخة المطبوعة لا تتضمن الملفات الأصلية القابلة للتشغيل.</p>
-        </footer>
+      <div className={styles.paper} lang="ar">
+        <div aria-hidden="true" className={styles.watermarks}>
+          {Array.from({ length: 6 },(_,index)=><Image key={index} alt="" loading="eager" unoptimized
+            src="/hamad-market-wordmark.webp" width={846} height={214}
+            onLoad={()=>loadedImage('mark'+index)} onError={()=>setFailed(true)} />)}
+        </div>
+        <div className={styles.text}>
+          <header>
+            <Image alt="سوق حمد" unoptimized loading="eager" width={76} height={76} src="/hamad-market-logo.webp"
+              onLoad={()=>loadedImage('brand')} onError={()=>setFailed(true)} />
+            <div><strong>منصة سوق حمد</strong><h1>إفادة بشأن {packet.kind}</h1></div>
+            <div className={styles.date}>سرّي • للاستخدام الرسمي<br/>{caseDate(packet.preparedAt)}<br/>بتوقيت الرياض</div>
+          </header>
+          <p className={styles.to}>السادة في <bdi>{packet.request.authority}</bdi>،</p>
+          <p>السلام عليكم ورحمة الله وبركاته،</p>
+          <p>إشارةً إلى طلبكم رقم <bdi>{packet.request.reference}</bdi> بشأن <bdi>{packet.request.purpose}</bdi>،
+            نرفق لكم البيانات المحفوظة لدى منصة سوق حمد في نطاق الطلب.</p>
+          <h2>بيانات البلاغ</h2>
+          <div className={styles.references}>
+            <span>رقم البلاغ <bdi>{packet.caseId}</bdi></span>
+            {packet.listingId && <span>رقم الإعلان <bdi>{packet.listingId}</bdi></span>}
+            {packet.capturedAt && <span>تاريخ الحفظ {caseDate(packet.capturedAt)}</span>}
+          </div>
+          {packet.legacy && <p>جُمعت هذه البيانات عند ترحيل السجل القديم من المعلومات المتاحة آنذاك.</p>}
+          <Submission row={packet.report}/>
+          {!!packet.participants?.length && <section><h2>بيانات الحساب وقت الحفظ</h2><People rows={packet.participants}/></section>}
+          {packet.listing && <section><h2>الإعلان وقت الحفظ</h2><Ad row={packet.listing}/></section>}
+          {!!packet.statements?.length && <section><h2>بلاغات أخرى عن نسخة الإعلان نفسها</h2>
+            {packet.statements.map((r,i)=><article key={i} className={styles.statement}>
+              <strong>{(i+1).toLocaleString('ar-SA')}</strong>
+              <span>{reasonLabel(r.reason)}{r.details ? <bdi>{' · '+r.details}</bdi> : null}</span>
+              <time>{caseDate(r.createdAt)}</time>
+            </article>)}</section>}
+          {!!packet.messages?.length && <section><h2>المحادثة محل البلاغ وقت الحفظ</h2><Messages rows={packet.messages}/></section>}
+          {!!packet.assets?.length && <section><h2>مرفقات الإعلان</h2>
+            {images.map((a,i)=><figure key={a.id}>
+              <Image unoptimized loading="eager" src={endpoint+'?asset='+encodeURIComponent(a.id)} alt={'صورة الإعلان '+(i+1)}
+                width={800} height={540} onLoad={()=>loadedImage('asset'+a.id)} onError={()=>setFailed(true)} />
+              <figcaption>صورة الإعلان {(i+1).toLocaleString('ar-SA')}</figcaption>
+            </figure>)}
+            {packet.assets.some(a=>a.mediaType==='video/mp4') && <p>حُفظ مقطع مرئي للإعلان ويمكن تسليمه ضمن ملف القضية عند الطلب.</p>}
+          </section>}
+          {!!packet.decisions?.length && <section><h2>القرارات الإدارية</h2><History rows={packet.decisions}/></section>}
+          {!!packet.events?.length && <section><h2>سجل إجراءات القضية</h2><History rows={packet.events}/></section>}
+          {packet.annexes?.map((a,i)=><section className={styles.annex} key={i}>
+            <h2>ملحق {(i+1).toLocaleString('ar-SA')} • محادثة أخرى بين الطرفين</h2>
+            <p>أُرفقت بطلب منفصل من السجل المتاح عند إعداد الخطاب عن الإعلان رقم <bdi>{a.listingId}</bdi>.</p>
+            <Messages rows={a.messages}/>
+          </section>)}
+          <footer>
+            <p>وتفضّلوا بقبول فائق الاحترام والتقدير.</p>
+            <div><span>موضع الختم</span><strong>منصة سوق حمد</strong></div>
+          </footer>
+        </div>
       </div>
-    </div>, document.body,
-  );
+    </div>,document.body);
 }
 
-export function EvidencePrint({ endpoint }: { endpoint: string }) {
-  const [packet, setPacket] = useState<PrintPacket | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [sections, setSections] = useState<PrintSection[]>([]);
-  const [reference, setReference] = useState('');
-  const [authority, setAuthority] = useState('');
-  const [purpose, setPurpose] = useState('');
-  const [confirmed, setConfirmed] = useState(false);
-  const valid = confirmed && [reference, authority, purpose].every(value => value.trim().length >= 2);
+export function EvidencePrint({ endpoint, available, relatedIds }: {
+  endpoint: string; available: PrintSection[]; relatedIds: string[];
+}) {
+  const [authority,setAuthority] = useState('');
+  const [reference,setReference] = useState('');
+  const [purpose,setPurpose] = useState('');
+  const [confirmed,setConfirmed] = useState('');
+  const [sections,setSections] = useState<PrintSection[]>(available);
+  const [mode,setMode] = useState<'print'|'download'>('print');
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState('');
+  const [packet,setPacket] = useState<PrintPacket|null>(null);
+  const download = mode === 'download';
+  const annexes = !download && sections.includes('messages') ? relatedIds : [];
+  const scope = JSON.stringify([mode,authority,reference,purpose,sections,annexes]);
+  const valid = confirmed === scope && [reference,authority,purpose].every(v=>v.trim().length>=2);
   async function prepare() {
     if (!valid || busy) return;
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(endpoint, {
-        method: 'PATCH', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'evidence_print', reference, authority, purpose, sections }),
-      });
-      const result = await response.json();
+      const response = await fetch(endpoint,{ method:'PATCH',cache:'no-store',headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ action: download ? 'evidence_download' : 'evidence_print', reference,authority,purpose,
+          sections: download ? available : sections, ...(annexes.length && { relatedIds: annexes }) }) });
       if (!response.ok) {
-        setError(result.error === 'evidence_media_incomplete'
-          ? 'لم يكتمل حفظ الوسائط. أعد محاولة حفظها قبل طباعة الملف الكامل.'
+        const result = await response.json();
+        setError(result.error === 'evidence_media_incomplete' ? 'لم يكتمل حفظ الوسائط. أعد محاولة الحفظ أولًا.'
           : result.error === 'evidence_integrity_failed' ? 'تعذّر التحقق من سلامة الأصل المحفوظ.'
-          : 'تعذّر إعداد النسخة. راجع بيانات الطلب والصلاحيات وحالة القضية.');
+          : 'تعذّر إعداد النسخة. راجع بيانات الطلب والملاحق والصلاحيات وحالة القضية.');
         return;
       }
-      setPacket(result);
-    } catch {
-      setError('تعذّر تحميل الملف. أعد المحاولة.');
-    } finally { setBusy(false); }
+      if (download) {
+        if (!response.headers.get('Content-Type')?.startsWith('application/zip')) throw new Error();
+        const url = URL.createObjectURL(await response.blob());
+        const a = document.createElement('a');
+        a.href=url;
+        a.download='ملف-قضية-سوق-حمد.zip';
+        a.click();
+        setTimeout(()=>URL.revokeObjectURL(url),30000);
+      } else setPacket(await response.json());
+    } catch { setError('تعذّر تحميل النسخة أو التحقق من أحد المرفقات. أعد المحاولة.'); }
+    finally { setBusy(false); setConfirmed(''); }
   }
-  return <details className="admin-disclosure">
-    <summary><Printer className="inline size-4" /> طباعة ملف البلاغ لجهة مختصة</summary>
-    <fieldset disabled={busy} className="admin-disclosure-body grid min-w-0 gap-3">
-      <p>تتضمن النسخة بيانات البلاغ ونصه وحالته. حدّد فقط ما طلبته الجهة رسميًا. يُسجّل إعداد النسخة ولا تُرسل تلقائيًا.</p>
-      <p>لإدراج الرسائل اللاحقة اختر المحادثات وسجل القضية معًا. راجع النصوص الحرة والصور قبل التسليم فقد ترد فيها بيانات شخصية.</p>
-      {([['الجهة الطالبة', authority, setAuthority], ['مرجع الطلب الرسمي', reference, setReference],
-        ['غرض الطلب', purpose, setPurpose]] as const).map(([label, value, set]) =>
-        <label key={label} className="grid gap-1">{label}
-          <input className="h-10 min-w-0 rounded border bg-background p-2" required maxLength={120}
-            value={value} onChange={event => { set(event.target.value); setConfirmed(false); }} />
-        </label>)}
-      <label className="flex items-center gap-2 font-semibold">
-        <input type="checkbox" checked={sections.length === sectionKeys.length}
-          onChange={event => { setSections(event.target.checked ? sectionKeys : []); setConfirmed(false); }} />
-        تحديد جميع الأدلة والبيانات
-      </label>
-      {sectionKeys.map(key => <label className="flex items-center gap-2" key={key}>
-        <input type="checkbox" checked={sections.includes(key)}
-          onChange={event => { setSections(event.target.checked ? [...sections, key] : sections.filter(k => k !== key)); setConfirmed(false); }} />
-        {printSections[key]}
-      </label>)}
+  return <section className="grid min-w-0 gap-4" id="official">
+    <div className="flex flex-wrap gap-2">
+      <Button disabled={busy} aria-pressed={!download} variant={download?'outline':'default'} onClick={()=>{ setMode('print'); setConfirmed(''); setError(''); }}>
+        <Printer className="size-4"/>الخطاب الرسمي</Button>
+      <Button disabled={busy} aria-pressed={download} variant={download?'default':'outline'} onClick={()=>{ setMode('download'); setConfirmed(''); setError(''); }}>
+        <Download className="size-4"/>تنزيل ملف القضية الكامل</Button>
+    </div>
+    <fieldset disabled={busy} className="grid min-w-0 gap-3 rounded-lg border bg-card p-4 text-sm">
+      <p>{download ? 'نسخة مستقلة تضم بيانات القضية ومرفقاتها المحفوظة فقط. لا تشمل الخطاب أو المحادثات الإضافية.'
+        : 'حدّد نطاق الطلب الرسمي. راجع النصوص والصور قبل التسليم فقد تحتوي على بيانات شخصية.'} يُسجّل إعداد النسخة ولا تُرسل تلقائيًا.</p>
+      <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+        {([['الجهة الطالبة',authority,setAuthority],['مرجع الطلب الرسمي',reference,setReference],['غرض الطلب',purpose,setPurpose]] as const)
+          .map(([title,input,change],i)=><label key={title} className={'grid min-w-0 gap-1 '+(i===2?'sm:col-span-2':'')}>{title}
+            <input className="h-10 min-w-0 rounded border bg-background px-3" required maxLength={120} value={input}
+              onChange={e=>{ change(e.target.value); setConfirmed(''); }}/></label>)}
+      </div>
+      {!download && <div className="grid gap-2 sm:grid-cols-2">
+        {available.map(key=><label className="flex items-center gap-2" key={key}>
+          <input type="checkbox" checked={sections.includes(key)}
+            onChange={e=>{ setSections(e.target.checked?[...sections,key]:sections.filter(k=>k!==key)); setConfirmed(''); }}/>
+          {printSections[key]}</label>)}
+        {!!annexes.length && <p>ملاحق المحادثات المحددة للخطاب {annexes.length.toLocaleString('ar-SA')}</p>}
+      </div>}
       <label className="flex items-center gap-2 border-t pt-3">
-        <input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
+        <input type="checkbox" checked={confirmed===scope} onChange={e=>setConfirmed(e.target.checked?scope:'')}/>
         تحقّقت من الجهة والطلب الرسمي ونطاق البيانات المطلوبة
       </label>
       {error && <p role="alert" className="text-destructive">{error}</p>}
-      <Button type="button" className="justify-self-start" disabled={!valid || busy} onClick={() => void prepare()}>
-        {busy ? 'جارٍ إعداد الملف…' : 'معاينة قبل الطباعة'}
+      <Button disabled={!valid||busy} className="justify-self-start" onClick={()=>void prepare()}>
+        {busy?'جارٍ إعداد النسخة…':download?'تأكيد تنزيل ملف القضية':'معاينة قبل الطباعة'}
       </Button>
     </fieldset>
-    {packet && <Preview packet={packet} endpoint={endpoint} close={() => { setPacket(null); setConfirmed(false); }} />}
-  </details>;
+    {packet && <Preview packet={packet} endpoint={endpoint} close={()=>setPacket(null)}/>}
+  </section>;
 }

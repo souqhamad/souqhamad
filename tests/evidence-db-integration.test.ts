@@ -17,7 +17,7 @@ import { acknowledgeReportNotification, listReportNotifications } from '@/lib/ad
 import { processImageObjectCleanup } from '@/agent/marketplace/image-object-cleanup';
 import { mergeAppleAuthorization } from '@/lib/auth/apple-authorization';
 import { phoneDigest } from '@/lib/auth/phone-verification';
-import { reportListing, reportConversationUser } from '@/agent/marketplace/repository';
+import { listModerationQueuePage, setReportModerationStatus, reportListing, reportConversationUser } from '@/agent/marketplace/repository';
 import { sectionKeys } from '@/lib/admin/evidence-print';
 
 const enabled = process.env.SMARTSTORE_DB_INTEGRATION === '1' && Boolean(process.env.DATABASE_URL);
@@ -66,7 +66,11 @@ async function cleanup(f: Awaited<ReturnType<typeof fixture>>, extraUsers: strin
   const cases = await prisma.evidenceCase.findMany({ where: { OR: [{ listingId: f.listing.id }, { participantIds: { has: f.buyer.id } }, { sourceId: { in: (await prisma.report.findMany({ where: { listingId: f.listing.id }, select: { id: true } })).map(r => r.id) } }] }, select: { id: true } });
   const ids = cases.map(c => c.id);
   // Dedicated integration database only: fixture cleanup is not a product operation.
-  await prisma.evidenceCase.updateMany({ where: { id: { in: ids } }, data: { status: 'disposing' } });
+  const children = await prisma.evidenceCase.findMany({ where: { id: { in: ids }, snapshot: { path: ['sharedCaseId'], string_starts_with: 'Report:' } }, select: { id:true } });
+  const childIds = children.map(c=>c.id);
+  await prisma.evidenceCase.updateMany({ where: { id: { in: childIds } }, data: { status: 'disposing' } });
+  await prisma.evidenceCase.updateMany({ where: { id: { in: childIds } }, data: { status:'disposed', snapshot:{},snapshotHash:'',participantIds:[],conversationIds:[],listingId:null } });
+  await prisma.evidenceCase.updateMany({ where: { id: { in: ids, notIn:childIds } }, data: { status: 'disposing' } });
   await prisma.evidenceEvent.deleteMany({ where: { caseId: { in: ids } } });
   await prisma.evidenceAsset.deleteMany({ where: { caseId: { in: ids } } });
   await prisma.evidenceCase.updateMany({ where: { id: { in: ids } }, data: { status: 'disposed', snapshot: {}, snapshotHash: '', participantIds: [], conversationIds: [], listingId: null } });
@@ -94,23 +98,29 @@ test('report paths freeze both parties, verify the actual contact and never expo
     const listingReport = await reportListing(f.listing.id, f.buyer.id, 'fraud');
     const chatReport = await reportConversationUser(f.conversation.id, f.buyer.id, { reason: 'conversation_report' });
     assert.ok(listingReport.report && chatReport.report);
-    const cases = await prisma.evidenceCase.findMany({ where: { participantIds: { has: f.buyer.id } } });
+    const cases = await prisma.evidenceCase.findMany({ where: { listingId: f.listing.id } });
     assert.equal(cases.length, 2);
     assert.deepEqual(new Set(cases.map(row => row.sourceId)), new Set([listingReport.report.id, chatReport.report.id]));
     await prisma.user.update({ where: { id: f.buyer.id }, data: { phoneNumber: '+966500000002' } });
     await prisma.user.update({ where: { id: f.seller.id }, data: { deletedAt: new Date(), closedBy: 'admin' } });
     for (const evidence of cases) {
       const { participants } = evidence.snapshot as { participants: Array<Record<string, unknown>> };
-      assert.equal(participants.length, 2);
-      assert.equal(participants[0].id, f.buyer.id);
-      assert.equal(participants[0].phoneVerified, true);
-      assert.equal(participants[0].phoneNumber, phoneNumber);
-      assert.equal(Date.parse(String(participants[0].phoneVerifiedAt)), phoneVerifiedAt.getTime());
-      assert.equal(Date.parse(String(participants[0].accountCreatedAt)), f.buyer.createdAt.getTime());
-      assert.equal(participants[1].id, f.seller.id);
-      assert.equal(participants[1].phoneVerified, false);
-      assert.equal(participants[1].phoneVerifiedAt, null);
-      assert.equal(participants[1].accountStatus, 'active');
+      if (evidence.sourceType==='Report') {
+        assert.equal(participants.length,1);
+        assert.doesNotMatch(JSON.stringify(evidence.snapshot),/evidence-buyer-|966500000000/);
+      } else {
+        assert.equal(participants.length,2);
+        assert.equal(participants[0].id,f.buyer.id);
+        assert.equal(participants[0].phoneVerified,true);
+        assert.equal(participants[0].phoneNumber,phoneNumber);
+        assert.equal(Date.parse(String(participants[0].phoneVerifiedAt)),phoneVerifiedAt.getTime());
+        assert.equal(Date.parse(String(participants[0].accountCreatedAt)),f.buyer.createdAt.getTime());
+      }
+      const seller = participants.at(-1)!;
+      assert.equal(seller.id,f.seller.id);
+      assert.equal(seller.phoneVerified,false);
+      assert.equal(seller.phoneVerifiedAt,null);
+      assert.equal(seller.accountStatus,'active');
       const current = await prisma.evidenceCase.findUniqueOrThrow({ where: { id: evidence.id }, include: { events: true } });
       assert.deepEqual(current.snapshot, evidence.snapshot);
       assert.equal(current.snapshotHash, evidence.snapshotHash);
@@ -155,12 +165,10 @@ test('official print requests enforce access and scope, return all pages and aud
     const full = await response!.json();
     assert.equal(full.report.status, 'dismissed');
     assert.equal(full.original.status, 'open');
-    assert.equal(full.messages.length, 66);
-    assert.match(JSON.stringify(full.messages), /966500000003/);
-    assert.equal(full.events.length, count);
-    assert.equal(full.participants.length, 2);
-    assert.match(JSON.stringify(full), /fixture-event-58/);
-    assert.doesNotMatch(JSON.stringify(full), /do-not-copy|verifiedPhoneHash|unrelated private message/);
+    assert.equal(full.messages,undefined);
+    assert.equal(full.events.length,count-59);
+    assert.equal(full.participants.length,1);
+    assert.doesNotMatch(JSON.stringify(full),/fixture-event|evidence-buyer-|966500000003|do-not-copy|verifiedPhoneHash|unrelated private message|private-account-change/);
     const partial = await (await prepare({ sections: ['history'] }))!.json();
     assert.equal(partial.messages, undefined);
     assert.equal(partial.participants, undefined);
@@ -170,8 +178,22 @@ test('official print requests enforce access and scope, return all pages and aud
     assert.match(JSON.stringify(audit), /case.print_prepared/);
     assert.doesNotMatch(JSON.stringify(audit), /fixture-event-|original-0/);
     const chatOnly = await (await prepare({ sections: ['history', 'messages'] }))!.json();
-    assert.match(JSON.stringify(chatOnly), /official_contact_share/);
-    assert.match(JSON.stringify(chatOnly), /fixture-event-58/);
+    assert.equal(chatOnly.messages,undefined);
+    assert.doesNotMatch(JSON.stringify(chatOnly), /fixture-event-58|official_contact_share/);
+    const chat = await prisma.userReport.create({data:{ reporterId:f.buyer.id, targetUserId:f.seller.id, conversationId:f.conversation.id,reason:'conversation_report' }});
+    const chatFull = await (await actOnCaseEvidence('UserReport',chat.id,session,request))!.json();
+    assert.equal(chatFull.messages.length,66);
+    assert.match(JSON.stringify(chatFull.messages),/966500000003/);
+    assert.doesNotMatch(JSON.stringify(chatFull),/Original desk|unrelated private message/);
+    const anonymous = await (await actOnCaseEvidence('UserReport',chat.id,session,{...request,sections:['messages']}))!.json();
+    assert.doesNotMatch(JSON.stringify(anonymous),/evidence-buyer-|evidence-seller-|966500000003/);
+    const archive = await prepare({action:'evidence_download'});
+    assert.equal(archive?.headers.get('Content-Type'),'application/zip');
+    const zip = Buffer.from(await archive!.arrayBuffer());
+    assert.equal(zip.readUInt32LE(),0x04034b50);
+    assert.equal(zip.readUInt32LE(zip.length-22),0x06054b50);
+    assert.match(zip.toString(),/manifest.json/);
+    assert.doesNotMatch(zip.toString(),/evidence-buyer-|fixture-event|unrelated private message/);
     assert.doesNotMatch(JSON.stringify(chatOnly), /966500000003|evidence-buyer-|evidence-seller-/);
     await prisma.evidenceCase.update({ where: { id: caseId }, data: { captureStatus: 'incomplete' } });
     assert.equal((await prepare())?.status, 409);
@@ -179,14 +201,14 @@ test('official print requests enforce access and scope, return all pages and aud
     const profile = await prisma.userReport.create({ data: { reporterId: f.buyer.id, targetUserId: f.seller.id, reason: 'profile_report' } });
     const profilePacket = await (await actOnCaseEvidence('UserReport', profile.id, session, request))!.json();
     assert.equal(profilePacket.kind, 'بلاغ حساب');
-    assert.deepEqual(profilePacket.messages, []);
-    assert.equal(profilePacket.listing, null);
+    assert.equal(profilePacket.messages, undefined);
+    assert.equal(profilePacket.listing, undefined);
     await prisma.evidenceCase.update({ where: { id: caseId }, data: { status: 'disposing' } });
     assert.equal((await prepare({ sections: [] }))?.status, 409);
   } finally { await cleanup(f); }
 });
 
-test('database evidence retains account changes but never captures or returns Apple authorization credentials', { skip: !enabled }, async t => {
+test('database evidence ignores subsequent account changes but never captures or returns Apple authorization credentials', { skip: !enabled }, async t => {
   const f = await fixture();
   const previousSecret = process.env.AUTH_SECRET;
   process.env.AUTH_SECRET = 'isolated-evidence-credential-regression-secret';
@@ -201,9 +223,7 @@ test('database evidence retains account changes but never captures or returns Ap
     await prisma.user.update({ where: { id: f.seller.id }, data: { name: 'Retained profile update', appleAuthorizationTokens: grant } });
     const saved = await prisma.user.findUniqueOrThrow({ where: { id: f.seller.id } });
     assert.deepEqual(saved.appleAuthorizationTokens, grant, 'account revocation credentials must still be retained on User');
-    const change = await prisma.evidenceEvent.findFirstOrThrow({ where: { caseId: evidence.id, action: 'User.update' }, orderBy: { createdAt: 'desc' } });
-    assert.ok(!JSON.stringify(change.payload).includes('appleAuthorizationTokens'));
-    assert.equal((change.payload as { after: { name: string } }).after.name, 'Retained profile update');
+    assert.equal(await prisma.evidenceEvent.count({where:{caseId:evidence.id,action:'User.update'}}),0);
     // Simulate a historical payload from before the migration; the response
     // boundary also protects it if app code is deployed before the migration.
     const historical = await prisma.evidenceEvent.create({ data: { caseId: evidence.id, action: 'User.update', payload: { before: { id: f.seller.id, appleAuthorizationTokens: grant }, after: { id: f.seller.id, name: 'Retained historical update' } } } });
@@ -217,7 +237,7 @@ test('database evidence retains account changes but never captures or returns Ap
     assert.equal(preserved.snapshotHash, evidence.snapshotHash);
     const [guard] = await prisma.$queryRaw<Array<{ enabled: string }>>`SELECT t.tgenabled::text AS enabled FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE c.relname = 'EvidenceEvent' AND t.tgname = 'evidence_immutable'`;
     assert.equal(guard.enabled, 'O');
-    await assert.rejects(() => prisma.evidenceEvent.update({ where: { id: change.id }, data: { payload: {} } }), /immutable_evidence_event/);
+    await assert.rejects(() => prisma.evidenceEvent.update({ where: { id: historical.id }, data: { payload: {} } }), /immutable_evidence_event/);
   } finally { await cleanup(f); }
 });
 
@@ -226,28 +246,33 @@ test('database evidence captures all related messages, excludes other buyers, pr
   try {
     const report = await prisma.report.create({ data: { listingId: f.listing.id, reporterId: f.buyer.id, reason: 'fraud' } });
     const evidence = await prisma.evidenceCase.findUniqueOrThrow({ where: { sourceType_sourceId: { sourceType: 'Report', sourceId: report.id } } });
-    const snapshot = evidence.snapshot as { listing: { title: string }; messages: Array<{ id: string; body: string }> };
-    assert.equal(snapshot.messages.length, 65);
-    assert.ok(snapshot.messages.every(m => m.body !== 'unrelated private message'));
+    const snapshot = evidence.snapshot as { listing: { title: string } };
+    assert.doesNotMatch(JSON.stringify(snapshot),/messages|commissions|evidence-buyer-|unrelated private message/);
+    const chat = await prisma.userReport.create({data:{reporterId:f.buyer.id,targetUserId:f.seller.id,conversationId:f.conversation.id,reason:'conversation_report'}});
+    const saved = await prisma.evidenceCase.findUniqueOrThrow({where:{id:'UserReport:'+chat.id}});
+    assert.equal((saved.snapshot as {messages:unknown[]}).messages.length,65);
+    assert.doesNotMatch(JSON.stringify(saved.snapshot),/Original desk|images|commissions|unrelated private message/);
+    await prisma.conversationMessage.create({data:{conversationId:f.conversation.id,senderId:f.buyer.id,body:'Later text'}});
+    assert.deepEqual((await prisma.evidenceCase.findUniqueOrThrow({where:{id:saved.id}})).snapshot,saved.snapshot);
     assert.equal(snapshot.listing.title, 'Original desk');
     assert.equal(evidence.snapshotHash.length, 64);
     const previousStore = process.env.SMARTSTORE_MARKETPLACE_STORE;
     process.env.SMARTSTORE_MARKETPLACE_STORE = 'database';
     try {
-      const first = await readCaseEvidence('Report', report.id, f.seller.id, new Request('http://localhost/evidence?page=1'));
-      const second = await readCaseEvidence('Report', report.id, f.seller.id, new Request('http://localhost/evidence?page=2'));
+      const first = await readCaseEvidence('UserReport', chat.id, f.seller.id, new Request('http://localhost/evidence?page=1'));
+      const second = await readCaseEvidence('UserReport', chat.id, f.seller.id, new Request('http://localhost/evidence?page=2'));
       assert.equal((await first.json()).evidenceCase.snapshot.messages.length, 50);
       assert.equal((await second.json()).evidenceCase.snapshot.messages.length, 15);
-      assert.ok(await prisma.adminAuditLog.count({ where: { adminId: f.seller.id, action: 'manage_evidence', targetId: evidence.id } }));
+      assert.ok(await prisma.adminAuditLog.count({ where: { adminId: f.seller.id, action: 'manage_evidence', targetId: saved.id } }));
     } finally { if (previousStore === undefined) delete process.env.SMARTSTORE_MARKETPLACE_STORE; else process.env.SMARTSTORE_MARKETPLACE_STORE = previousStore; }
     await prisma.listing.update({ where: { id: f.listing.id }, data: { title: 'Edited normally' } });
-    const message = snapshot.messages[0];
+    const message = await prisma.conversationMessage.findFirstOrThrow({where:{conversationId:f.conversation.id,body:'original-0'}});
     await prisma.conversationMessage.update({ where: { id: message.id }, data: { body: 'message_deleted', type: 'message_deleted' } });
     const preserved = await prisma.evidenceCase.findUniqueOrThrow({ where: { id: evidence.id } });
     assert.deepEqual(preserved.snapshot, evidence.snapshot);
     assert.equal(preserved.snapshotHash, evidence.snapshotHash);
-    assert.ok(await prisma.evidenceEvent.count({ where: { caseId: evidence.id, action: 'Listing.update' } }));
-    assert.ok(await prisma.evidenceEvent.count({ where: { caseId: evidence.id, action: 'ConversationMessage.update' } }));
+    assert.equal(await prisma.evidenceEvent.count({ where:{caseId:{in:[evidence.id,saved.id]},action:{in:['Listing.update','ConversationMessage.update','ConversationMessage.insert']}}}),0);
+    assert.deepEqual((await prisma.evidenceCase.findUniqueOrThrow({where:{id:saved.id}})).snapshot,saved.snapshot);
     for (const erase of [
       () => prisma.user.delete({ where: { id: f.seller.id } }),
       () => prisma.user.delete({ where: { id: f.buyer.id } }),
@@ -310,14 +335,16 @@ test('database evidence preserves image sources on failed copy and permits unrel
   process.env.SMARTSTORE_MARKETPLACE_STORE = 'database';
   try {
     const image = await prisma.listingImage.create({ data: { listingId: f.listing.id, originalUrl: 'https://untrusted.example/picture.webp', displayUrl: 'https://untrusted.example/display.webp', thumbnailUrl: 'https://untrusted.example/thumb.webp', qualityScore: 90, status: 'approved' } });
-    const report = await prisma.userReport.create({ data: { reporterId: f.buyer.id, targetUserId: f.seller.id, conversationId: f.conversation.id, reason: 'abuse' } });
-    const evidence = await prisma.evidenceCase.findUniqueOrThrow({ where: { sourceType_sourceId: { sourceType: 'UserReport', sourceId: report.id } } });
-    assert.equal(await prisma.evidenceAsset.count({ where: { caseId: evidence.id } }), 3);
+    const chat = await prisma.userReport.create({ data: { reporterId: f.buyer.id, targetUserId: f.seller.id, conversationId: f.conversation.id, reason: 'abuse' } });
+    assert.equal(await prisma.evidenceAsset.count({where:{caseId:'UserReport:'+chat.id}}),0);
+    const report = await prisma.report.create({data:{listingId:f.listing.id,reporterId:f.buyer.id,reason:'fraud'}});
+    const evidence = await prisma.evidenceCase.findUniqueOrThrow({ where: { sourceType_sourceId: { sourceType: 'Report', sourceId: report.id } } });
+    assert.equal(await prisma.evidenceAsset.count({ where: { caseId: evidence.id } }), 1);
     await assert.rejects(() => prisma.listingImage.delete({ where: { id: image.id } }), /evidence_copy_pending/);
     await prisma.listing.update({ where: { id: f.listing.id }, data: { price: 150 } });
-    await copyEvidenceAssets('UserReport', report.id);
+    await copyEvidenceAssets('Report', report.id);
     assert.equal((await prisma.evidenceCase.findUniqueOrThrow({ where: { id: evidence.id } })).captureStatus, 'incomplete');
-    assert.equal(await prisma.evidenceAsset.count({ where: { caseId: evidence.id, status: 'failed' } }), 3);
+    assert.equal(await prisma.evidenceAsset.count({ where: { caseId: evidence.id, status: 'failed' } }), 1);
     await assert.rejects(() => prisma.listingImage.delete({ where: { id: image.id } }), /evidence_copy_pending/);
     const untouched = await prisma.conversationMessage.create({ data: { conversationId: f.unrelated.id, senderId: f.other.id, body: 'still unrelated' } });
     assert.equal(await prisma.evidenceEvent.count({ where: { caseId: evidence.id, payload: { path: ['after', 'id'], equals: untouched.id } } }), 0);
@@ -704,7 +731,7 @@ test('database report commit serializes a concurrent image deletion without losi
     const report = await reportTransaction;
     await result;
     const evidence = await prisma.evidenceCase.findUniqueOrThrow({ where: { sourceType_sourceId: { sourceType: 'Report', sourceId: report.id } } });
-    assert.equal(await prisma.evidenceAsset.count({ where: { caseId: evidence.id } }), 3);
+    assert.equal(await prisma.evidenceAsset.count({ where: { caseId: evidence.id } }), 1);
     assert.equal(await prisma.listingImage.count({ where: { id: image.id } }), 1);
   } finally { await cleanup(f); }
 });
@@ -724,7 +751,7 @@ test('legacy backfill labels surviving data and does not rewrite marketplace rec
     });
     const c = await prisma.evidenceCase.findUniqueOrThrow({ where: { sourceType_sourceId: { sourceType: 'Report', sourceId: id } } });
     assert.equal(c.status, 'closed');
-    assert.equal((c.snapshot as { messages: unknown[] }).messages.length, 65);
+    assert.equal((c.snapshot as { messages?: unknown[] }).messages,undefined);
     assert.equal((await prisma.listing.findUniqueOrThrow({ where: { id: f.listing.id } })).title, 'Original desk');
     const event = await prisma.evidenceEvent.findFirstOrThrow({ where: { caseId: c.id, action: 'case.opened' } });
     assert.deepEqual(event.payload, { legacy: true });
@@ -928,20 +955,90 @@ test('approved video evidence is recorded once and closed reports stop collectin
     assert.deepEqual(Buffer.from(await assetRead.arrayBuffer()), original);
     await prisma.listingVideo.update({ where: { id: initial.id }, data: { status: 'retired' } });
     const second = await video();
-    assert.equal(await prisma.evidenceAsset.count({ where }), 2);
+    assert.equal(await prisma.evidenceAsset.count({ where }), 1);
     await prisma.report.update({ where: { id: report.id }, data: { status: 'dismissed' } });
     const before = await prisma.evidenceEvent.count({ where });
     await prisma.listingVideo.update({ where: { id: second.id }, data: { status: 'retired' } });
     await video();
     await prisma.conversationMessage.create({ data: { conversationId: f.conversation.id, senderId: f.buyer.id, body: 'After closure' } });
     await prisma.listing.update({ where: { id: listingId }, data: { status: 'deleted' } });
-    assert.equal(await prisma.evidenceAsset.count({ where }), 2);
+    assert.equal(await prisma.evidenceAsset.count({ where }), 1);
     assert.equal(await prisma.evidenceEvent.count({ where }), before);
     assert.match((await permanentListingBlocker(prisma, listingId))!, /أدلة/);
   } finally {
     await prisma.listingVideo.deleteMany({ where: { listingId } });
     await cleanup(f);
   }
+});
+
+test('extra threads are requested, scoped to the pair and cutoff, and never bundled', {skip:!enabled},async()=>{
+  const f = await fixture();
+  const session = { user:{id:f.other.id,email:f.other.email},issuedAt:Date.now(),expiresAt:Date.now()+60000 };
+  try {
+    await prisma.user.update({where:{id:f.other.id},data:{role:'moderator'}});
+    const ad = await prisma.listing.create({data:{sellerId:f.buyer.id,category:'other',status:'published'}});
+    const extra = await prisma.conversation.create({data:{listingId:ad.id,buyerId:f.seller.id,sellerId:f.buyer.id}});
+    await prisma.conversationMessage.create({data:{conversationId:extra.id,senderId:f.buyer.id,body:'requested annex'}});
+    const r = await prisma.userReport.create({data:{reporterId:f.buyer.id,targetUserId:f.seller.id,conversationId:f.conversation.id,reason:'conversation_report'}});
+    await prisma.conversationMessage.create({data:{conversationId:extra.id,senderId:f.seller.id,body:'after cutoff',createdAt:new Date(r.createdAt.getTime()+5000)}});
+    const act = async (payload:object)=> (await actOnCaseEvidence('UserReport',r.id,session,payload))!;
+    const list = await (await act({action:'evidence_related'})).json();
+    assert.deepEqual(list.threads.map((t:{id:string})=>t.id),[extra.id]);
+    assert.ok(!JSON.stringify(list).includes('requested annex'));
+    assert.equal((await act({action:'evidence_related',ids:[f.unrelated.id]})).status,409);
+    const data = await (await act({action:'evidence_related',ids:[extra.id]})).json();
+    assert.equal(data.threads[0].messages.length,1);
+    const print = {action:'evidence_print',reference:'TEST-AB',authority:'جهة اختبار',purpose:'اختبار',sections:sectionKeys};
+    assert.equal((await act(print)).status,403);
+    await prisma.user.update({where:{id:f.other.id},data:{role:'admin'}});
+    assert.equal((await (await act(print)).json()).annexes,undefined);
+    assert.equal((await act({...print,relatedIds:[f.unrelated.id]})).status,409);
+    const packet = await (await act({...print,relatedIds:[extra.id]})).json();
+    assert.equal(packet.annexes[0].messages[0].body,'requested annex');
+    assert.doesNotMatch(JSON.stringify(packet),/after cutoff|unrelated private message/);
+    assert.equal((await act({...print,action:'evidence_download',relatedIds:[extra.id]})).status,400);
+    const archive = await act({...print,action:'evidence_download'});
+    assert.doesNotMatch(Buffer.from(await archive.arrayBuffer()).toString(),/requested annex|after cutoff/);
+    const original = await prisma.evidenceCase.findUniqueOrThrow({where:{id:'UserReport:'+r.id}});
+    assert.doesNotMatch(JSON.stringify(original),/requested annex|after cutoff/);
+  } finally {await cleanup(f);}
+});
+
+test('one hundred listing reports share a version, batch decisions reject stale groups and preserve independent records', {skip:!enabled},async()=>{
+  const f = await fixture();
+  const ids = Array.from({length:100},()=>randomUUID());
+  try {
+    await prisma.user.createMany({data:ids.map(id=>({id,email:id+'@example.test'}))});
+    await prisma.listingImage.create({data:{listingId:f.listing.id,originalUrl:'original',thumbnailUrl:'thumb',displayUrl:'display',qualityScore:90,status:'approved'}});
+    const submit = (i:number)=>prisma.report.create({data:{listingId:f.listing.id,reporterId:ids[i],reason:'fraud',details:'statement '+i}});
+    const first = await submit(0);
+    await prisma.listing.update({where:{id:f.listing.id},data:{views:12,favoriteCount:3}});
+    await prisma.report.createMany({data:ids.slice(1,99).map((reporterId,i)=>({listingId:f.listing.id,reporterId,reason:'fraud',details:'statement '+(i+1)}))});
+    const focus = async()=> (await listModerationQueuePage({}, {sourceType:'Report',reportId:first.id})).reports[0] as {groupKey:string};
+    const old = await focus();
+    const last = await submit(99);
+    assert.equal((await setReportModerationStatus(first.id,'dismissed',undefined,undefined,undefined,old.groupKey)).status,'already_resolved');
+    const queue = await listModerationQueuePage({limit:1},undefined,{listingId:f.listing.id});
+    assert.equal(queue.reports.length,1);
+    assert.equal((queue.reports[0] as {count:number}).count,100);
+    assert.equal(queue.pagination.reports.hasMore,false);
+    assert.ok(!JSON.stringify(queue.reports).includes(ids[0]));
+    assert.equal(await prisma.evidenceAsset.count({where:{evidenceCase:{listingId:f.listing.id}}}),1);
+    const response = await readCaseEvidence('Report',last.id,f.seller.id,new Request('https://example.test/'));
+    const body = await response.json();
+    assert.equal(body.evidenceCase.snapshot.listing.title,'Original desk');
+    assert.equal(body.assets.length,1);
+    assert.equal(body.evidenceCase.snapshot.report.details,'statement 99');
+    assert.doesNotMatch(JSON.stringify(body),/statement 0"|reporterId|sharedCaseId/);
+    await prisma.listing.update({where:{id:f.listing.id},data:{title:'Second version'}});
+    const changed = await prisma.report.create({data:{listingId:f.listing.id,reporterId:f.buyer.id,reason:'other'}});
+    const fresh = await focus();
+    assert.ok(fresh.groupKey);
+    await setReportModerationStatus(first.id,'dismissed',undefined,undefined,undefined,fresh.groupKey);
+    assert.equal(await prisma.report.count({where:{listingId:f.listing.id,status:'dismissed'}}),100);
+    assert.equal((await prisma.report.findUniqueOrThrow({where:{id:changed.id}})).status,'open');
+    await assert.rejects(()=>prisma.evidenceCase.update({where:{id:'Report:'+first.id},data:{status:'disposing'}}),/evidence_protected/);
+  } finally {await cleanup(f,ids);}
 });
 
 test.after(async () => { await prisma.$disconnect(); });

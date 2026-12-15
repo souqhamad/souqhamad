@@ -1,3 +1,4 @@
+import { userReportKind } from '@/lib/admin/report-kind';
 import { reportDeletionReason } from '@/lib/admin/report-retention';
 import { filterCommissions, commissionWhere, commissionOrder, reportWhere, filterReports } from '@/lib/admin/record-queries';
 import type { CommissionFilters, ReportFilters } from '@/lib/admin/record-filters';
@@ -4092,7 +4093,7 @@ export async function reportConversationUser(
     });
 
   if (!duplicate) {
-    scheduleEvidenceCopy('UserReport', report.id);
+    // Conversation evidence has no media transfer.
     safelyPublishRealtimeEvent({
       type: 'moderation_updated', payload: { entity: 'report', entityId: report.id, status: report.status },
       visibility: { includeAdmins: true },
@@ -4980,7 +4981,7 @@ export async function reportListing(
 
   await ensureActorUser(actor);
 
-  let result: { report: Prisma.ReportGetPayload<object>; alreadyReported: boolean } | null = null;
+  let result: { report: Prisma.ReportGetPayload<object>; alreadyReported: boolean; copy?: boolean } | null = null;
   for (let attempt = 0; attempt < maxSerializableWriteAttempts; attempt += 1) {
     try {
       result = await prisma.$transaction(async (tx) => {
@@ -4990,12 +4991,15 @@ export async function reportListing(
           orderBy: { createdAt: 'asc' },
         });
         if (existingReport) return { report: existingReport, alreadyReported: true };
-        await prepareEvidencePhones(tx, reporterId, listing.sellerId);
+        await prepareEvidencePhones(tx, listing.sellerId);
         const report = await tx.report.create({
           data: { listingId, reporterId, reason, details },
         });
-        await tx.evidenceCase.findUniqueOrThrow({ where: { sourceType_sourceId: { sourceType: 'Report', sourceId: report.id } } });
-        return { report, alreadyReported: false };
+        const capture = await tx.evidenceCase.findUniqueOrThrow({
+          where: { sourceType_sourceId: { sourceType: 'Report', sourceId: report.id } },
+          select: { assets: { take: 1, select: { id: true } } },
+        });
+        return { report, alreadyReported: false, copy: capture.assets.length > 0 };
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
       break;
     } catch (error) {
@@ -5008,7 +5012,7 @@ export async function reportListing(
   if (!result) throw new Error('Listing report transaction did not return a result.');
   const { report, alreadyReported } = result;
   if (!alreadyReported) {
-    scheduleEvidenceCopy('Report', report.id);
+    if (result.copy) scheduleEvidenceCopy('Report', report.id);
     refreshReportState('listing_report', listingId, reporterId);
     safelyPublishRealtimeEvent({
       type: 'ad_updated',
@@ -5078,6 +5082,51 @@ async function moderationTotals(where: ReturnType<typeof reportWhere>, includePe
   };
 }
 
+const summarySelect = {
+  id: true, listingId: true, reason: true, details: true, status: true, createdAt: true, updatedAt: true,
+  listing: { select: { id: true, title: true, sellerId: true, status: true } },
+} as const;
+
+async function groupedReports(where: Prisma.ReportWhereInput, pagination: { skip: number; take: number },
+  focus: boolean, sort?: ReportFilters['sort']) {
+  if (focus) return prisma.report.findMany({ where, select: summarySelect });
+  const groups = await prisma.report.groupBy({
+    by: ['listingId'], where, _count: { _all: true },
+    orderBy: [sort === 'oldest' ? { _min: { createdAt: 'asc' } }
+      : sort === 'updated' ? { _max: { updatedAt: 'desc' } } : { _max: { createdAt: 'desc' } },
+      { listingId: 'asc' }],
+    skip: pagination.skip, take: pagination.take,
+  });
+  if (!groups.length) return [];
+  const listings = await prisma.listing.findMany({
+    where: { id: { in: groups.map(g => g.listingId) } },
+    select: { id: true, reports: { where, take: 1, select: summarySelect,
+      orderBy: [{ status: 'asc' },sort === 'updated' ? { updatedAt: 'desc' } :
+        { createdAt: sort === 'oldest' ? 'asc' : 'desc' }, { id: 'desc' }] } },
+  });
+  const byId = new Map(listings.map(l => [l.id,l.reports[0]]));
+  return groups.flatMap(g => {
+    const row = byId.get(g.listingId);
+    return row ? [{ ...row, count: g._count._all }] : [];
+  });
+}
+
+async function listingStatements(tx: Prisma.TransactionClient, listingId: string, reportId: string) {
+  // Read only lightweight submissions. Never load all listing snapshots or reporter profiles.
+  const rows = await tx.$queryRaw<Array<{id:string;reason:string;details:string|null;createdAt:Date;status:string;sameVersion:boolean}>>`
+    SELECT r.id,r.reason,r.details,r."createdAt",r.status,
+      COALESCE(e.status IN ('open','closed') AND f.status IN ('open','closed') AND
+        COALESCE(e.snapshot->>'sharedCaseId',e.id)=COALESCE(f.snapshot->>'sharedCaseId',f.id),false) AS "sameVersion"
+    FROM "Report" r
+    LEFT JOIN "EvidenceCase" e ON e."sourceType"='Report' AND e."sourceId"=r.id
+    LEFT JOIN "EvidenceCase" f ON f."sourceType"='Report' AND f."sourceId"=${reportId}
+    WHERE r."listingId"=${listingId} ORDER BY r."createdAt" DESC,r.id DESC`;
+  const ids = rows.filter(r => r.status === 'open' && r.sameVersion).map(r => r.id);
+  const groupKey = ids.length > 1 && ids.includes(reportId)
+    ? createHash('sha256').update(JSON.stringify(ids)).digest('hex') : undefined;
+  return { rows, ids, groupKey };
+}
+
 export async function listModerationQueuePage(
   filters: PaginationInput = {},
   focus?: { reportId: string; sourceType: 'Report' | 'UserReport' },
@@ -5095,7 +5144,7 @@ export async function listModerationQueuePage(
       ...row,
       conversation: row.conversation ? {
         ...row.conversation,
-        messages: focus ? row.conversation.messages.filter(m => m.type !== 'conversation_hidden').slice(-20) : [],
+        listing: { id: row.conversation.listingId, title: null }, messages: [],
       } : null,
     }));
     if (criteria && !focus) {
@@ -5104,12 +5153,25 @@ export async function listModerationQueuePage(
       if (!includePending) queue.listings = [];
     }
 
+    const all = queue.reports;
     if (focus) {
       queue.listings = [];
       queue.reports = focus.sourceType === 'Report' ? queue.reports.filter(report => report.id === focus.reportId) : [];
       queue.userReports = focus.sourceType === 'UserReport' ? queue.userReports.filter(report => report.id === focus.reportId) : [];
     }
 
+    const grouped = new Map<string,typeof all>();
+    for (const row of all) {
+      const group = grouped.get(row.listingId) ?? [];
+      group.push(row);
+      grouped.set(row.listingId,group);
+    }
+    const summaries = (focus ? queue.reports : [...grouped.values()].map(rows => rows.find(r=>r.status==='open') ?? rows[0])).map(row => {
+      const group = grouped.get(row.listingId) ?? [];
+      return { id: row.id, listingId: row.listingId, reason: row.reason, details: row.details, status: row.status,
+        createdAt: row.createdAt, listing: row.listing, count: group.length,
+        ...(focus && { statements: group.map(({id,reason,details,status,createdAt})=>({id,reason,details,status,createdAt})) }) };
+    });
     return {
       totals: {
         pending: queue.listings.length,
@@ -5121,7 +5183,7 @@ export async function listModerationQueuePage(
         pagination,
       ).items,
       reports: toPaginatedResponse(
-        queue.reports.slice(pagination.skip, pagination.skip + pagination.take),
+        summaries.slice(pagination.skip, pagination.skip + pagination.take),
         pagination,
       ).items,
       userReports: toPaginatedResponse(
@@ -5137,7 +5199,7 @@ export async function listModerationQueuePage(
           pagination,
         ).pagination,
         reports: toPaginatedResponse(
-          queue.reports.slice(pagination.skip, pagination.skip + pagination.take),
+          summaries.slice(pagination.skip, pagination.skip + pagination.take),
           pagination,
         ).pagination,
         userReports: toPaginatedResponse(
@@ -5159,38 +5221,12 @@ export async function listModerationQueuePage(
     : { createdAt: criteria?.sort === 'oldest' ? 'asc' as const : 'desc' as const };
   const [listings, reports, userReports, totals] = await Promise.all([
     includePending ? listListingsNeedingReview(pagination) : Promise.resolve([]),
-    prisma.report.findMany({
-      ...(focus || criteria ? { where: where.reports } : {}),
-      include: {
-        listing: {
-          include: {
-            images: {
-              orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
-              take: 4,
-            },
-          },
-        },
-      },
-      orderBy: [order, { id: 'desc' }],
-      skip: pagination.skip,
-      take: pagination.take,
-    }),
+    groupedReports(where.reports, pagination, Boolean(focus), criteria?.sort),
     prisma.userReport.findMany({
       ...(focus || criteria ? { where: where.userReports } : {}),
       include: {
-        reporter: { select: { id: true, email: Boolean(focus), name: true } },
-        targetUser: { select: { id: true, email: Boolean(focus), name: true } },
-        conversation: {
-          include: {
-            listing: { select: { id: true, title: true } },
-            messages: {
-              where: { type: { not: 'conversation_hidden' } },
-              orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-              take: focus ? 20 : 0,
-              select: { id: true, senderId: true, body: true, status: true, createdAt: true },
-            },
-          },
-        },
+        targetUser: { select: { name: true } },
+        conversation: { select: { id: true, status: true, listingId: true } },
       },
       orderBy: [...(criteria?.sort ? [] : [{ status: 'asc' as const }]), order, { id: 'desc' }],
       skip: pagination.skip,
@@ -5199,7 +5235,11 @@ export async function listModerationQueuePage(
     criteria ? moderationTotals(where, includePending) : undefined,
   ]);
   const listingPage = toPaginatedResponse(listings, pagination);
-  const reportPage = toPaginatedResponse(reports.map(toReportRecord), pagination);
+  const group = focus && reports[0] ? await listingStatements(prisma, reports[0].listingId, reports[0].id) : undefined;
+  const reportPage = toPaginatedResponse(reports.map(row => ({
+    ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
+    ...(group && { count: group.rows.length, statements: group.rows, groupKey: group.groupKey }),
+  })), pagination);
   const mappedUserReports = userReports.map((report) => ({
     id: report.id,
       reporterId: report.reporterId,
@@ -5215,17 +5255,13 @@ export async function listModerationQueuePage(
       resolvedAt: report.resolvedAt?.toISOString(),
       createdAt: report.createdAt.toISOString(),
       updatedAt: report.updatedAt.toISOString(),
-      reporter: report.reporter,
-      targetUser: report.targetUser,
+      ...(userReportKind(report) === 'Profile' && { targetUser: report.targetUser }),
       conversation: report.conversation
         ? {
             id: report.conversation.id,
             status: report.conversation.status,
-            listing: report.conversation.listing,
-            messages: [...report.conversation.messages].reverse().map((message) => ({
-              ...message,
-              createdAt: message.createdAt.toISOString(),
-            })),
+            listing: { id: report.conversation.listingId },
+            messages: [],
           }
         : null,
     }));
@@ -5559,6 +5595,7 @@ export async function setReportModerationStatus(
   admin?: Actor,
   listingStatus?: 'rejected' | 'deleted',
   beforeMutation?: StaffMutationGuard,
+  groupKey?: string,
 ) {
   const publishListingDecision = (listing: memoryStore.ListingRecord, previousStatus: ListingStatus) => {
     safelyPublishRealtimeEvent({
@@ -5576,6 +5613,7 @@ export async function setReportModerationStatus(
     });
   };
   if (!shouldUseDatabaseStore()) {
+    if (groupKey) return { status: 'already_resolved' as const, report: null };
     const result = memoryStore.setReportModerationStatus(reportId, status, listingStatus);
 
     if (result.report && result.status !== 'already_resolved') {
@@ -5609,7 +5647,13 @@ export async function setReportModerationStatus(
     // A Report update's evidence trigger needs the listing and participant keys.
     // Acquire them in the same sorted order as listing/account writes BEFORE
     // any row lock; taking the Report row first can deadlock with a listing edit.
-    const keys = [`listing:${existing.listingId}`, `user:${existing.reporterId}`,
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(771204, hashtext(${'listing:' + existing.listingId}))`;
+    const group = groupKey ? await listingStatements(tx,existing.listingId,reportId) : null;
+    if (group && group.groupKey !== groupKey) return 'already_resolved' as const;
+    const ids = group?.ids ?? [reportId];
+    const reporters = group ? await tx.report.findMany({ where: { id: { in: ids } },
+      select: { reporterId: true } }) : [existing];
+    const keys = [...reporters.map(row => 'user:' + row.reporterId),
       ...(existing.listing ? [`user:${existing.listing.sellerId}`] : [])];
     for (const key of [...new Set(keys)].sort()) {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(771204, hashtext(${key}))`;
@@ -5621,10 +5665,11 @@ export async function setReportModerationStatus(
     if (listingStatus && (!currentListing || currentListing.status === 'deleted')) return 'listing_not_found' as const;
     await beforeMutation?.(tx);
     const claimed = await tx.report.updateMany({
-      where: { id: reportId, status: 'open' },
+      where: { id: { in: ids }, listingId: existing.listingId, status: 'open' },
       data: { status },
     });
     if (!claimed.count) return 'already_resolved' as const;
+    if (claimed.count !== ids.length) throw new Error('report_group_conflict');
     // Claiming the report, mutating the listing and both audit records commit
     // together. A stale decision or a failure below cannot partially change it.
     const updatedListing = listingStatus && currentListing ? await tx.listing.update({
@@ -5650,20 +5695,19 @@ export async function setReportModerationStatus(
       },
     });
 
-    await createAdminAuditLog(tx, {
-      adminId,
-      action: status === 'reviewed' ? 'review_report' : 'dismiss_report',
-      targetType: 'report',
-      targetId: reportId,
-      metadata: {
-        previousStatus: existing.status,
-        nextStatus: status,
-        listingId: updatedReport.listingId,
-        reporterId: updatedReport.reporterId,
-      },
+    if (!group) await createAdminAuditLog(tx,{
+      adminId, action: status === 'reviewed' ? 'review_report' : 'dismiss_report',
+      targetType:'report',targetId: reportId,metadata:{ previousStatus:existing.status, nextStatus:status,
+        listingId:updatedReport.listingId,...(listingStatus && {listingStatus}) },
     });
+    else if (adminId) await tx.adminAuditLog.createMany({ data: ids.map(id => ({
+      adminId, action: status === 'reviewed' ? 'review_report' as const : 'dismiss_report' as const,
+      targetType: 'report', targetId: id,
+      metadata: { previousStatus: existing.status, nextStatus: status, listingId: updatedReport.listingId,
+        ...(listingStatus && { listingStatus }), ...(group && { groupSize: ids.length }) },
+    })) });
 
-    return { report: updatedReport, listing: updatedListing, previousListingStatus: currentListing?.status };
+    return { report: updatedReport, reporters, listing: updatedListing, previousListingStatus: currentListing?.status };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 
   if (!report) {
@@ -5676,7 +5720,7 @@ export async function setReportModerationStatus(
   if (report === 'listing_not_found') return { status: 'listing_not_found' as const, report: null };
 
   const mappedReport = toReportRecord(report.report);
-  refreshReportState('listing_report', mappedReport.listingId, mappedReport.reporterId);
+  for (const row of report.reporters) refreshReportState('listing_report', mappedReport.listingId, row.reporterId);
   if (report.listing && report.previousListingStatus) {
     publishListingDecision(toListingRecord(report.listing), report.previousListingStatus);
   }
