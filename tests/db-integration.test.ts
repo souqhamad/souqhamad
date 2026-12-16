@@ -56,6 +56,9 @@ function isolatedImageStorage() {
     SMARTSTORE_OBJECT_STORAGE_BUCKET: 'isolated-fixtures', SMARTSTORE_OBJECT_STORAGE_ACCESS_KEY_ID: 'fake-key',
     SMARTSTORE_OBJECT_STORAGE_SECRET_ACCESS_KEY: 'fake-secret', SMARTSTORE_OBJECT_STORAGE_REGION: 'auto',
     SMARTSTORE_OBJECT_STORAGE_PUBLIC_URL: 'https://test-images.example.invalid',
+    // This route test asserts the ordinary public deletion path. Recovery-copy
+    // behavior has dedicated tests with a complete private-bucket mock.
+    SMARTSTORE_IMAGE_RECOVERY_BUCKET: '', SMARTSTORE_IMAGE_INTAKE_BUCKET: '', SMARTSTORE_EVIDENCE_STORAGE_BUCKET: '',
     CLOUDFLARE_API_TOKEN: 'fake-token', CLOUDFLARE_ZONE_ID: 'fake-zone',
     SMARTSTORE_RATE_LIMIT_BACKEND: 'memory', UPSTASH_REDIS_REST_URL: '', UPSTASH_REDIS_REST_TOKEN: '',
   };
