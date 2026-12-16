@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import type { CommissionRecord, ReportRecord, UserReportRecord } from '@/agent/marketplace/types';
 import { period, type CommissionFilters, type ReportFilters } from './record-filters';
-import { conversationReportReasons, userReportKind } from './report-kind';
+import { userReportKind } from './report-kind';
 
 // Prisma maps contains to ILIKE. Treat literal wildcards in IDs and titles as text.
 export function containsText(text: string) {
@@ -13,7 +13,7 @@ function withinRange(date: string, range: ReturnType<typeof period>) {
     (!range?.lte || Date.parse(date) <= range.lte.getTime());
 }
 
-function matches(text: string | undefined, ...fields: (string | undefined)[]) {
+function matches(text: string | undefined, ...fields: (string | null | undefined)[]) {
   return !text || fields.some(field => field?.toLowerCase().includes(text.toLowerCase()));
 }
 
@@ -87,18 +87,15 @@ export function reportWhere(f: ReportFilters) {
     ...(f.listingId && { listingId: f.listingId }),
     ...(search && { OR: [...base, { listingId: search }, { listing: { title: search } }] }),
   };
-  const fromConversation: Prisma.UserReportWhereInput = {
-    OR: [{ conversationId: { not: null } }, { reason: { in: conversationReportReasons } }],
-  };
-  const userReports: Prisma.UserReportWhereInput = f.type === 'Report' ? { id: { in: [] } } : {
+  const fromConversation: Prisma.UserReportWhereInput = { conversationId: { not: null } };
+  const userReports: Prisma.UserReportWhereInput = f.type === 'Report' || f.type === 'Profile' ? { id: { in: [] } } : {
     ...common,
     AND: [
-      ...(f.type === 'Conversation' ? [fromConversation] : []),
+      fromConversation,
       ...(f.participant ? [{ OR: [
         { reporter: { is: f.participant } }, { targetUser: { is: f.participant } },
       ] }] : []),
     ],
-    ...(f.type === 'Profile' && { NOT: fromConversation }),
     ...(f.targetUserId && { targetUserId: f.targetUserId }),
     ...(f.target && { targetUser: { is: f.target } }),
     ...(f.listingId && { conversation: { listingId: f.listingId } }),
@@ -119,6 +116,7 @@ export function filterReports<T extends MemoryReport>(rows: T[], f: ReportFilter
     const target = listing ? row.listing?.sellerId : row.targetUserId;
     const listingId = listing ? row.listingId : row.conversation?.listingId;
     const kind = listing ? 'Report' : userReportKind(row);
+    if (!listing && kind !== 'Conversation') return false;
     return (!f.type || f.type === kind || (!listing && f.type === 'UserReport')) &&
       (!f.targetUserId || target === f.targetUserId) && (!f.listingId || listingId === f.listingId) &&
       (!f.status || row.status === f.status) && (!f.reporterId || row.reporterId === f.reporterId) &&

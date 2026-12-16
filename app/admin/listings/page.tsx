@@ -94,7 +94,8 @@ type AdminListingActionNotice = {
 type PendingAdminListingAction =
   | { listingId: string; action: 'save' }
   | { listingId: string; action: 'delete' }
-  | { listingId: string; action: 'permanent_delete' };
+  | { listingId: string; action: 'permanent_delete' }
+  | { listingId: string; action: 'content_purge'; status: 'sold' | 'rejected' };
 
 const defaultFilters = {
   query: '', status: 'all' as const, category: '', categoryOption: '', carModel: '', city: '', seller: '',
@@ -170,6 +171,8 @@ function AdminListingCard({
   onSave,
   onDelete,
   onPermanentDelete,
+  canDisposeListingContent,
+  onDisposeListingContent,
   onMediaRemoved,
   pendingAction,
   saveBlocked,
@@ -183,6 +186,8 @@ function AdminListingCard({
   onSave: (listingId: string) => void;
   onDelete: (listingId: string) => void;
   onPermanentDelete: (listingId: string) => void;
+  canDisposeListingContent: boolean;
+  onDisposeListingContent: (listingId: string, status: 'sold' | 'rejected') => void;
   onMediaRemoved: (listingId: string, imageIds: string[]) => void;
   pendingAction: PendingAdminListingAction | null;
   saveBlocked: boolean;
@@ -197,6 +202,7 @@ function AdminListingCard({
   const isPermanentlyDeleting =
     pendingAction?.listingId === listing.id &&
     pendingAction.action === 'permanent_delete';
+  const isDisposingContent = pendingAction?.listingId === listing.id && pendingAction.action === 'content_purge';
   const isActionPending = Boolean(pendingAction) || readOnly;
   const isEditingDisabled = !canManageListings || isActionPending || listing.status === 'submitting';
 
@@ -337,7 +343,8 @@ function AdminListingCard({
           }
         >
           {statusOptions
-            .filter(option => option.value !== 'all' && (option.value === draft.status || !['draft', 'submitting'].includes(option.value)))
+            .filter(option => option.value !== 'all' && (option.value === draft.status || !['draft', 'submitting'].includes(option.value)) &&
+              (option.value !== 'rejected' || draft.status === 'rejected'))
             .map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
@@ -402,6 +409,22 @@ function AdminListingCard({
             حذف
           </Button>
         )}
+        {(listing.status === 'sold' || listing.status === 'rejected') && canDisposeListingContent && (
+          <Button
+            variant="outline"
+            className="rounded-md text-destructive hover:bg-(--admin-danger-background)"
+            disabled={isActionPending && !isDisposingContent}
+            loading={isDisposingContent}
+            loadingText="جارٍ إتلاف المحتوى..."
+            onClick={() => {
+              if (listing.status === 'sold' || listing.status === 'rejected')
+                onDisposeListingContent(listing.id, listing.status);
+            }}
+          >
+            <Trash2 className="size-4" />
+            {listing.status === 'sold' ? 'إتلاف محتوى الإعلان المباع' : 'إتلاف الإعلان المرفوض بعد انتهاء المهلة'}
+          </Button>
+        )}
       </div>
       )}
     </article>
@@ -445,10 +468,12 @@ function AdminListingsPageContent() {
   const [pendingAction, setPendingAction] =
     useState<PendingAdminListingAction | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [pendingDeleteAction, setPendingDeleteAction] = useState<{
-    listingId: string;
-    permanent: boolean;
-  } | null>(null);
+  const [pendingDeleteAction, setPendingDeleteAction] = useState<
+    | { listingId: string; permanent: true; contentPurge?: false }
+    | { listingId: string; permanent: false; contentPurge?: false }
+    | { listingId: string; permanent: false; contentPurge: true; status: 'sold' | 'rejected' }
+    | null
+  >(null);
   const { begin: beginLoad, invalidate: invalidateLoad } = useAdminRequest(isAdminAccessAllowed,
     JSON.stringify([appliedFilters, focusedListingId, sellerId]));
 
@@ -652,6 +677,7 @@ function AdminListingsPageContent() {
     adminAccessRole === 'owner' ||
     adminAccessRole === 'admin' ||
     adminAccessRole === 'moderator';
+  const canDisposeListingContent = adminAccessRole === 'owner' || adminAccessRole === 'admin';
   const selectedIndex = listings.findIndex(listing => listing.id === selectedId);
   const selectedListing = listings[selectedIndex] ?? (selectedSnapshot?.id === selectedId ? selectedSnapshot : undefined);
   const listingIsDirty = (listing: AdminListing) => listingEditIsDirty(edits[listing.id]);
@@ -831,6 +857,29 @@ function AdminListingsPageContent() {
     [loadListings, previewReadError, closeListing, invalidateLoad, setPendingDeleteAction, setPendingAction, setActionNotice],
   );
 
+  const disposeListingContent = useCallback(async (listingId: string, status: 'sold' | 'rejected') => {
+    if (previewReadError || !canDisposeListingContent) return;
+    setPendingDeleteAction(null);
+    invalidateLoad();
+    setPendingAction({ listingId, action: 'content_purge', status });
+    setActionNotice(null);
+    try {
+      const response = await requestListingContentDisposal(listingId, status);
+      if (!response.ok) {
+        setActionNotice({ tone: 'danger', message: ((await response.json().catch(() => null)) as { message?: string } | null)?.message ?? 'تعذر إتلاف محتوى الإعلان.' });
+        return;
+      }
+      if (selectedIdRef.current === listingId) closeListing();
+      setActionNotice({ tone: 'success', title: status === 'sold' ? 'تم إتلاف محتوى الإعلان المباع' : 'تم إتلاف محتوى الإعلان المرفوض',
+        message: 'حُذف محتوى الإعلان وصوره ومحادثاته، مع الاحتفاظ بحساب المعلن والسجل المالي.' });
+      await loadListings(1);
+    } catch {
+      setActionNotice({ tone: 'danger', message: 'تعذر تأكيد نتيجة الإتلاف. حدّث القائمة للتحقق قبل المحاولة مجددًا.' });
+    } finally {
+      setPendingAction(null);
+    }
+  }, [previewReadError, canDisposeListingContent, invalidateLoad, setPendingDeleteAction, setPendingAction, setActionNotice, closeListing, loadListings]);
+
   async function deleteSelectedListings() {
     if (!pendingBulkDelete?.listings.length || bulkDeleteInFlight.current || !canManageListings) return;
     const { listings: selected, permanent } = pendingBulkDelete;
@@ -938,10 +987,12 @@ function AdminListingsPageContent() {
     <main className="min-h-screen smartstore-stable-page bg-background text-foreground" dir="rtl">
       <ActionConfirmDialog
         confirmLabel={
-          pendingDeleteAction?.permanent ? 'حذف نهائي' : 'حذف الإعلان'
+          pendingDeleteAction?.contentPurge ? 'إتلاف المحتوى' : pendingDeleteAction?.permanent ? 'حذف نهائي' : 'حذف الإعلان'
         }
         description={
-          pendingDeleteAction?.permanent
+          pendingDeleteAction?.contentPurge
+            ? `سيُتلف محتوى الإعلان ${pendingDeleteAction.status === 'sold' ? 'المباع' : 'المرفوض'} وصوره ومحادثاته نهائيًا. سيبقى حساب المعلن والسجل المالي${pendingDeleteAction.status === 'sold' ? ' ووقت البيع' : ''} محفوظًا.`
+            : pendingDeleteAction?.permanent
             ? 'سيتم حذف هذا الإعلان نهائيًا ولا يمكن التراجع عن هذا الإجراء.'
             : 'سيتم نقل هذا الإعلان إلى حالة محذوف.'
         }
@@ -951,7 +1002,9 @@ function AdminListingsPageContent() {
             return;
           }
 
-          if (pendingDeleteAction.permanent) {
+          if (pendingDeleteAction.contentPurge) {
+            void disposeListingContent(pendingDeleteAction.listingId, pendingDeleteAction.status);
+          } else if (pendingDeleteAction.permanent) {
             void permanentlyDeleteListing(pendingDeleteAction.listingId);
           } else {
             void deleteListing(pendingDeleteAction.listingId);
@@ -959,7 +1012,9 @@ function AdminListingsPageContent() {
         }}
         open={Boolean(pendingDeleteAction)}
         title={
-          pendingDeleteAction?.permanent
+          pendingDeleteAction?.contentPurge
+            ? `تأكيد إتلاف محتوى الإعلان ${pendingDeleteAction.status === 'sold' ? 'المباع' : 'المرفوض'}`
+            : pendingDeleteAction?.permanent
             ? 'تأكيد الحذف النهائي'
             : 'تأكيد حذف الإعلان'
         }
@@ -1178,6 +1233,7 @@ function AdminListingsPageContent() {
             saveBlocked={!listingIsDirty(selectedListing) || Boolean(edits[selectedListing.id]?.conflicts.length)}
             canManageListings={canManageListings}
             canReadHistory={adminAccessRole === 'owner' || adminAccessRole === 'admin'}
+            canDisposeListingContent={canDisposeListingContent}
             readOnly={Boolean(previewReadError)}
             onUpdateDraft={updateDraft}
             onSave={(listingId) => void saveListing(listingId)}
@@ -1187,6 +1243,7 @@ function AdminListingsPageContent() {
             onPermanentDelete={(listingId) =>
               setPendingDeleteAction({ listingId, permanent: true })
             }
+            onDisposeListingContent={(listingId, status) => setPendingDeleteAction({ listingId, permanent: false, contentPurge: true, status })}
             onMediaRemoved={(listingId, imageIds) => {
               const withoutRemovedImages = (row: AdminListing) => row.id === listingId && imageIds.length
                 ? { ...row, images: row.images.filter(image => !imageIds.includes(image.id)) } : row;
@@ -1216,6 +1273,11 @@ function requestPermanentListingDelete(listingId: string, updatedAt?: string) {
     method: 'DELETE',
     headers: updatedAt ? { 'If-Match': `"${updatedAt}"` } : undefined,
   });
+}
+
+function requestListingContentDisposal(listingId: string, status: 'sold' | 'rejected') {
+  const mode = status === 'sold' ? 'purgeSold' : 'purgeRejected';
+  return fetch(`/api/admin/listings/${encodeURIComponent(listingId)}?${mode}=1`, { method: 'DELETE' });
 }
 
 export default function AdminListingsPage() {

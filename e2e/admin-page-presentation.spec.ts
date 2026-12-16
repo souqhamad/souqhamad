@@ -118,7 +118,7 @@ test('evidence remains readable without raw technical data and preserves action 
   await page.getByRole('button',{name:'الاحتفاظ والإتلاف',exact:true}).click();
   await expect(
     page.getByRole('button', { name: 'إتلاف الأدلة', exact: true }),
-  ).toHaveCount(0);
+  ).toBeDisabled();
   await page
     .getByLabel('سبب الإجراء', { exact: true })
     .fill('سبب إداري موثق للاختبار');
@@ -127,7 +127,7 @@ test('evidence remains readable without raw technical data and preserves action 
   ).toBeEnabled();
   await expect(
     page.getByRole('button', { name: 'إتلاف الأدلة', exact: true }),
-  ).toHaveCount(0);
+  ).toBeDisabled();
   await expect(page.getByText('مدة كل تمديد للاحتفاظ بالأدلة 30 يومًا.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'تمديد الاحتفاظ', exact: true }).click();
   await expect.poll(() => writes.length).toBe(2);
@@ -453,34 +453,18 @@ test('report notification acknowledgement is shared across administrator session
   }
 });
 
-test('listing review queue allows approval of a pending listing', async ({ page, baseURL }, testInfo) => {
+test('admin moderation page does not show a standalone pending-listing review queue', async ({ page, baseURL }) => {
   await prepare(page, baseURL!);
-  let resolved = false;
   await page.route('**/api/admin/moderation**', route => {
-    const url = new URL(route.request().url());
-    if (route.request().method() === 'PATCH' && url.pathname.endsWith(`/listings/${listing.id}`)) {
-      expect(route.request().postDataJSON()).toEqual({ action: 'approve' });
-      resolved = true;
-      return route.fulfill({ json: { status: 'published' } });
-    }
-    if (url.pathname === '/api/admin/moderation' && !url.searchParams.has('view')) return route.fulfill({ json: {
-      listings: resolved ? [] : [{ ...listing, status: 'pending' }],
+    if (route.request().method() !== 'PATCH' && new URL(route.request().url()).pathname === '/api/admin/moderation') return route.fulfill({ json: {
+      listings: [{ ...listing, status: 'pending' }],
       reports: [], userReports: [],
     } });
     return route.fallback();
   });
   await page.goto('/admin/moderation');
-  const section = page.locator('#pending-listings');
-  await expect(section).toContainText('إعلانات تحتاج مراجعة');
-  await expect(section).toContainText('بانتظار المراجعة');
-  await expect(section.getByRole('link', { name: 'عرض الإعلان', exact: true })).toHaveAttribute('href', `/admin/listings?listingId=${listing.id}`);
-  await expect(page.locator('.app-welcome')).toBeHidden();
-  await section.scrollIntoViewIfNeeded();
-  expect(await section.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath('listing-review-queue.png'), fullPage: true });
-  await section.getByRole('button', { name: 'اعتماد', exact: true }).click();
-  await expect(section).toContainText('لا توجد إعلانات بانتظار المراجعة.');
-  expect(resolved).toBe(true);
+  await expect(page.locator('#pending-listings')).toHaveCount(0);
+  await expect(page.getByText('إعلانات تنتظر المراجعة', { exact: true })).toHaveCount(0);
 });
 
 test('failed shared acknowledgement leaves the report notification available for retry', async ({
@@ -564,7 +548,7 @@ test('workspace distributions and chart controls use recorded data and navigate 
     fullPage: true,
   });
   await distribution
-    .getByRole('link', { name: 'بانتظار المراجعة', exact: true })
+    .getByRole('link', { name: 'معلّق', exact: true })
     .click();
   await expect(page.locator('select[name="listingStatusFilter"]')).toHaveValue(
     'pending',

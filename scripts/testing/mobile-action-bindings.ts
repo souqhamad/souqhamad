@@ -12,7 +12,8 @@ const anchors: Record<string, MobileOperationContract['actionEvidence']> = {
     binding(listingVideo, 'path, { play: 1 }', 'Resolve the public playback URL only when the viewer presses play.'),
     binding(listingVideo, 'action: "begin"', 'Reserve one upload using the selected file byte length.'),
     binding(listingVideo, 'action: "submit"', 'Submit the saved upload identity for server publication.'),
-    binding(listingVideo, 'action: cancel ? "cancel" : "remove"', 'Cancel an upload or remove the published clip by its identity.'),
+    binding(listingVideo, 'action: "cancel"', 'Cancel the customer\'s active upload by its identity.'),
+    binding(listingVideo, 'action: "remove"', 'Remove the published clip by its identity.'),
   ],
   'listing.publish': [
     binding('src/features/listing-editor/screen.tsx', 'checkPublication: "1"', 'The preview checks publication eligibility when the seller presses publish.'),

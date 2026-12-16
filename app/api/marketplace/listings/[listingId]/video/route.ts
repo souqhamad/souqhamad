@@ -48,7 +48,11 @@ export async function POST(request: Request, { params }: Context) {
   const { listingId } = await params;
   const body = data.data;
   return listingVideoRoute(async () => {
-    if (body.action === 'begin') return beginListingVideo(listingId, actorId, body.id, body.sizeBytes);
+    if (body.action === 'begin') {
+      const transfer = await beginListingVideo(listingId, actorId, body.id, body.sizeBytes);
+      after(async () => { await cleanupListingVideos(listingId); });
+      return transfer;
+    }
     if (body.action === 'submit') {
       const result = await submitListingVideo(listingId, actorId, body.id);
       after(async () => { await cleanupListingVideos(listingId); });

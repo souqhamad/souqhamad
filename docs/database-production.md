@@ -104,7 +104,7 @@ are independent.
 | Search state, completed requests and view receipts | Last update for search state and completed requests, creation for individual view receipts. |
 | Visitor details | After 30 days and the end of the corresponding Riyadh day. Daily totals are kept. |
 | Conversations hidden by both parties | The later hide. A new message clears both markers and cancels removal. |
-| Media and notification metadata | Completion of cleanup, or delivery job completion. Upload receipts must also be past transfer expiry for the full period. Pending video review uses the creation time. |
+| Media and notification metadata | Completion of cleanup, or delivery job completion. Upload receipts must also be past transfer expiry for the full period. Legacy pending videos are retired after the retention period and cleaned through the normal media cleanup path. |
 | On-device Hamad history | Last update, checked on read. |
 
 The deadline makes a record eligible for its existing cleanup or manual

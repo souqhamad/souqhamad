@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { cleanupHiddenConversations } from '@/agent/marketplace/conversation-retention';
+import { cleanupEmptyConversations, cleanupInactiveConversations } from '@/agent/marketplace/conversation-retention';
 import { getSaudiDay } from '@/lib/analytics/site-visits';
 import { cleanupPhoneVerification } from '@/lib/auth/phone-verification';
 import { prisma } from '@/lib/db/prisma';
@@ -49,7 +49,8 @@ export async function runScheduledCleanup(now = new Date()) {
     return phone;
   });
   await run('operational', () => prisma.$transaction(tx => cleanupOperationalRecords(now, tx)));
-  await run('conversations', async () => ({ conversations: await cleanupHiddenConversations(now) }));
+  await run('conversations', async () => ({ conversations: await cleanupInactiveConversations(now) }));
+  await run('empty_conversations', async () => ({ emptyConversations: await cleanupEmptyConversations(now) }));
   await run('listings', async () => ({ listings: await cleanupUnreferencedListings(now) }));
   return { counts, incomplete };
 }

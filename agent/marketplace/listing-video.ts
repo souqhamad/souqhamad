@@ -1,8 +1,6 @@
 import { retentionCutoff } from '@/lib/platform/retention';
 import { Prisma, type ListingVideo } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
-import { assertStaffMutationAccess } from '@/lib/auth/staff-mutation';
-import type { AuthSession } from '@/lib/auth/session';
 import { buildPublicUrl, createPresignedRequest, deleteListingObject, getMissingObjectStorageConfig, getS3ObjectStorageConfig } from './object-storage';
 import { inspectListingVideo, ListingVideoError, MAX_LISTING_VIDEO_BYTES } from './listing-video-media';
 
@@ -129,7 +127,7 @@ export async function getPublishedListingVideo(listingId: string) {
     posterUrl: buildPublicUrl(config.destination, posterKey(video)) } : null;
 }
 
-export async function getListingVideo(listingId: string, actorId?: string, play = false) {
+export async function getListingVideo(listingId: string, _actorId?: string, play = false) {
   const listing = await prisma.listing.findFirst({
     where: { id: listingId, status: 'published', seller: { deletedAt: null } },
     select: { sellerId: true, videos: { where: { status: 'approved' }, take: 1 } },
@@ -140,13 +138,6 @@ export async function getListingVideo(listingId: string, actorId?: string, play 
     if (!approved) throw new ListingVideoError('listing_video_not_found', 404);
     return { url: buildPublicUrl(storage().destination, videoKey(approved)) };
   }
-  const owner = Boolean(actorId && actorId === listing.sellerId);
-  const review = owner ? await prisma.listingVideo.findFirst({
-    where: { listingId, status: { in: ['pending', 'rejected'] },
-      ...(approved ? { createdAt: { gt: approved.createdAt } } : {}) },
-    orderBy: { createdAt: 'desc' },
-    select: { id: true, status: true },
-  }) : null;
   return {
     available: true,
     directPublication: true,
@@ -157,7 +148,6 @@ export async function getListingVideo(listingId: string, actorId?: string, play 
       width: approved.width,
       height: approved.height,
     } : null,
-    review,
   };
 }
 
@@ -167,6 +157,12 @@ export async function beginListingVideo(listingId: string, actorId: string, id: 
   const video = await prisma.$transaction(async tx => {
     await publishedListingForUpdate(tx, listingId, actorId);
     const now = new Date();
+    // Retire legacy records that used to wait in the removed manual review
+    // queue. Their private objects still go through the normal cleanup path.
+    await tx.listingVideo.updateMany({
+      where: { listingId, status: 'pending' },
+      data: { status: 'retired', cleanedAt: null },
+    });
     const previous = await tx.listingVideo.findFirst({ where: { listingId, status: 'uploading' } });
     if (previous && previous.expiresAt <= now) {
       await tx.listingVideo.update({ where: { id: previous.id }, data: { status: 'retired' } });
@@ -218,22 +214,6 @@ export async function removeListingVideo(listingId: string, actorId: string, id:
   });
 }
 
-export async function listListingVideoReviews() {
-  const videos = await prisma.listingVideo.findMany({
-    where: { status: 'pending', listing: { status: 'published' } },
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    take: 25,
-    select: { id: true, listingId: true, durationMs: true, listing: { select: { title: true } } },
-  });
-  return videos.map(({ listing, ...video }) => ({ ...video, title: listing?.title }));
-}
-
-export async function listingVideoReviewSource(id: string) {
-  const video = await prisma.listingVideo.findFirst({ where: { id, status: 'pending', listing: { status: 'published' } } });
-  if (!video) throw new ListingVideoError('listing_video_not_found', 404);
-  return readIntake(video);
-}
-
 async function publishListingVideo(
   tx: Prisma.TransactionClient, listingId: string, video: ListingVideo, bytes: Buffer,
   { poster, durationMs, width, height }: Awaited<ReturnType<typeof inspectListingVideo>>,
@@ -248,30 +228,6 @@ async function publishListingVideo(
     where: { listingId, status: 'approved' }, data: { status: 'retired', cleanedAt: null },
   });
   await tx.listingVideo.update({ where: { id: video.id }, data: { status: 'approved', durationMs, width, height } });
-}
-
-export async function reviewListingVideo(id: string, session: AuthSession, approve: boolean) {
-  const video = await prisma.listingVideo.findFirst({ where: { id, status: 'pending', listing: { status: 'published' } } });
-  if (!video?.listingId) throw new ListingVideoError('listing_video_not_found', 404);
-  const listingId = video.listingId;
-  const bytes = approve ? await readIntake(video) : null;
-  // Historical reviews retain the rules in effect when the upload was received.
-  const media = bytes ? await inspectListingVideo(bytes, Infinity) : null;
-  await prisma.$transaction(async tx => {
-    await publishedListingForUpdate(tx, listingId);
-    await assertStaffMutationAccess(tx, session, 'moderator');
-    const [current] = await tx.$queryRaw<{ id: string }[]>`
-      SELECT id FROM "ListingVideo" WHERE id = ${id}::uuid AND "status" = 'pending' FOR UPDATE`;
-    if (!current) throw new ListingVideoError('listing_video_not_found', 404);
-    if (bytes && media) {
-      const newer = await tx.listingVideo.count({ where: { listingId, status: 'approved', createdAt: { gt: video.createdAt } } });
-      if (newer) throw new ListingVideoError('listing_video_superseded', 409);
-      await publishListingVideo(tx, listingId, video, bytes, media);
-    } else {
-      await tx.listingVideo.update({ where: { id }, data: { status: 'rejected' } });
-    }
-  }, { timeout: 12_000 });
-  return listingId;
 }
 
 export async function cleanupListingVideos(listingId?: string, onCleanupFailure?: () => void) {
@@ -289,7 +245,9 @@ export async function cleanupListingVideos(listingId?: string, onCleanupFailure?
   });
   await prisma.listingVideo.updateMany({
     where: { ...byListing, listing: { seller: { archiveUntil: null } }, status: 'pending', createdAt: { lte: retentionCutoff(now) } },
-    data: { status: 'rejected' },
+    // Legacy review-queue videos are retired after their retention period;
+    // aging out is not an administrative rejection decision.
+    data: { status: 'retired', cleanedAt: null },
   });
   const videos = await prisma.listingVideo.findMany({
     where: { ...byListing, cleanedAt: null, status: { in: ['approved', 'rejected', 'retired'] } },

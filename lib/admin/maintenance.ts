@@ -42,14 +42,15 @@ function source(scope: MaintenanceScope, asOf: Date): Prisma.Sql {
     CASE WHEN EXISTS(SELECT 1 FROM "EvidenceCase" e WHERE e."listingId"=l.id AND e.status<>'disposed') THEN 'evidence'
       WHEN EXISTS(SELECT 1 FROM "Commission" c WHERE c."listingId"=l.id) THEN 'commission'
       WHEN EXISTS(SELECT 1 FROM "User" u WHERE u.id=l."sellerId" AND u."archiveUntil">${utcTimestamp(asOf)}) THEN 'account_archive'
-      WHEN l."updatedAt">${cutoff} THEN 'retention'
+      WHEN COALESCE(l."conversationEndedAt", l."updatedAt")>${cutoff} THEN 'retention'
       WHEN EXISTS(SELECT 1 FROM "Report" r WHERE r."listingId"=l.id AND r.status='open') THEN 'open_report'
       WHEN EXISTS(SELECT 1 FROM "Report" r WHERE r."listingId"=l.id AND r.status IN ('reviewed','dismissed') AND r."updatedAt">${cutoff}) THEN 'report_retention'
       WHEN EXISTS(SELECT 1 FROM "UserReport" ur JOIN "Conversation" uc ON uc.id=ur."conversationId" WHERE uc."listingId"=l.id AND ur.status='open') THEN 'open_user_report'
       WHEN EXISTS(SELECT 1 FROM "UserReport" ur JOIN "Conversation" uc ON uc.id=ur."conversationId" WHERE uc."listingId"=l.id AND ur.status IN ('reviewed','dismissed') AND ur."updatedAt">${cutoff}) THEN 'report_retention'
-      WHEN EXISTS(SELECT 1 FROM "Conversation" c WHERE c."listingId"=l.id AND c.status='open') THEN 'active_conversation'
-      WHEN EXISTS(SELECT 1 FROM "Conversation" c JOIN "ConversationMessage" m ON m."conversationId"=c.id
-        WHERE c."listingId"=l.id AND m."createdAt">${cutoff}) THEN 'conversation_retention'
+      WHEN EXISTS(SELECT 1 FROM "Conversation" c JOIN "UserBlock" b ON b.reason='admin_moderation'
+        AND (b."conversationId" IS NULL OR b."conversationId"=c.id) AND
+        ((b."blockerId"=c."buyerId" AND b."blockedId"=c."sellerId") OR
+         (b."blockerId"=c."sellerId" AND b."blockedId"=c."buyerId")) WHERE c."listingId"=l.id) THEN 'active_conversation'
       WHEN EXISTS(SELECT 1 FROM "ListingImageUpload" u WHERE u."listingId"=l.id AND u.status IN ('pending','processing')) THEN 'upload_in_progress'
       WHEN (SELECT count(*) FROM (SELECT m.id FROM "ConversationMessage" m JOIN "Conversation" c ON c.id=m."conversationId" WHERE c."listingId"=l.id LIMIT 501) bounded)>500 THEN 'related_rows_limit'
       ELSE NULL END AS blocked, ARRAY['listing:' || l.id, 'user:' || l."sellerId"] AS "entityKeys"
@@ -63,8 +64,6 @@ export async function permanentListingBlocker(tx: Prisma.TransactionClient, list
   if (!candidate.blocked) return null;
   const reasons: Record<string, string> = {
     commission: 'للإعلان سجل عمولة يجب الاحتفاظ به.',
-    conversation_retention: 'لم تنتهِ مدة الاحتفاظ بالمحادثة المرتبطة.',
-    active_conversation: 'توجد محادثة مفتوحة مرتبطة بالإعلان.',
     retention: 'لم تنتهِ مدة الاحتفاظ بالإعلان المحذوف.',
     evidence: 'الإعلان مرتبط بأدلة محفوظة.',
     report_retention: 'لم تنتهِ مدة الاحتفاظ ببلاغ مرتبط بالإعلان.',
@@ -144,25 +143,27 @@ async function purgeDeletedListings(tx: Prisma.TransactionClient, ids: string[])
   return { listings: count, imagesQueuedForStorageCleanup: images.length };
 }
 
-// The hourly job must not cascade into other features. Even a settled fee,
-// closed report or one remaining thread keeps its parent listing intact.
+// The end-state retention clock also covers conversations: deleted ads cannot
+// receive new messages, so after 30 days their unreported threads are eligible
+// for cascade cleanup. Reports, evidence, restrictions and finance still hold.
 function unreferencedListings(now: Date, id?: string) {
   return Prisma.sql`SELECT l.id AS "listingId", l."sellerId" FROM "Listing" l
     JOIN "User" u ON u.id = l."sellerId"
-    WHERE l.status='deleted' AND l."updatedAt" <= ${utcTimestamp(retentionCutoff(now))}
+    WHERE l.status='deleted' AND COALESCE(l."conversationEndedAt", l."updatedAt") <= ${utcTimestamp(retentionCutoff(now))}
       ${id ? Prisma.sql`AND l.id=${id}` : Prisma.empty}
       AND (u."archiveUntil" IS NULL OR u."archiveUntil" <= ${utcTimestamp(now)})
       AND u."closedBy" IS DISTINCT FROM 'admin'
-      AND NOT EXISTS (SELECT 1 FROM "EvidenceCase" e WHERE e."listingId"=l.id AND e.status<>'disposed')
+      AND NOT EXISTS (SELECT 1 FROM "EvidenceCase" e WHERE e.status<>'disposed' AND
+        (e."listingId"=l.id OR e."conversationIds" && ARRAY(SELECT c.id FROM "Conversation" c WHERE c."listingId"=l.id)))
       AND NOT EXISTS (SELECT 1 FROM "Report" r WHERE r."listingId"=l.id)
-      AND NOT EXISTS (SELECT 1 FROM "Conversation" c WHERE c."listingId"=l.id)
+      AND NOT EXISTS (SELECT 1 FROM "UserReport" r JOIN "Conversation" c ON c.id=r."conversationId" WHERE c."listingId"=l.id)
+      AND NOT EXISTS (SELECT 1 FROM "Conversation" c JOIN "UserBlock" b ON b.reason='admin_moderation'
+        AND (b."conversationId" IS NULL OR b."conversationId"=c.id) AND
+        ((b."blockerId"=c."buyerId" AND b."blockedId"=c."sellerId") OR
+         (b."blockerId"=c."sellerId" AND b."blockedId"=c."buyerId")) WHERE c."listingId"=l.id)
       AND NOT EXISTS (SELECT 1 FROM "Commission" c WHERE c."listingId"=l.id)
-      AND NOT EXISTS (SELECT 1 FROM "Favorite" f WHERE f."listingId"=l.id)
-      AND NOT EXISTS (SELECT 1 FROM "SimilarListingFollow" f WHERE f."listingId"=l.id)
-      AND NOT EXISTS (SELECT 1 FROM "FollowNotification" n WHERE n."listingId"=l.id)
-      AND NOT EXISTS (SELECT 1 FROM "ListingVideo" v WHERE v."listingId"=l.id)
       AND NOT EXISTS (SELECT 1 FROM "ListingImageUpload" i WHERE i."listingId"=l.id AND i.status IN ('pending','processing'))
-    ORDER BY l."updatedAt", l.id LIMIT 10`;
+    ORDER BY COALESCE(l."conversationEndedAt", l."updatedAt"), l.id LIMIT 10`;
 }
 
 export async function cleanupUnreferencedListings(now = new Date(), db = prisma) {

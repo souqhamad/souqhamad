@@ -49,11 +49,12 @@ test('literal FOREACH trigger declarations include every evidence lock and guard
   for (const trigger of [
     'ListingVideo.evidence_00_lock', 'EvidenceCase.evidence_shared_guard', 'ConversationMessage.conversation_restore',
   ]) assert.ok(triggers.has(trigger), 'Missing report lifecycle trigger ' + trigger);
+  assert.ok(triggers.has('Listing.listing_conversation_end_time'));
   for (const trigger of [
     'ListingVideo.evidence_new_video', 'EvidenceCase.evidence_initial_video',
     'ListingImage.evidence_images_updated', 'ListingImage.evidence_insert', 'ConversationMessage.evidence_insert',
   ]) assert.equal(triggers.has(trigger), false, 'Unexpected ongoing capture trigger ' + trigger);
-  assert.equal(triggers.size, 33);
+  assert.equal(triggers.size, 34);
 });
 
 test('dynamic literal trigger operations preserve later drops and migrations', () => {

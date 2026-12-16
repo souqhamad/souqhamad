@@ -29,7 +29,7 @@ const WorkspaceCalendar = dynamic(() => import('./workspace-calendar'), {
 
 const listingLabels: Record<string, string> = {
   draft: 'مسودات',
-  pending: 'بانتظار المراجعة',
+  pending: 'معلّق',
   published: 'منشورة',
   paused: 'متوقفة',
   sold: 'مباعة',
@@ -102,8 +102,6 @@ export function WorkspaceDashboard({ appUsage, cleanup, overviewLoading = false,
     void load();
     return () => controller.abort();
   }, [month, revision]);
-  const pending =
-    data?.listings.find((row) => row.status === 'pending')?.count ?? 0;
   const incomplete =
     data?.evidence
       .filter((row) => row.status !== 'complete')
@@ -196,14 +194,7 @@ export function WorkspaceDashboard({ appUsage, cleanup, overviewLoading = false,
               <Bell className="size-4" />
               يحتاج متابعة الآن
             </h2>
-            <div className="admin-panel-body grid gap-3 text-sm sm:grid-cols-3">
-              <Link
-                href="/admin/moderation#pending-listings"
-                className="flex flex-wrap justify-between gap-2"
-              >
-                <span>إعلانات تنتظر المراجعة</span>
-                <strong>{number(pending)}</strong>
-              </Link>
+            <div className="admin-panel-body grid gap-3 text-sm sm:grid-cols-2">
               <Link
                 href="/admin/moderation"
                 className="flex flex-wrap justify-between gap-2"

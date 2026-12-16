@@ -911,6 +911,8 @@ export function listUserConversations(userId: string) {
     .filter(
       (conversation) =>
         (conversation.buyerId === userId || conversation.sellerId === userId) &&
+        (conversation.buyerId === userId || conversation.messages.some(message =>
+          message.status === 'sent' && message.type !== 'conversation_hidden')) &&
         !isConversationHiddenForUser(conversation, userId),
     )
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
@@ -1145,6 +1147,10 @@ export function getConversationBlockStatus(
     return null;
   }
 
+  return pairBlockStatus(userId, otherUserId);
+}
+
+function pairBlockStatus(userId: string, otherUserId: string): ConversationBlockStatus {
   const blocks = [...userBlocks.values()];
   const ownBlock = blocks.find(candidate => candidate.blockerId === userId && candidate.blockedId === otherUserId);
   const otherBlock = blocks.find(candidate => candidate.blockerId === otherUserId && candidate.blockedId === userId);
@@ -1380,21 +1386,15 @@ export function getListingFavoriteState(listingId: string, userId: string) {
   };
 }
 
-export function createConversationForListing(listingId: string, buyerId: string) {
+export function findConversationForListing(listingId: string, buyerId: string) {
   const listing = getListing(listingId);
 
   if (!listing || listing.status !== 'published') {
-    return {
-      status: 'not_found' as const,
-      conversation: null,
-    };
+    return { status: 'not_found' as const, conversation: null };
   }
 
   if (listing.sellerId === buyerId) {
-    return {
-      status: 'self_contact_blocked' as const,
-      conversation: null,
-    };
+    return { status: 'self_contact_blocked' as const, conversation: null };
   }
 
   const existing = [...conversations.values()].find(
@@ -1404,16 +1404,57 @@ export function createConversationForListing(listingId: string, buyerId: string)
       conversation.buyerId === buyerId,
   );
 
-  if (existing) {
-    return {
-      status: 'existing' as const,
-      conversation: {
-        ...existing,
-        messages: normalizeConversationMessages(existing.messages),
-      },
-    };
+  if (!existing) {
+    return { status: 'none' as const, conversation: null, listing: { id: listing.id, title: listing.title, status: listing.status, sellerId: listing.sellerId } };
   }
 
+  return {
+    status: 'existing' as const,
+    conversation: { id: existing.id },
+  };
+}
+
+// Keep the local store synchronous through validation and the first persistence.
+// An unsuccessful attempt cannot leave an empty conversation or an increment.
+export function startConversationForListing(
+  listingId: string, buyerId: string,
+  input: { kind: 'message'; body: string } | { kind: 'contact_share' },
+  phone: string | null | undefined, operationId: (id: string) => string | undefined,
+) {
+  const lookup = findConversationForListing(listingId, buyerId);
+  if (lookup.status === 'not_found' || lookup.status === 'self_contact_blocked') return { ...lookup, message: null };
+  const listing = getListing(listingId)!;
+  const send = (id: string) => input.kind === 'message'
+    ? addConversationMessage(id, buyerId, input.body, operationId(id))
+    : shareSellerContact(id, buyerId, phone, operationId(id));
+  if (lookup.status === 'existing') return send(lookup.conversation.id);
+  const blockStatus = pairBlockStatus(buyerId, listing.sellerId);
+  if (blockStatus.blocked) return { status: 'conversation_blocked' as const, conversation: null, message: null, blockStatus };
+  if (input.kind === 'contact_share' && !phone) return { status: 'missing_phone' as const, conversation: null, message: null };
+  if (input.kind === 'message') {
+    const safety = evaluateConversationMessageSafety(input.body.trim());
+    if (!input.body.trim() || input.body.trim().length > 1000 || safety.decision !== 'allow')
+      return { status: 'message_blocked' as const, message: null, conversation: null, reasons: safety.reasons };
+  }
+  const created = createConversationForListing(listingId, buyerId, false);
+  if (!created.conversation) return { ...created, message: null };
+  const delivery = send(created.conversation.id);
+  if (!delivery.message) {
+    conversations.delete(created.conversation.id);
+    listing.messageCount--;
+    return { ...delivery, conversation: null };
+  }
+  return { ...delivery, status: 'created' as const };
+}
+
+export function createConversationForListing(listingId: string, buyerId: string, persist = true) {
+  const lookup = findConversationForListing(listingId, buyerId);
+  if (lookup.status === 'not_found' || lookup.status === 'self_contact_blocked') return lookup;
+  if (lookup.status === 'existing') {
+    const existing = conversations.get(lookup.conversation.id)!;
+    return { status: 'existing' as const, conversation: { ...existing, messages: normalizeConversationMessages(existing.messages) } };
+  }
+  const listing = getListing(listingId)!;
   const timestamp = nowIso();
   const conversation: Conversation = {
     id: randomUUID(),
@@ -1430,7 +1471,7 @@ export function createConversationForListing(listingId: string, buyerId: string)
   listing.messageCount += 1;
   listing.updatedAt = timestamp;
   listings.set(listing.id, listing);
-  persistStore();
+  if (persist) persistStore();
 
   return {
     status: 'created' as const,
@@ -1471,6 +1512,8 @@ export function addConversationMessage(
     };
   }
 
+  const listingStatus = listings.get(conversation.listingId)?.status;
+  if (listingStatus !== 'published') return { status: 'listing_unavailable' as const, listingStatus, conversation, message: null };
   const blockStatus = getConversationBlockStatus(conversationId, senderId);
 
   if (blockStatus?.blocked) {
@@ -1523,6 +1566,7 @@ export function shareSellerContact(
   conversationId: string,
   userId: string,
   phoneNumber?: string | null,
+  messageId?: string,
 ) {
   seedListings();
   const conversation = conversations.get(conversationId);
@@ -1551,6 +1595,8 @@ export function shareSellerContact(
     };
   }
 
+  const listingStatus = listings.get(conversation.listingId)?.status;
+  if (listingStatus !== 'published') return { status: 'listing_unavailable' as const, listingStatus, conversation, message: null };
   const blockStatus = getConversationBlockStatus(conversationId, userId);
 
   if (blockStatus?.blocked) {
@@ -1570,9 +1616,11 @@ export function shareSellerContact(
     };
   }
 
+  const existing = messageId && conversation.messages?.find(m => m.id === messageId && m.senderId === userId);
+  if (existing) return { status: 'shared' as const, message: existing, conversation, replayed: true as const };
   const timestamp = nowIso();
   const message: ConversationMessage = {
-    id: randomUUID(),
+    id: messageId ?? randomUUID(),
     conversationId,
     senderId: userId,
     body: 'official_contact_share',
@@ -1782,15 +1830,19 @@ export function setUserReportModerationStatus(
 
     const existingBlock = [...userBlocks.values()].find(block =>
       block.blockerId === report.reporterId && block.blockedId === report.targetUserId);
-    const block: UserBlockRecord = {
-      id: existingBlock?.id ?? randomUUID(),
-      blockerId: report.reporterId,
-      blockedId: report.targetUserId,
-      conversationId: report.conversationId,
-      reason: 'admin_moderation',
-      createdAt: existingBlock?.createdAt ?? nowIso(),
-    };
-    userBlocks.set(block.id, block);
+    // Keep a customer block or an independent moderation block for a
+    // different thread; the reported conversation is already closed above.
+    if (!existingBlock) {
+      const block: UserBlockRecord = {
+        id: randomUUID(),
+        blockerId: report.reporterId,
+        blockedId: report.targetUserId,
+        conversationId: report.conversationId,
+        reason: 'admin_moderation',
+        createdAt: nowIso(),
+      };
+      userBlocks.set(block.id, block);
+    }
   }
 
   persistStore();
@@ -1827,7 +1879,7 @@ export function setListingModerationStatus(
 export function setReportModerationStatus(
   reportId: string,
   status: Extract<ReportRecord['status'], 'reviewed' | 'dismissed'>,
-  listingStatus?: 'rejected' | 'deleted',
+  listingStatus?: 'rejected',
 ) {
   seedListings();
   const report = reports.get(reportId);
@@ -1872,7 +1924,7 @@ export function listSellerCommissions(sellerId: string) {
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
     .map((commission) => ({
       ...commission,
-      listing: listings.get(commission.listingId) ?? null,
+      listing: commission.listingId ? listings.get(commission.listingId) ?? null : null,
     }));
 }
 
@@ -1883,7 +1935,7 @@ export function listAdminCommissions() {
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
     .map((commission) => ({
       ...commission,
-      listing: listings.get(commission.listingId) ?? null,
+      listing: commission.listingId ? listings.get(commission.listingId) ?? null : null,
     }));
 }
 

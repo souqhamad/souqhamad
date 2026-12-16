@@ -239,13 +239,18 @@ test('focused report navigation excludes the listing review queue and preserves 
       id: { in: [] },
     });
     assert.deepEqual((calls[1] as { where: unknown }).where, {
-      id: 'conversation-report',
+      AND: [
+        { id: 'conversation-report' },
+        { OR: [
+          { conversationId: { not: null } },
+          { reason: { in: ['conversation_report', 'conversation_block'] } },
+        ] },
+      ],
     });
     calls.length = 0;
     mockDatabaseMethod(t,prisma.report,'groupBy',async(args:unknown)=>{ calls.push(args); return []; });
     await listModerationQueuePage();
-    assert.equal(reviewQueries.length, 1);
-    assert.deepEqual((reviewQueries[0] as { where: unknown }).where, { status: 'pending' });
+    assert.equal(reviewQueries.length, 0);
     assert.ok(calls.some(call=>(call as {by?:string[]}).by?.includes('listingId')));
     assert.ok(calls.some(call=>!('where' in (call as object))));
   } finally {

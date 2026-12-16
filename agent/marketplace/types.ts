@@ -169,7 +169,7 @@ export type CommissionStatus =
 
 export type CommissionRecord = {
   id: string;
-  listingId: string;
+  listingId: string | null;
   sellerId: string;
   productValue: number | null;
   commissionRatePercent: 1;

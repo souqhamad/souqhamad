@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { cleanupHiddenConversations } from '@/agent/marketplace/conversation-retention';
+import { cleanupEmptyConversations, cleanupHiddenConversations, cleanupEndedListingConversations } from '@/agent/marketplace/conversation-retention';
 import { cleanupUnreferencedListings, permanentListingBlocker } from '@/lib/admin/maintenance';
 import { cleanupOperationalRecords } from '@/lib/admin/scheduled-cleanup';
 import { retentionCutoff } from '@/lib/platform/retention';
@@ -17,7 +17,7 @@ import { acknowledgeReportNotification, listReportNotifications } from '@/lib/ad
 import { processImageObjectCleanup } from '@/agent/marketplace/image-object-cleanup';
 import { mergeAppleAuthorization } from '@/lib/auth/apple-authorization';
 import { phoneDigest } from '@/lib/auth/phone-verification';
-import { listModerationQueuePage, setReportModerationStatus, reportListing, reportConversationUser } from '@/agent/marketplace/repository';
+import { listModerationQueuePage, listUserConversationsPage, setReportModerationStatus, setUserReportModerationStatus, reportListing, reportConversationUser } from '@/agent/marketplace/repository';
 import { sectionKeys } from '@/lib/admin/evidence-print';
 
 const enabled = process.env.SMARTSTORE_DB_INTEGRATION === '1' && Boolean(process.env.DATABASE_URL);
@@ -710,6 +710,74 @@ test('individual disposal requires the configured owner and confirmation and ref
   }
 });
 
+test('an appointed admin may dispose a conversation report and lift its admin restriction, unlike a moderator', { skip: !enabled }, async () => {
+  const f = await fixture();
+  const previousStore = process.env.SMARTSTORE_MARKETPLACE_STORE;
+  const previousOwners = process.env.SMARTSTORE_ADMIN_EMAILS;
+  process.env.SMARTSTORE_MARKETPLACE_STORE = 'database';
+  process.env.SMARTSTORE_ADMIN_EMAILS = 'configured-owner@example.test';
+  const session = { user: { id: f.other.id, email: f.other.email }, issuedAt: Date.now(), expiresAt: Date.now() + 60_000 };
+  const action = { action: 'evidence_dispose', reason: 'Synthetic test disposal', confirmation: 'إتلاف الأدلة', liftRestriction: true };
+  try {
+    await prisma.user.update({ where: { id: f.other.id }, data: { role: 'moderator' } });
+    const report = await prisma.userReport.create({ data: { reporterId: f.buyer.id, targetUserId: f.seller.id, conversationId: f.conversation.id, reason: 'conversation_report' } });
+    const c = await prisma.evidenceCase.findUniqueOrThrow({ where: { sourceType_sourceId: { sourceType: 'UserReport', sourceId: report.id } } });
+    await setUserReportModerationStatus(report.id, 'restrict', f.other.id);
+    assert.equal((await prisma.conversation.findUniqueOrThrow({ where: { id: f.conversation.id } })).status, 'closed');
+    assert.equal(await prisma.userBlock.count({ where: { blockerId: f.buyer.id, blockedId: f.seller.id, conversationId: f.conversation.id, reason: 'admin_moderation' } }), 1);
+    await prisma.evidenceCase.update({ where: { id: c.id }, data: { status: 'closed', closedAt: new Date(Date.now() - 31 * 86_400_000), retainUntil: new Date(Date.now() - 1) } });
+    assert.equal((await actOnCaseEvidence('UserReport', report.id, session, action))?.status, 403);
+    await prisma.user.update({ where: { id: f.other.id }, data: { role: 'admin' } });
+    assert.equal((await actOnCaseEvidence('UserReport', report.id, session, action))?.status, 200);
+    const disposed = await prisma.evidenceCase.findUniqueOrThrow({ where: { id: c.id } });
+    assert.equal(disposed.status, 'disposed');
+    assert.equal(await prisma.userBlock.count({ where: { blockerId: f.buyer.id, blockedId: f.seller.id, reason: 'admin_moderation' } }), 0);
+    assert.equal((await prisma.conversation.findUniqueOrThrow({ where: { id: f.conversation.id } })).status, 'open');
+    const events = await prisma.evidenceEvent.findMany({ where: { caseId: c.id, action: 'case.disposed' } });
+    assert.equal((events[0]?.payload as { liftedRestriction?: boolean })?.liftedRestriction, true);
+    assert.equal((events[0]?.payload as { reopenedConversation?: boolean })?.reopenedConversation, true);
+  } finally {
+    await prisma.userBlock.deleteMany({ where: { OR: [{ blockerId: f.buyer.id, blockedId: f.seller.id }, { blockerId: f.seller.id, blockedId: f.buyer.id }] } });
+    await cleanup(f);
+    if (previousStore === undefined) delete process.env.SMARTSTORE_MARKETPLACE_STORE; else process.env.SMARTSTORE_MARKETPLACE_STORE = previousStore;
+    if (previousOwners === undefined) delete process.env.SMARTSTORE_ADMIN_EMAILS; else process.env.SMARTSTORE_ADMIN_EMAILS = previousOwners;
+  }
+});
+
+test('disposing a conversation report preserves a pre-existing personal block and unrelated conversation state', { skip: !enabled }, async () => {
+  const f = await fixture();
+  const previousStore = process.env.SMARTSTORE_MARKETPLACE_STORE;
+  const previousOwners = process.env.SMARTSTORE_ADMIN_EMAILS;
+  process.env.SMARTSTORE_MARKETPLACE_STORE = 'database';
+  process.env.SMARTSTORE_ADMIN_EMAILS = 'configured-owner@example.test';
+  const session = { user: { id: f.other.id, email: f.other.email }, issuedAt: Date.now(), expiresAt: Date.now() + 60_000 };
+  try {
+    await prisma.user.update({ where: { id: f.other.id }, data: { role: 'admin' } });
+    const report = await prisma.userReport.create({ data: { reporterId: f.buyer.id, targetUserId: f.seller.id, conversationId: f.conversation.id, reason: 'conversation_report' } });
+    const c = await prisma.evidenceCase.findUniqueOrThrow({ where: { sourceType_sourceId: { sourceType: 'UserReport', sourceId: report.id } } });
+    const personal = await prisma.userBlock.create({ data: { blockerId: f.buyer.id, blockedId: f.seller.id, conversationId: f.conversation.id, reason: 'customer_block' } });
+    await setUserReportModerationStatus(report.id, 'restrict', f.other.id);
+    const afterModeration = await prisma.userBlock.findUniqueOrThrow({ where: { blockerId_blockedId: { blockerId: f.buyer.id, blockedId: f.seller.id } } });
+    assert.equal(afterModeration.id, personal.id);
+    assert.equal(afterModeration.reason, 'customer_block');
+    await prisma.evidenceCase.update({ where: { id: c.id }, data: { status: 'closed', closedAt: new Date(Date.now() - 31 * 86_400_000), retainUntil: new Date(Date.now() - 1) } });
+    const result = await actOnCaseEvidence('UserReport', report.id, session, { action: 'evidence_dispose', reason: 'Dispose test evidence', confirmation: 'إتلاف الأدلة', liftRestriction: true });
+    assert.equal(result?.status, 200);
+    const afterDisposal = await prisma.userBlock.findUniqueOrThrow({ where: { id: personal.id } });
+    assert.equal(afterDisposal.reason, 'customer_block');
+    assert.equal(afterDisposal.conversationId, f.conversation.id);
+    assert.equal((await prisma.conversation.findUniqueOrThrow({ where: { id: f.conversation.id } })).status, 'open');
+    const decision = await prisma.userReport.findUniqueOrThrow({ where: { id: report.id } });
+    assert.equal(decision.resolution, 'restrict');
+    assert.equal(decision.status, 'reviewed');
+  } finally {
+    await prisma.userBlock.deleteMany({ where: { OR: [{ blockerId: f.buyer.id, blockedId: f.seller.id }, { blockerId: f.seller.id, blockedId: f.buyer.id }] } });
+    await cleanup(f);
+    if (previousStore === undefined) delete process.env.SMARTSTORE_MARKETPLACE_STORE; else process.env.SMARTSTORE_MARKETPLACE_STORE = previousStore;
+    if (previousOwners === undefined) delete process.env.SMARTSTORE_ADMIN_EMAILS; else process.env.SMARTSTORE_ADMIN_EMAILS = previousOwners;
+  }
+});
+
 test('database report commit serializes a concurrent image deletion without losing its source', { skip: !enabled }, async () => {
   const f = await fixture();
   try {
@@ -792,7 +860,7 @@ test('scheduled cleanup ages operational rows without touching daily totals, act
 
 test('automatic listing cleanup cannot cascade into chats, favorites or fees and rechecks before deletion', { skip: !enabled }, async () => {
   const f = await fixture();
-  const now = new Date();
+  let now = new Date();
   const cutoff = retentionCutoff(now);
   const imageId = randomUUID();
   const listingId = f.listing.id;
@@ -807,7 +875,8 @@ test('automatic listing cleanup cannot cascade into chats, favorites or fees and
   const clean = () => cleanupUnreferencedListings(now, scoped);
   const update = (updatedAt: Date) => prisma.listing.update({ where: { id: listingId }, data: { status: 'deleted', updatedAt } });
   try {
-    await update(cutoff);
+    const ended = await update(cutoff);
+    assert.ok(ended.conversationEndedAt);
     assert.equal(await clean(), 0);
     assert.equal(await prisma.conversation.count({ where: { listingId } }), 2);
     await prisma.conversation.deleteMany({ where: { listingId } });
@@ -827,8 +896,10 @@ test('automatic listing cleanup cannot cascade into chats, favorites or fees and
     assert.equal(await clean(), 0);
     afterScan = undefined;
     await update(cutoff);
+    const expiredAt = (await prisma.listing.findUniqueOrThrow({ where: { id: listingId } })).conversationEndedAt!;
     await prisma.listingImage.create({ data: { id: imageId, listingId, qualityScore: 80, status: 'approved',
       originalUrl: 'test-original', displayUrl: 'test-display', thumbnailUrl: 'test-thumbnail' } });
+    now = new Date(expiredAt.getTime() + 31 * 86_400_000);
     assert.equal((await Promise.all([clean(), clean()])).reduce((a, b) => a + b), 1);
     assert.equal(await prisma.listing.findUnique({ where: { id: listingId } }), null);
     assert.equal((await prisma.imageObjectCleanup.findUniqueOrThrow({ where: { imageId } })).preserveForRecovery, true);
@@ -855,6 +926,89 @@ test('retention preserves a closed report, its case and the deleted listing', { 
     assert.equal(await cleanupUnreferencedListings(now, scoped), 0);
     assert.ok(await prisma.report.findUnique({ where: { id: report.id } }));
     assert.equal(await prisma.evidenceCase.count({ where: { listingId, sourceId: report.id } }), 1);
+  } finally { await cleanup(f); }
+});
+
+test('terminal listing cleanup waits for 30 days, honors republication, fees, restrictions and only the reported chat', {skip: !enabled}, async () => {
+  const f = await fixture();
+  const ids = [f.unrelated.id, f.conversation.id];
+  const scoped = Object.create(prisma);
+  let republish = false;
+  const setStatus = (status: 'sold'|'rejected'|'deleted'|'published'|'paused') =>
+    prisma.listing.update({ where: { id: f.listing.id }, data: { status } });
+  Object.defineProperty(scoped, '$queryRaw', { value: async (sql: Parameters<typeof prisma.$queryRaw>[0]) => {
+    const rows = await prisma.$queryRaw<Array<{ id: string }>>(sql);
+    if (republish && rows.some(r => ids.includes(r.id))) await setStatus('published');
+    return rows.filter(r => ids.includes(r.id));
+  } });
+  Object.defineProperty(scoped, '$transaction', { value: prisma.$transaction.bind(prisma) });
+  const day = 86_400_000;
+  const clean = (time: number) => cleanupEndedListingConversations(new Date(time), scoped);
+  try {
+    assert.equal(await clean(Date.now() + 90 * day), 0);
+    await setStatus('paused');
+    assert.equal(await clean(Date.now() + 90 * day), 0);
+    for (const status of ['rejected','deleted','sold'] as const) {
+      const ended = (await setStatus(status)).conversationEndedAt!;
+      assert.ok(ended);
+      const deadline = ended.getTime() + 30 * day;
+      assert.equal(await clean(deadline - 1), 0);
+      const edited = await prisma.listing.update({where:{id:f.listing.id},data:{title:'Updated title'}});
+      assert.deepEqual(edited.conversationEndedAt, ended);
+      republish = true;
+      assert.equal(await clean(deadline), 0);
+      republish = false;
+      assert.equal((await prisma.listing.findUniqueOrThrow({where:{id:f.listing.id}})).conversationEndedAt, null);
+    }
+    await prisma.userReport.create({data:{conversationId:f.conversation.id, reporterId:f.seller.id, targetUserId:f.buyer.id, reason:'conversation_report'}});
+    const ended = await setStatus('sold');
+    const due = ended.conversationEndedAt!.getTime() + 30 * day;
+    const fee = await prisma.commission.create({data:{listingId:f.listing.id,sellerId:f.seller.id}});
+    assert.equal(await clean(due),0);
+    await prisma.commission.update({where:{id:fee.id},data:{status:'paid'}});
+    const block = await prisma.userBlock.create({data:{blockerId:f.other.id,blockedId:f.seller.id,reason:'admin_moderation',conversationId:f.unrelated.id}});
+    assert.equal(await clean(due),0);
+    await prisma.userBlock.delete({where:{id:block.id}});
+    assert.equal(await clean(due),1);
+    assert.equal(await prisma.conversation.findUnique({where:{id:f.unrelated.id}}),null);
+    assert.equal(await prisma.conversationMessage.count({where:{conversationId:f.conversation.id}}),65);
+    assert.equal(await clean(due + day),0);
+  } finally { await cleanup(f); }
+});
+
+test('old empty conversations stay hidden from the seller and clean after 30 days unless that exact chat is reported or restricted', { skip: !enabled }, async () => {
+  const f = await fixture();
+  const day = 86_400_000;
+  const createdAt = new Date(Date.now() - 40 * day);
+  const scoped = Object.create(prisma);
+  Object.defineProperty(scoped, '$queryRaw', { value: async (sql: Parameters<typeof prisma.$queryRaw>[0]) =>
+    (await prisma.$queryRaw<Array<{ listingId: string }>>(sql)).filter(row => row.listingId === f.listing.id) });
+  Object.defineProperty(scoped, '$transaction', { value: prisma.$transaction.bind(prisma) });
+  const clean = (when: Date) => cleanupEmptyConversations(when, scoped);
+  try {
+    await prisma.conversationMessage.deleteMany({ where: { conversationId: { in: [f.conversation.id, f.unrelated.id] } } });
+    await prisma.conversation.updateMany({ where: { id: { in: [f.conversation.id, f.unrelated.id] } }, data: { createdAt, updatedAt: createdAt } });
+    await prisma.listing.update({ where: { id: f.listing.id }, data: { messageCount: 2 } });
+    const listingReport = await prisma.report.create({ data: { listingId: f.listing.id, reporterId: f.other.id, reason: 'fraud' } });
+    const chatReport = await prisma.userReport.create({ data: { conversationId: f.conversation.id, reporterId: f.buyer.id,
+      targetUserId: f.seller.id, reason: 'conversation_report', status: 'dismissed' } });
+
+    const sellerThreads = (await listUserConversationsPage(f.seller.id)).items;
+    assert.ok(!sellerThreads.some(row => row.id === f.conversation.id || row.id === f.unrelated.id));
+    assert.equal((await listUserConversationsPage(f.buyer.id)).items.find(row => row.id === f.conversation.id)?.id, f.conversation.id);
+    assert.equal(await clean(new Date(createdAt.getTime() + 30 * day - 1)), 0);
+
+    const exactRestriction = await prisma.userBlock.create({ data: { blockerId: f.seller.id, blockedId: f.other.id,
+      reason: 'admin_moderation', conversationId: f.unrelated.id } });
+    assert.equal(await clean(new Date(createdAt.getTime() + 30 * day)), 0);
+    await prisma.userBlock.delete({ where: { id: exactRestriction.id } });
+    assert.equal(await clean(new Date(createdAt.getTime() + 30 * day)), 1);
+    assert.equal(await prisma.conversation.findUnique({ where: { id: f.unrelated.id } }), null);
+    assert.equal((await prisma.listing.findUniqueOrThrow({ where: { id: f.listing.id } })).messageCount, 1,
+      'remove the old empty thread from the listing conversation count');
+    assert.ok(await prisma.conversation.findUnique({ where: { id: f.conversation.id } }), 'the reported chat remains intact');
+    assert.ok(await prisma.report.findUnique({ where: { id: listingReport.id } }), 'an ad report does not attach or preserve unrelated chat history');
+    assert.ok(await prisma.userReport.findUnique({ where: { id: chatReport.id } }));
   } finally { await cleanup(f); }
 });
 
@@ -885,6 +1039,9 @@ test('new messages restore hidden threads, and both hides must age before unprot
     await hide(f.seller.id, 10);
     assert.equal(await clean(39), 0);
     assert.equal(await clean(40, -1), 0);
+    assert.equal(await clean(40), 0, 'published ads preserve both hidden markers and their conversation');
+    assert.equal(await prisma.conversationMessage.count({ where: { conversationId, type: 'conversation_hidden' } }), 2);
+    await prisma.listing.update({ where: { id: f.listing.id }, data: { status: 'draft' } });
     deliverDuringScan = true;
     assert.equal(await clean(40), 0);
     deliverDuringScan = false;
@@ -907,7 +1064,10 @@ test('new messages restore hidden threads, and both hides must age before unprot
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(771207, hashtext(${pair}))`;
       assert.equal(await clean(72), 0);
     });
-    assert.equal(await clean(72), 1);
+    await prisma.listing.update({ where: { id: f.listing.id }, data: { status: 'paused' } });
+    assert.equal(await clean(72), 0, 'paused ads retain conversations despite two-sided hiding');
+    await prisma.listing.update({ where: { id: f.listing.id }, data: { status: 'sold' } });
+    assert.equal(await clean(72), 1, 'a terminal ad permits cleanup only after its 30-day period');
     assert.equal(await prisma.conversationMessage.count({ where: { conversationId } }), 0);
     assert.ok(await prisma.conversation.findUnique({ where: { id: f.unrelated.id } }));
   } finally { await cleanup(f); }
@@ -971,7 +1131,7 @@ test('approved video evidence is recorded once and closed reports stop collectin
   }
 });
 
-test('extra threads are requested, scoped to the pair and cutoff, and never bundled', {skip:!enabled},async()=>{
+test('other conversations between the reported pair are never listed or attached to a user report case', {skip:!enabled},async()=>{
   const f = await fixture();
   const session = { user:{id:f.other.id,email:f.other.email},issuedAt:Date.now(),expiresAt:Date.now()+60000 };
   try {
@@ -980,27 +1140,20 @@ test('extra threads are requested, scoped to the pair and cutoff, and never bund
     const extra = await prisma.conversation.create({data:{listingId:ad.id,buyerId:f.seller.id,sellerId:f.buyer.id}});
     await prisma.conversationMessage.create({data:{conversationId:extra.id,senderId:f.buyer.id,body:'requested annex'}});
     const r = await prisma.userReport.create({data:{reporterId:f.buyer.id,targetUserId:f.seller.id,conversationId:f.conversation.id,reason:'conversation_report'}});
-    await prisma.conversationMessage.create({data:{conversationId:extra.id,senderId:f.seller.id,body:'after cutoff',createdAt:new Date(r.createdAt.getTime()+5000)}});
     const act = async (payload:object)=> (await actOnCaseEvidence('UserReport',r.id,session,payload))!;
     const list = await (await act({action:'evidence_related'})).json();
-    assert.deepEqual(list.threads.map((t:{id:string})=>t.id),[extra.id]);
-    assert.ok(!JSON.stringify(list).includes('requested annex'));
-    assert.equal((await act({action:'evidence_related',ids:[f.unrelated.id]})).status,409);
-    const data = await (await act({action:'evidence_related',ids:[extra.id]})).json();
-    assert.equal(data.threads[0].messages.length,1);
+    assert.deepEqual(list.threads,[]);
+    assert.equal((await act({action:'evidence_related',ids:[extra.id]})).status,409);
     const print = {action:'evidence_print',reference:'TEST-AB',authority:'جهة اختبار',purpose:'اختبار',sections:sectionKeys};
     assert.equal((await act(print)).status,403);
     await prisma.user.update({where:{id:f.other.id},data:{role:'admin'}});
     assert.equal((await (await act(print)).json()).annexes,undefined);
-    assert.equal((await act({...print,relatedIds:[f.unrelated.id]})).status,409);
-    const packet = await (await act({...print,relatedIds:[extra.id]})).json();
-    assert.equal(packet.annexes[0].messages[0].body,'requested annex');
-    assert.doesNotMatch(JSON.stringify(packet),/after cutoff|unrelated private message/);
+    assert.equal((await act({...print,relatedIds:[extra.id]})).status,409);
     assert.equal((await act({...print,action:'evidence_download',relatedIds:[extra.id]})).status,400);
     const archive = await act({...print,action:'evidence_download'});
-    assert.doesNotMatch(Buffer.from(await archive.arrayBuffer()).toString(),/requested annex|after cutoff/);
+    assert.doesNotMatch(Buffer.from(await archive.arrayBuffer()).toString(),/requested annex/);
     const original = await prisma.evidenceCase.findUniqueOrThrow({where:{id:'UserReport:'+r.id}});
-    assert.doesNotMatch(JSON.stringify(original),/requested annex|after cutoff/);
+    assert.doesNotMatch(JSON.stringify(original),/requested annex/);
   } finally {await cleanup(f);}
 });
 

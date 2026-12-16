@@ -9,8 +9,8 @@ export function reportDeletionReason(report: {status: string; updatedAt: Date}, 
   if (evidence && evidence.status !== 'disposed') {
     if (evidence.legalHold) return 'الإتلاف معلّق بقرار إداري.';
     if (evidence.status === 'disposing') return 'يجب استكمال إتلاف الأدلة أولًا.';
-    if (evidence.retainUntil && evidence.retainUntil > now) return 'الأدلة محفوظة حتى ' + formatDeadline(evidence.retainUntil) + ' ثم يراجع المالك إتلافها.';
-    return 'الأدلة محفوظة. يلزم أن يراجع المالك شروط الإتلاف ويكمله قبل حذف البلاغ.';
+    if (evidence.retainUntil && evidence.retainUntil > now) return 'الأدلة محفوظة حتى ' + formatDeadline(evidence.retainUntil) + ' ثم تراجع الإدارة إتلافها.';
+    return 'الأدلة محفوظة. يلزم أن تراجع الإدارة شروط الإتلاف وتكمله قبل حذف البلاغ.';
   }
   return report.updatedAt > retentionCutoff(now) ? 'يمكن مراجعة حذف البلاغ بعد ' + formatDeadline(retentionDeadline(report.updatedAt)) : null;
 }
@@ -29,7 +29,9 @@ export async function disposalReason(tx: Prisma.TransactionClient, current: Case
     snapshot: { path: ['sharedCaseId'], equals: current.id },
   } })) return 'هذه النسخة مشتركة. راجع إتلاف أدلة البلاغات المرتبطة بها أولًا.';
   const linked: Prisma.EvidenceCaseWhereInput[] = [];
-  if (current.listingId) linked.push({ listingId: current.listingId });
+  // A chat shares a listing reference with its siblings, not their evidence.
+  if (current.listingId) linked.push({ listingId: current.listingId,
+    ...(current.conversationIds.length && { sourceType: 'Report' }) });
   if (current.conversationIds.length) linked.push({ conversationIds: { hasSome: current.conversationIds } });
   if (!linked.length && current.participantIds.length) linked.push({ participantIds: { hasEvery: current.participantIds } });
   if (linked.length && await tx.evidenceCase.count({ where: {

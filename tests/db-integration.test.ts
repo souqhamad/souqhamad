@@ -56,6 +56,9 @@ function isolatedImageStorage() {
     SMARTSTORE_OBJECT_STORAGE_BUCKET: 'isolated-fixtures', SMARTSTORE_OBJECT_STORAGE_ACCESS_KEY_ID: 'fake-key',
     SMARTSTORE_OBJECT_STORAGE_SECRET_ACCESS_KEY: 'fake-secret', SMARTSTORE_OBJECT_STORAGE_REGION: 'auto',
     SMARTSTORE_OBJECT_STORAGE_PUBLIC_URL: 'https://test-images.example.invalid',
+    // This route test asserts the ordinary public deletion path. Recovery-copy
+    // behavior has dedicated tests with a complete private-bucket mock.
+    SMARTSTORE_IMAGE_RECOVERY_BUCKET: '', SMARTSTORE_IMAGE_INTAKE_BUCKET: '', SMARTSTORE_EVIDENCE_STORAGE_BUCKET: '',
     CLOUDFLARE_API_TOKEN: 'fake-token', CLOUDFLARE_ZONE_ID: 'fake-zone',
     SMARTSTORE_RATE_LIMIT_BACKEND: 'memory', UPSTASH_REDIS_REST_URL: '', UPSTASH_REDIS_REST_TOKEN: '',
   };
@@ -490,7 +493,7 @@ test('database manual title category and option survive save, description edits 
   }
 });
 
-test('database manual listing review isolates pending listings from the reports inbox', async t => {
+test('database moderation inbox does not expose pending listings as an untracked review queue', async t => {
   if (!shouldRunDatabaseIntegration()) {
     t.skip('Set DATABASE_URL and run pnpm test:db:integration to exercise a real database.');
     return;
@@ -500,36 +503,31 @@ test('database manual listing review isolates pending listings from the reports 
   const { listReportNotifications } = await import('@/lib/admin/report-notifications');
   const suffix = crypto.randomUUID();
   const seller = { id: `review-seller-${suffix}`, email: `review-seller-${suffix}@example.test` };
-  const admin = { id: `review-admin-${suffix}`, email: `review-admin-${suffix}@example.test` };
   const previous = process.env.SMARTSTORE_MARKETPLACE_STORE;
   process.env.SMARTSTORE_MARKETPLACE_STORE = 'database';
   t.mock.method(marketplaceTextAnalyzer, 'analyze', async () => textAnalysis());
   t.mock.method(marketplaceTextAnalyzer, 'peek', () => textAnalysis());
   try {
-    await prisma.user.createMany({ data: [seller, { ...admin, role: 'admin' }] });
+    await prisma.user.create({ data: seller });
     const listing = await prisma.listing.create({ data: { sellerId: seller.id, category: 'other', title: 'Review fixture',
       status: 'published', compliance: { decision: 'allow', reasons: [] } } });
-    const queued = async () => (await repository.listModerationQueuePage({ limit: 48 })).listings.some(item => item.id === listing.id);
+    const queued = async () => (await repository.listModerationQueuePage({ limit: 48 })).listings.length > 0;
     assert.equal(await queued(), false);
     await prisma.listing.update({ where: { id: listing.id }, data: {
       status: 'pending', compliance: { decision: 'allow', humanDecision: 'block', reasons: [] },
     } });
-    assert.equal(await queued(), true);
+    assert.equal(await queued(), false);
     await repository.updateListingForSeller(listing.id, seller.id, { title: 'Edited during review' });
-    assert.equal(await queued(), true);
+    assert.equal(await queued(), false);
     const inbox = await listReportNotifications(1, 100);
     assert.ok(!inbox.notifications.some(item => item.listingId === listing.id));
     assert.equal((await repository.setListingStatusForSeller(listing.id, seller.id, 'published'))?.status, 'pending');
-    await repository.setListingModerationStatus(listing.id, 'published', admin);
-    assert.equal((await repository.getListing(listing.id))?.status, 'published');
-    assert.equal(await queued(), false);
-    await repository.setListingModerationStatus(listing.id, 'rejected', admin);
     assert.equal(await queued(), false);
     await repository.updateListingForSeller(listing.id, seller.id, { title: 'Seller cannot bypass rejection' });
-    assert.equal((await repository.setListingStatusForSeller(listing.id, seller.id, 'published'))?.status, 'rejected');
+    assert.equal((await repository.setListingStatusForSeller(listing.id, seller.id, 'published'))?.status, 'pending');
   } finally {
     await prisma.listing.deleteMany({ where: { sellerId: seller.id } });
-    await prisma.user.deleteMany({ where: { id: { in: [seller.id, admin.id] } } });
+    await prisma.user.deleteMany({ where: { id: seller.id } });
     await prisma.$disconnect();
     if (previous === undefined) delete process.env.SMARTSTORE_MARKETPLACE_STORE;
     else process.env.SMARTSTORE_MARKETPLACE_STORE = previous;

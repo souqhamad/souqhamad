@@ -198,6 +198,8 @@ model Listing {
   favoriteCount Int               @default(0)
   firstPublicationTracked Boolean @default(false)
   firstPublishedAt DateTime?
+  /// Maintained by the listing status trigger, independent of edits and counters.
+  conversationEndedAt DateTime?
   submissionImageCount Int?
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt
@@ -452,6 +454,7 @@ model Conversation {
   @@unique([listingId, sellerId, buyerId])
   @@index([buyerId, updatedAt])
   @@index([sellerId, updatedAt])
+  @@index([createdAt, id])
 }
 
 model ConversationMessage {
@@ -611,7 +614,7 @@ model SellerRating {
 
 model Commission {
   id                    String           @id @default(cuid())
-  listingId             String
+  listingId             String?
   sellerId              String
   productValue          Decimal?         @db.Decimal(12, 2)
   commissionRatePercent Decimal          @default(1) @db.Decimal(5, 2)
@@ -622,7 +625,7 @@ model Commission {
   createdAt             DateTime         @default(now())
   updatedAt             DateTime         @updatedAt
 
-  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  listing Listing? @relation(fields: [listingId], references: [id], onDelete: SetNull)
   seller  User    @relation(fields: [sellerId], references: [id], onDelete: Cascade)
 
   @@unique([listingId])

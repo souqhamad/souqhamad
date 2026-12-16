@@ -87,11 +87,11 @@ for (const role of ['owner', 'admin', 'moderator']) {
       await expect(preview).toHaveCount(0);
       await page.getByText('الاحتفاظ والإتلاف', { exact: true }).click();
       const dispose = page.getByRole('button', { name: 'إتلاف الأدلة', exact: true });
-      if (role === 'owner') await expect(dispose).toBeDisabled();
+      if (role === 'owner' || role === 'admin') await expect(dispose).toBeDisabled();
       else await expect(dispose).toHaveCount(0);
       await page.getByLabel('سبب الإجراء', { exact: true }).fill('سبب إداري موثق للمراجعة');
       await expect(page.getByRole('button', { name: 'تمديد الاحتفاظ' })).toBeEnabled();
-      if (role === 'owner') {
+      if (role === 'owner' || role === 'admin') {
         await expect(dispose).toBeDisabled();
         await page.getByLabel('تأكيد الإتلاف: إتلاف الأدلة', { exact: true }).fill('إتلاف الأدلة');
         await expect(dispose).toBeDisabled();
@@ -108,7 +108,7 @@ for (const role of ['owner', 'admin', 'moderator']) {
   });
 }
 
-test('only the selected related conversation becomes a separate letter annex', async ({page,baseURL},testInfo)=>{
+test('conversation evidence and its letter exclude all other threads', async ({page,baseURL},testInfo)=>{
   const user = {id:'evidence-admin',email:'evidence-admin@example.test',role:'admin'};
   const [name,value] = createSessionCookie(user).split(';')[0].split('=');
   await page.context().addCookies([{name,value,url:baseURL!}]);
@@ -132,7 +132,7 @@ test('only the selected related conversation becomes a separate letter annex', a
       return route.fulfill({json:{threads:[request.ids?{...thread,messages:extra}:thread],hasMore:false}});
     }
     expect(request.action).toBe('evidence_print');
-    expect(request.relatedIds).toEqual(['extra']);
+    expect(request.relatedIds).toBeUndefined();
     return route.fulfill({json:{report,request,caseId:'١٢٣٤',listingId:'٧٢',preparedAt:report.createdAt,
       kind:'بلاغ محادثة',messages,annexes:[{listingId:'٧٣',messages:extra}]}});
   });
@@ -140,9 +140,7 @@ test('only the selected related conversation becomes a separate letter annex', a
   await page.getByRole('button',{name:'المحادثة',exact:true}).click();
   await expect(page.getByText('نص المحادثة المحفوظة')).toBeVisible();
   expect(requests).toBe(0);
-  await page.getByRole('button',{name:'محادثات أخرى بين الطرفين'}).click();
-  await page.getByRole('button',{name:'عرض الرسائل'}).click();
-  await page.getByLabel('إرفاق هذه المحادثة بالخطاب فقط').check();
+  await expect(page.getByRole('button',{name:'محادثات أخرى بين الطرفين'})).toHaveCount(0);
   await page.getByRole('button',{name:'الخطاب والتنزيل'}).click();
   await page.getByLabel('الجهة الطالبة').fill('جهة اختبار');
   await page.getByLabel('مرجع الطلب الرسمي').fill('١٢٣');
@@ -150,8 +148,10 @@ test('only the selected related conversation becomes a separate letter annex', a
   await page.getByLabel(/تحقّقت من الجهة/).check();
   await page.getByRole('button',{name:'معاينة قبل الطباعة'}).click();
   const preview=page.getByRole('dialog',{name:'معاينة ملف البلاغ'});
-  await expect(preview.getByText('نص الملحق المطلوب',{exact:true})).toBeVisible();
+  await expect(preview.getByText('نص المحادثة المحفوظة',{exact:true})).toBeVisible();
+  await expect(preview.getByText('نص الملحق المطلوب',{exact:true})).toHaveCount(0);
+  expect(requests).toBe(0);
   await expect(preview.getByRole('button',{name:'طباعة الخطاب أو حفظه'})).toBeEnabled();
   if (!testInfo.project.name.startsWith('mobile') && process.env.LOCAL_ONLY_TESTS==='1' && process.env.SOUQ_PRINT_CHECK==='1')
-    await page.pdf({format:'A4',path:testInfo.outputPath('annex.pdf')});
+    await page.pdf({format:'A4',path:testInfo.outputPath('conversation.pdf')});
 });
