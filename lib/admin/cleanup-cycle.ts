@@ -50,7 +50,7 @@ export async function runCleanupCycle(jobs: CleanupCycleJobs = tasks) {
     counts.videos = videos;
     completed = true;
     await record();
-    return { conversations: counts.conversations ?? 0, ...uploads, objects, notifications, videos,
+    return { conversations: (counts.conversations ?? 0) + (counts.emptyConversations ?? 0) + (counts.endedListingConversations ?? 0), ...uploads, objects, notifications, videos,
       maintenanceIncomplete: failed.size > 0 };
   } catch (error) {
     failed.add(stage);

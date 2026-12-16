@@ -52,7 +52,7 @@ export const mobileMarketplaceContracts = [
     mobileFiles: ['src/features/marketplace/listing-video.tsx'],
     serverEffects: [
       'Read publication state and resolve the published playback URL on demand.',
-      'Reserve and validate the owner upload, publish it directly, or cancel and remove the matching clip.',
+      'Reserve and validate the owner upload, publish it directly, cancel an active upload, or remove the matching published clip.',
     ],
     scenarios: [
       scenario('tests/listing-video.db-integration.test.ts',
@@ -314,8 +314,8 @@ export const mobileMarketplaceContracts = [
   },
   {
     id: 'conversations.open', label: 'Open a buyer conversation from listing details',
-    endpoints: ['POST /api/marketplace/conversations'], mobileFiles: ['src/features/marketplace/listing-screen.tsx'],
-    serverEffects: ['Create/reuse the buyer-seller thread for a public listing and reject self-contact or disabled participants.'],
+    endpoints: ['POST /api/marketplace/conversations'], mobileFiles: ['src/features/conversations/compose-screen.tsx'],
+    serverEffects: ['Look up a thread on open. Deliver the first message and create the thread atomically, rejecting self-contact and disabled accounts.'],
     scenarios: [lifecycle('Actual conversation POST rejects self-contact and creates a buyer thread whose reads reject outsiders.'),
     scenario('tests/disabled-seller-access.db-integration.test.ts', 'PostgreSQL concurrent first-contact requests recover the single existing conversation without incrementing twice', 'postgres',
       'Concurrent real database creation recovers one thread and counts first contact once.'),

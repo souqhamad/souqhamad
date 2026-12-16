@@ -69,7 +69,7 @@ const values: Record<string, string> = {
   dismissed: 'مرفوض',
   submitting: 'جارٍ تجهيز النشر',
   published: 'منشور',
-  pending: 'بانتظار المراجعة',
+  pending: 'معلّق',
   draft: 'مسودة',
   paused: 'متوقف',
   rejected: 'مرفوض',

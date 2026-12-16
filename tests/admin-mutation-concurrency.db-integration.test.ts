@@ -190,15 +190,18 @@ test('PostgreSQL filters actual account states, report targets, commission summa
   assert.equal((await get(listFees, { ...fees, page: '3' })).commissions[0].id, items[2].id);
   assert.deepEqual((await get(listFees, { ...fees, min: '12', max: '12' })).summary, { totalDue: 12, totalPaid: 0, totalRecords: 1 });
   const listingId = items[0].listingId;
+  assert.ok(listingId, 'a new commission fixture must retain its source listing');
   assert.equal((await get(listFees, { listingId, status: 'paid' })).summary.totalRecords, 0);
   await get(listFees, { min: '10', max: '5' }, 400);
   await prisma.report.create({ data: { reporterId: owner.id, listingId, reason: 'wrong % price', createdAt: at } });
-  await prisma.userReport.create({ data: { reporterId: owner.id, targetUserId: seller.id, reason: 'other', status: 'reviewed', createdAt: at } });
+  const conversation = await prisma.conversation.create({ data: { listingId, buyerId: owner.id, sellerId: seller.id } });
+  await prisma.userReport.create({ data: { reporterId: owner.id, targetUserId: seller.id, conversationId: conversation.id,
+    reason: 'conversation_report', status: 'reviewed', createdAt: at } });
   const complaints = { reporterId: owner.id, targetUserId: seller.id, ...day };
   assert.deepEqual((await get(listReports, complaints)).totals, { pending: 0, open: 1, reports: 2 });
   assert.equal((await get(listReports, { ...complaints, query: '%' })).totals.reports, 1);
   assert.equal((await get(listReports, { ...complaints, type: 'UserReport', status: 'open' })).totals.reports, 0);
-  assert.equal((await get(listReports, { ...complaints, listingId })).totals.reports, 1);
+  assert.equal((await get(listReports, { ...complaints, listingId })).totals.reports, 2);
   assert.equal((await get(listReports, { ...complaints, reporterId: seller.id })).totals.reports, 0);
   await get(listReports, { status: 'pending' }, 400);
   const target = { targetType: 'user', targetId: seller.id };

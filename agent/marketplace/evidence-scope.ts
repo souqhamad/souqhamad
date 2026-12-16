@@ -12,7 +12,6 @@ export function sharedOwner(value: Prisma.JsonValue) {
   const id = object(value).sharedCaseId;
   return typeof id === 'string' ? id : undefined;
 }
-
 export function scopedMessages(messages: unknown, reporter: string, target: string, contacts = true) {
   return rows(messages).flatMap(m => {
     if ((m.senderId !== reporter && m.senderId !== target) ||
@@ -67,7 +66,7 @@ export async function scopeEvidence(tx: Prisma.TransactionClient, item: Evidence
 
 export const eventActions = [
   'case.opened','case.viewed','case.print_prepared','case.download_prepared','case.related_viewed',
-  'evidence_extend','evidence_hold','evidence_release','evidence_retry','case.owner_disposal_authorized',
+  'evidence_extend','evidence_hold','evidence_release','evidence_retry','case.owner_disposal_authorized','case.admin_disposal_authorized',
   'asset.viewed','notification.viewed','Report.update','UserReport.update',
 ];
 
@@ -93,36 +92,4 @@ export async function caseHistory(tx: Prisma.TransactionClient, item: EvidenceCa
     decisions: decisions.map(d => ({ action: d.action, createdAt: d.createdAt, actor: d.admin?.name,
       ...fields(object(d.metadata), ['resolution','nextStatus','listingStatus']) })),
   };
-}
-
-// Only explicit staff requests may inspect a different surviving conversation.
-// Restrict both directions to the original pair, excluding the reported thread.
-export async function relatedConversations(tx: Prisma.TransactionClient, item: EvidenceCase, ids?: string[], page = 1, contacts = true) {
-  if (item.sourceType !== 'UserReport' || item.conversationIds.length !== 1 ||
-      item.participantIds.length !== 2 || !['open','closed'].includes(item.status)) return null;
-  const [a,b] = item.participantIds;
-  const pair = [{ buyerId: a, sellerId: b }, { buyerId: b, sellerId: a }];
-  const source = await tx.userReport.findUnique({where:{id:item.sourceId},select:{createdAt:true,reporterId:true,targetUserId:true,conversationId:true}});
-  if (!source || source.reporterId!==a || source.targetUserId!==b || source.conversationId!==item.conversationIds[0]) return null;
-  const restriction = await tx.userReport.findFirst({
-    where: { OR: [{ reporterId: a, targetUserId: b },{ reporterId: b, targetUserId: a }],
-      resolution: { in: ['restrict','close_conversation'] }, resolvedAt: { not: null } },
-    select: { resolvedAt: true }, orderBy: { resolvedAt: 'asc' },
-  });
-  const where: Prisma.ConversationMessageWhereInput = {
-    type: { in: ['text','contact_share'] }, status: 'sent', senderId: { in: [a,b] },
-    createdAt: { lte: restriction?.resolvedAt ?? source.createdAt },
-  };
-  const threads = await tx.conversation.findMany({
-    where: { OR: pair, id: { not: item.conversationIds[0], in: ids }, messages: { some: where } },
-    select: { id: true, listingId: true, createdAt: true, messages: ids ? {
-      where, orderBy: [{ createdAt: 'asc' },{ id: 'asc' }],
-      select: { body: true, type: true, senderId: true, createdAt: true, metadata: true },
-    } : false },
-    orderBy: [{ createdAt: 'desc' },{ id: 'desc' }],
-    ...(!ids && { skip: (page-1)*20, take: 21 }),
-  });
-  if (ids && threads.length !== ids.length) return null;
-  return threads.map(t => ({ id: t.id, listingId: t.listingId, createdAt: t.createdAt,
-    ...(ids && { messages: scopedMessages(t.messages, a, b, contacts) }) }));
 }

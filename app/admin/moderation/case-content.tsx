@@ -16,14 +16,14 @@ const decisions: Record<string,string> = {
   'case.opened':'حفظ البلاغ', 'case.viewed':'عرض ملف الأدلة', 'case.print_prepared':'إعداد خطاب رسمي',
   'case.download_prepared':'تجهيز ملف التنزيل', 'case.related_viewed':'طلب محادثات أخرى',
   evidence_extend:'تمديد الاحتفاظ', evidence_hold:'تعليق الإتلاف', evidence_release:'رفع تعليق الإتلاف',
-  evidence_retry:'إعادة محاولة الحفظ', 'case.owner_disposal_authorized':'اعتماد الإتلاف',
+  evidence_retry:'إعادة محاولة الحفظ', 'case.owner_disposal_authorized':'اعتماد الإتلاف', 'case.admin_disposal_authorized':'اعتماد الإتلاف',
   'asset.viewed':'عرض مرفق', 'notification.viewed':'قراءة الإشعار',
   'Report.update':'تغيير حالة البلاغ','UserReport.update':'تغيير حالة البلاغ',
 };
 const statuses: Record<string,string> = {
   open:'مفتوح',reviewed:'تمت المراجعة',dismissed:'مرفوض',closed:'مغلق',active:'نشط',
   disabled:'معطّل إداريًا',self:'مغلق بطلب العميل',deleted:'محذوف',rejected:'مرفوض',
-  published:'منشور',sold:'مباع',draft:'مسودة',paused:'متوقف',pending:'قيد المراجعة',
+  published:'منشور',sold:'مباع',draft:'مسودة',paused:'متوقف',pending:'معلّق',
   submitting:'جارٍ تجهيز النشر',bid:'على السوم',negotiable:'قابل للتفاوض',
 };
 const value = (v: unknown) => typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '';

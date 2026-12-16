@@ -15,70 +15,23 @@ type EvidenceView = {
     status: string; captureStatus: string; retainUntil?: string; legalHold: boolean;
     snapshot: { report?: Row; capturedAt?: string; listingId?: string; listing?: Row; participants?: Row[]; messages?: Row[] };
   };
+  canLiftRestriction?: boolean;
   disposalBlocked?: string | null;
   assets: Array<{ id: string; mediaType?: string | null; status: string }>;
   events: Row[]; decisions?: Row[]; page: number; hasMore: boolean;
 };
-type Thread = { id: string; listingId: string; createdAt: string; messages?: Row[] };
-
-function Related({ endpoint,selected,onSelect,canManage }: {
-  endpoint: string; selected: string[]; onSelect: (ids:string[])=>void; canManage: boolean;
-}) {
-  const [threads,setThreads] = useState<Thread[]>();
-  const [next,setNext] = useState(1);
-  const [busy,setBusy] = useState(false);
-  const [error,setError] = useState('');
-  async function request(id?:string) {
-    setBusy(true);
-    setError('');
-    try {
-      const response = await fetch(endpoint,{ method:'PATCH',cache:'no-store',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({action:'evidence_related',...(id?{ids:[id]}:{page:next})}) });
-      if (!response.ok) throw new Error();
-      const data = await response.json() as {threads:Thread[];hasMore:boolean};
-      if (id) setThreads(current=>current?.map(t=>t.id===id?data.threads[0]:t));
-      else {
-        setThreads(current=>[...(current??[]),...data.threads]);
-        setNext(data.hasMore?next+1:0);
-      }
-    } catch { setError('تعذّر استرجاع المحادثات المتاحة بين الطرفين.'); }
-    finally { setBusy(false); }
-  }
-  return <section className="grid min-w-0 gap-3">
-    {!threads && <Button disabled={busy} variant="outline" onClick={()=>void request()}>محادثات أخرى بين الطرفين</Button>}
-    {threads && <h2 className="font-bold">محادثات أخرى بين الطرفين</h2>}
-    {threads && <p className="text-xs text-muted-foreground">تُعرض الرسائل المتاحة حتى التقييد الإداري، أو حتى وقت البلاغ عند عدم التقييد. يُسجّل الاطلاع دون تغيير الأصل.</p>}
-    {threads?.length===0 && <p>لا توجد محادثات أخرى ضمن هذا النطاق.</p>}
-    {threads?.map(t=><article key={t.id} className="grid min-w-0 gap-3 rounded-lg border p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span>إعلان <bdi>{t.listingId}</bdi> · {caseDate(t.createdAt)}</span>
-        {!t.messages && <Button disabled={busy} variant="outline" onClick={()=>void request(t.id)}>عرض الرسائل</Button>}
-      </div>
-      {!!t.messages?.length && <>
-        <div className="max-h-80 overflow-auto"><Messages rows={t.messages}/></div>
-        {canManage && <label className="flex gap-2"><input type="checkbox" checked={selected.includes(t.id)}
-          disabled={selected.length>=20 && !selected.includes(t.id)}
-          onChange={e=>onSelect(e.target.checked?[...selected,t.id]:selected.filter(i=>i!==t.id))}/>
-          إرفاق هذه المحادثة بالخطاب فقط</label>}
-      </>}
-    </article>)}
-    {threads && next>0 && <Button disabled={busy} onClick={()=>void request()}>المزيد</Button>}
-    {error && <p role="alert" className="text-destructive">{error}</p>}
-  </section>;
-}
-
 export function EvidencePanel({ reportId,sourceType,canManage,onChange,chat,status,statements }: {
   status:string; statements?:Array<{ id:string; sameVersion:boolean; details?:string; reason:string; createdAt:string; status:string }>;
   reportId: string; sourceType: 'Report'|'UserReport'; canManage:boolean; onChange?:()=>void; chat:boolean;
 }) {
-  const { isAdminAccessAllowed: canDispose } = useAdminAccess('owner');
+  const { isAdminAccessAllowed: canDispose } = useAdminAccess('admin');
   const endpoint = `/api/admin/moderation/${sourceType === 'Report' ? 'reports' : 'user-reports'}/${encodeURIComponent(reportId)}`;
   const [data,setData] = useState<EvidenceView|null>(null);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
   const [reason,setReason] = useState('');
   const [confirmation,setConfirmation] = useState('');
-  const [selected,setSelected] = useState<string[]>([]);
+  const [liftRestriction,setLiftRestriction] = useState(false);
   const [limit,setLimit] = useState(15);
   const [tab,setTab] = useState('summary');
   async function load(page=1) {
@@ -109,7 +62,8 @@ export function EvidencePanel({ reportId,sourceType,canManage,onChange,chat,stat
       const response = await fetch(endpoint, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, reason, days: action === 'evidence_extend' ? retentionDays : undefined, confirmation }),
+        body: JSON.stringify({ action, reason, days: action === 'evidence_extend' ? retentionDays : undefined, confirmation,
+          ...(action === 'evidence_dispose' && { liftRestriction: chat && data?.canLiftRestriction === true && liftRestriction }) }),
       });
       if (!response.ok) {
         const result = await response.json().catch(() => ({}));
@@ -123,10 +77,10 @@ export function EvidencePanel({ reportId,sourceType,canManage,onChange,chat,stat
       }
       await load();
       setTab('summary');
-      setSelected([]);
       onChange?.();
       setReason('');
       setConfirmation('');
+      setLiftRestriction(false);
     } catch (error) {
       setError(error instanceof Error ? error.message : 'تعذّر الاتصال.');
     } finally {
@@ -138,7 +92,7 @@ export function EvidencePanel({ reportId,sourceType,canManage,onChange,chat,stat
   const available: PrintSection[] = [];
   if (snapshot?.participants?.length) available.push('participants');
   if (snapshot?.listing) available.push('listing');
-  if (chat && (snapshot?.messages?.length || selected.length)) available.push('messages');
+  if (chat && snapshot?.messages?.length) available.push('messages');
   if (data?.assets.length) available.push('media');
   if (data?.events.length || data?.decisions?.length) available.push('history');
   const others = statements?.filter(row=>row.id!==reportId && row.sameVersion);
@@ -153,7 +107,7 @@ export function EvidencePanel({ reportId,sourceType,canManage,onChange,chat,stat
   ];
   const retry = <Button variant="outline" disabled={busy} onClick={()=>void load()}><RefreshCw className="size-4"/>تحديث الملف</Button>;
   if (!data || !current || !snapshot) return <div role="status">{error || 'جارٍ فتح ملف الأدلة…'}{error && retry}</div>;
-  if (current.status==='disposed') return <p>أُتلفت الأدلة بقرار المالك.</p>;
+  if (current.status==='disposed') return <p>أُتلفت الأدلة بقرار الإدارة.</p>;
   const disposing = current.status==='disposing';
   const loadMore = data.hasMore && <Button variant="outline" disabled={busy} onClick={()=>void load(data.page+1)}>عرض المزيد</Button>;
   return <div className="admin-evidence grid min-w-0 gap-4 text-sm leading-7">
@@ -186,7 +140,6 @@ export function EvidencePanel({ reportId,sourceType,canManage,onChange,chat,stat
         {chat && <div hidden={tab!=='chat'}>
           {!!snapshot.messages?.length && <><h2 className="font-bold">الرسائل المحفوظة وقت البلاغ</h2>
             <div className="max-h-[55vh] overflow-auto"><Messages rows={snapshot.messages}/></div>{loadMore}</>}
-          <div className="mt-4"><Related endpoint={endpoint} selected={selected} onSelect={setSelected} canManage={canManage}/></div>
         </div>}
         {tab==='history' && <div className="grid gap-3">
           {!!data.decisions?.length && <><h2 className="font-bold">القرارات الإدارية</h2><History rows={data.decisions}/></>}
@@ -200,7 +153,7 @@ export function EvidencePanel({ reportId,sourceType,canManage,onChange,chat,stat
             : <p key={a.id}>{a.status==='failed'?'تعذّر حفظ المرفق':'جارٍ حفظ المرفق'}</p>)}
           {current.captureStatus!=='complete' && <Button disabled={busy} onClick={()=>void act('evidence_retry')}>إعادة محاولة حفظ الوسائط</Button>}
         </div>}
-        {canManage && tab==='print' && <EvidencePrint endpoint={endpoint} available={available} relatedIds={selected}/>}
+        {canManage && tab==='print' && <EvidencePrint endpoint={endpoint} available={available}/>}
       </>}
       {canManage && (disposing || tab==='retention') && <details open className="admin-disclosure admin-danger-zone">
                   <summary>إدارة الاحتفاظ والإتلاف</summary>
@@ -242,7 +195,13 @@ export function EvidencePanel({ reportId,sourceType,canManage,onChange,chat,stat
                         : 'تعليق الإتلاف'}
                     </Button>
                     {data.disposalBlocked && <p className="sm:col-span-2 text-muted-foreground">{data.disposalBlocked}</p>}
-                    {canDispose && <><label className="grid gap-1">
+                    {canDispose && <>
+                    {chat && data.canLiftRestriction && <label className="flex items-center gap-2 sm:col-span-2">
+                      <input type="checkbox" checked={liftRestriction}
+                        onChange={(event) => setLiftRestriction(event.target.checked)} />
+                      رفع التقييد الإداري عن هذه المحادثة بعد إتلاف الدليل (مع إبقاء القيود الأخرى)
+                    </label>}
+                    <label className="grid gap-1">
                       تأكيد الإتلاف: إتلاف الأدلة
                       <input
                         value={confirmation}

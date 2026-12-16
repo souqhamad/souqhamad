@@ -4,7 +4,7 @@ import test, { type TestContext } from 'node:test';
 
 import { GET as publicListingDetail } from '@/app/api/marketplace/listings/[listingId]/route';
 import {
-  createConversationForListing,
+  startConversationForListing, findConversationForListing, addConversationMessage, shareSellerContact,
   getListing,
   getPublicSellerProfile,
   getSellerProfileForAdministration,
@@ -49,12 +49,46 @@ async function fixture() {
     new Request(`https://souqhamad.test/api/marketplace/listings/${listing.id}`),
     { params: Promise.resolve({ listingId: listing.id }) },
   );
-  const create = () => createConversationForListing(listing.id, buyer.id);
+  const create = () => startConversationForListing(listing.id, buyer.id, { kind: 'message', body: 'First contact' });
   const conversationCount = () => prisma.conversation.count({ where: { listingId: listing.id } });
   const messageCount = async () => (await prisma.listing.findUniqueOrThrow({ where: { id: listing.id } })).messageCount;
-  const cleanup = () => prisma.user.deleteMany({ where: { id: { in: [seller.id, buyer.id] } } });
+  const cleanup = async () => {
+    const messages = await prisma.conversationMessage.findMany({ where: { conversation: { listingId: listing.id } }, select: { id: true } });
+    if (messages.length) await prisma.notificationDeliveryJob.deleteMany({ where: { kind: 'conversation-message',
+      OR: messages.map(m => ({ payload: { path: ['messageId'], equals: m.id } })) } });
+    await prisma.user.deleteMany({ where: { id: { in: [seller.id, buyer.id] } } });
+  };
   return { seller, buyer, listing, feed, detail, create, conversationCount, messageCount, cleanup };
 }
+
+test('first successful delivery is atomic, retry-safe and stops when the listing ends', {timeout: 30000}, async t => {
+  if (!localDatabaseEnabled()) return t.skip('Disposable PostgreSQL only');
+  const f = await fixture();
+  const start = () => startConversationForListing(f.listing.id,f.buyer.id,{kind:'message',body:'Interested'}, {operationKey:'first'});
+  try {
+    assert.equal((await findConversationForListing(f.listing.id,f.buyer.id)).status,'none');
+    assert.equal((await startConversationForListing(f.listing.id,f.buyer.id,{kind:'contact_share'})).status,'missing_phone');
+    const block = await prisma.userBlock.create({data:{blockerId:f.seller.id,blockedId:f.buyer.id,reason:'personal'}});
+    assert.equal((await start()).status,'conversation_blocked');
+    assert.equal(await f.conversationCount(),0);
+    assert.equal(await f.messageCount(),0);
+    await prisma.userBlock.delete({where:{id:block.id}});
+    const [a,b] = await Promise.all([start(),start()]);
+    assert.ok(a.conversation && b.conversation && a.message && b.message);
+    assert.equal(a.message.id,b.message.id);
+    const id = a.conversation.id;
+    assert.equal((await findConversationForListing(f.listing.id,f.buyer.id)).conversation?.id,id);
+    assert.equal(await f.messageCount(),1);
+    assert.equal(await prisma.conversationMessage.count({where:{conversationId:id}}),1);
+    assert.equal(await prisma.notificationDeliveryJob.count({where:{kind:'conversation-message',payload:{path:['messageId'],equals:a.message.id}}}),1);
+    for (const status of ['paused','sold','rejected','deleted'] as const) {
+      await prisma.listing.update({where:{id:f.listing.id},data:{status}});
+      assert.equal((await addConversationMessage(id,f.buyer.id,'After stop')).status,'listing_unavailable');
+      assert.equal((await shareSellerContact(id,f.seller.id)).status,'listing_unavailable');
+    }
+    assert.equal(await prisma.conversationMessage.count({where:{conversationId:id}}),1);
+  } finally { await f.cleanup(); }
+});
 
 test('PostgreSQL seller administration can preview an existing account with no listings', { timeout: 20_000 }, async t => {
   if (!localDatabaseEnabled()) return t.skip('Only the disposable loopback PostgreSQL test database is permitted.');
@@ -87,7 +121,7 @@ test('PostgreSQL active sellers retain public browsing and idempotent conversati
     assert.equal(await f.conversationCount(), 1);
     assert.equal(await f.messageCount(), 1);
     const existing = await f.create();
-    assert.equal(existing.status, 'existing');
+    assert.equal(existing.status, 'sent');
     assert.equal(existing.conversation?.id, created.conversation?.id);
     assert.equal(await f.conversationCount(), 1);
     assert.equal(await f.messageCount(), 1);
@@ -178,7 +212,7 @@ test('PostgreSQL disabling a seller after contact preflight prevents the pending
     }
     return result;
   });
-  let pending: ReturnType<typeof createConversationForListing> | undefined;
+  let pending: ReturnType<typeof startConversationForListing> | undefined;
   try {
     pending = f.create();
     await preflightComplete;
@@ -213,8 +247,9 @@ test('PostgreSQL concurrent first-contact requests recover the single existing c
   });
   try {
     const results = await Promise.all([f.create(), f.create()]);
-    assert.deepEqual(results.map(result => result.status).sort(), ['created', 'existing']);
+    assert.deepEqual(results.map(result => result.status).sort(), ['created', 'sent']);
     assert.equal(results[0].conversation?.id, results[1].conversation?.id);
+    assert.equal(await prisma.conversationMessage.count({ where: { conversationId: results[0].conversation!.id } }), 2);
     assert.equal(await f.conversationCount(), 1); assert.equal(await f.messageCount(), 1);
   } finally { resume(); await f.cleanup(); }
 });
@@ -223,7 +258,7 @@ for (const participant of ['seller', 'buyer'] as const) {
   test(`PostgreSQL disabling the ${participant} after an existing-thread read prevents its pending replay`, { timeout: 30_000 }, async t => {
     if (!localDatabaseEnabled()) return t.skip('Only the disposable loopback PostgreSQL test database is permitted.');
     const f = await fixture();
-    let pending: ReturnType<typeof createConversationForListing> | undefined;
+    let pending: ReturnType<typeof startConversationForListing> | undefined;
     let resume!: () => void;
     const mayContinue = new Promise<void>(resolve => { resume = resolve; });
     try {

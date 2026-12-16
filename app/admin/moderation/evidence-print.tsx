@@ -86,11 +86,6 @@ function Preview({ packet, endpoint, close }: { packet: PrintPacket; endpoint: s
           </section>}
           {!!packet.decisions?.length && <section><h2>القرارات الإدارية</h2><History rows={packet.decisions}/></section>}
           {!!packet.events?.length && <section><h2>سجل إجراءات القضية</h2><History rows={packet.events}/></section>}
-          {packet.annexes?.map((a,i)=><section className={styles.annex} key={i}>
-            <h2>ملحق {(i+1).toLocaleString('ar-SA')} • محادثة أخرى بين الطرفين</h2>
-            <p>أُرفقت بطلب منفصل من السجل المتاح عند إعداد الخطاب عن الإعلان رقم <bdi>{a.listingId}</bdi>.</p>
-            <Messages rows={a.messages}/>
-          </section>)}
           <footer>
             <p>وتفضّلوا بقبول فائق الاحترام والتقدير.</p>
             <div><span>موضع الختم</span><strong>منصة سوق حمد</strong></div>
@@ -100,8 +95,8 @@ function Preview({ packet, endpoint, close }: { packet: PrintPacket; endpoint: s
     </div>,document.body);
 }
 
-export function EvidencePrint({ endpoint, available, relatedIds }: {
-  endpoint: string; available: PrintSection[]; relatedIds: string[];
+export function EvidencePrint({ endpoint, available }: {
+  endpoint: string; available: PrintSection[];
 }) {
   const [authority,setAuthority] = useState('');
   const [reference,setReference] = useState('');
@@ -113,8 +108,7 @@ export function EvidencePrint({ endpoint, available, relatedIds }: {
   const [error,setError] = useState('');
   const [packet,setPacket] = useState<PrintPacket|null>(null);
   const download = mode === 'download';
-  const annexes = !download && sections.includes('messages') ? relatedIds : [];
-  const scope = JSON.stringify([mode,authority,reference,purpose,sections,annexes]);
+  const scope = JSON.stringify([mode,authority,reference,purpose,sections]);
   const valid = confirmed === scope && [reference,authority,purpose].every(v=>v.trim().length>=2);
   async function prepare() {
     if (!valid || busy) return;
@@ -123,7 +117,7 @@ export function EvidencePrint({ endpoint, available, relatedIds }: {
     try {
       const response = await fetch(endpoint,{ method:'PATCH',cache:'no-store',headers:{'Content-Type':'application/json'},
         body: JSON.stringify({ action: download ? 'evidence_download' : 'evidence_print', reference,authority,purpose,
-          sections: download ? available : sections, ...(annexes.length && { relatedIds: annexes }) }) });
+          sections: download ? available : sections }) });
       if (!response.ok) {
         const result = await response.json();
         setError(result.error === 'evidence_media_incomplete' ? 'لم يكتمل حفظ الوسائط. أعد محاولة الحفظ أولًا.'
@@ -164,7 +158,6 @@ export function EvidencePrint({ endpoint, available, relatedIds }: {
           <input type="checkbox" checked={sections.includes(key)}
             onChange={e=>{ setSections(e.target.checked?[...sections,key]:sections.filter(k=>k!==key)); setConfirmed(''); }}/>
           {printSections[key]}</label>)}
-        {!!annexes.length && <p>ملاحق المحادثات المحددة للخطاب {annexes.length.toLocaleString('ar-SA')}</p>}
       </div>}
       <label className="flex items-center gap-2 border-t pt-3">
         <input type="checkbox" checked={confirmed===scope} onChange={e=>setConfirmed(e.target.checked?scope:'')}/>

@@ -7,6 +7,8 @@ export const cleanupLabels = {
   visits: 'تفاصيل الزيارات',
   receipts: 'سجلات تسليم الإشعارات',
   conversations: 'المحادثات',
+  emptyConversations: 'المحادثات الفارغة',
+  endedListingConversations: 'محادثات الإعلانات المنتهية',
   listings: 'الإعلانات المحذوفة',
   uploads: 'مهام تنظيف الرفع',
   objects: 'مهام تنظيف الصور',

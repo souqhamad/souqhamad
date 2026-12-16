@@ -146,7 +146,7 @@ test('the listing-report route returns 409 when another moderator already resolv
 test('one report request changes its listing and decision while stale closed reports cannot change the listing', async t => {
   const request = environment(t);
   process.env.SMARTSTORE_MARKETPLACE_STORE = 'file';
-  for (const [action, expected] of [['delete_listing', 'deleted'], ['reject_listing', 'rejected']] as const) {
+  for (const [action, expected] of [['reject_listing', 'rejected']] as const) {
     const listing = memoryStore.createHistoricalListingForTests({ sellerId: `atomic-seller-${randomUUID()}`, category: 'furniture', title: 'Atomic report fixture' });
     memoryStore.setListingModerationStatus(listing.id, 'published');
     const publishedAt = memoryStore.getListing(listing.id)!.firstPublishedAt;
@@ -159,7 +159,7 @@ test('one report request changes its listing and decision while stale closed rep
     assert.equal(memoryStore.getListing(listing.id)!.status, expected);
     assert.equal(memoryStore.getListing(listing.id)!.compliance.humanDecision, 'block');
     assert.equal(memoryStore.getListing(listing.id)!.firstPublishedAt, publishedAt);
-    const stale = await resolveReport(request(`/api/admin/moderation/reports/${report.id}`, 'PATCH', { action: 'delete_listing' }), {
+    const stale = await resolveReport(request(`/api/admin/moderation/reports/${report.id}`, 'PATCH', { action: 'reject_listing' }), {
       params: Promise.resolve({ reportId: report.id }),
     });
     assert.equal(stale.status, 409);
@@ -169,7 +169,7 @@ test('one report request changes its listing and decision while stale closed rep
   memoryStore.setListingModerationStatus(listing.id, 'published');
   const report = memoryStore.reportListing(listing.id, `dismissed-buyer-${randomUUID()}`, 'fraud').report!;
   memoryStore.setReportModerationStatus(report.id, 'dismissed');
-  const stale = await resolveReport(request(`/api/admin/moderation/reports/${report.id}`, 'PATCH', { action: 'delete_listing' }), {
+  const stale = await resolveReport(request(`/api/admin/moderation/reports/${report.id}`, 'PATCH', { action: 'reject_listing' }), {
     params: Promise.resolve({ reportId: report.id }),
   });
   assert.equal(stale.status, 409);
@@ -189,7 +189,7 @@ test('a missing report target leaves its open decision untouched and locks evide
     listing: { findUnique: async () => null, update: async () => assert.fail('an absent target must not be written') },
     adminAuditLog: { create: async () => assert.fail('no decision was made') },
   }));
-  const response = await resolveReport(request('/api/admin/moderation/reports/report', 'PATCH', { action: 'delete_listing' }), {
+  const response = await resolveReport(request('/api/admin/moderation/reports/report', 'PATCH', { action: 'reject_listing' }), {
     params: Promise.resolve({ reportId: 'report' }),
   });
   assert.equal(response.status, 404);
@@ -207,7 +207,7 @@ test('report listing actions reject guests and ordinary customers before persist
   for (const token of [undefined, customerToken]) {
     const response = await resolveReport(new Request('https://example.test/api/admin/moderation/reports/report', {
       method: 'PATCH', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify({ action: 'delete_listing' }),
+      body: JSON.stringify({ action: 'reject_listing' }),
     }), { params: Promise.resolve({ reportId: 'report' }) });
     assert.equal(response.status, token ? 403 : 401);
   }

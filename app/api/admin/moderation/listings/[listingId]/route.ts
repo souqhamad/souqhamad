@@ -1,7 +1,6 @@
-import { assertStaffMutationAccess, withStaffMutationProtection } from '@/lib/auth/staff-mutation';
+import { withStaffMutationProtection } from '@/lib/auth/staff-mutation';
 import { z } from 'zod';
 
-import { setListingModerationStatus } from '@/agent/marketplace/repository';
 import { enforceApiRateLimit } from '@/lib/api/rate-limit';
 import { rejectOversizedRequest } from '@/lib/api/request-size';
 import { hasVerifiedModeratorAccess } from '@/lib/auth/authorization';
@@ -18,18 +17,6 @@ type RouteContext = {
     listingId: string;
   }>;
 };
-
-function getModerationStatus(action: z.infer<typeof moderationActionSchema>['action']) {
-  if (action === 'approve') {
-    return 'published';
-  }
-
-  if (action === 'delete') {
-    return 'deleted';
-  }
-
-  return 'rejected';
-}
 
 async function enforceModerationMutationRateLimit(
   request: Request,
@@ -48,6 +35,7 @@ export async function PATCH(request: Request, context: RouteContext) {
 }
 
 async function patchWithCurrentAccess(request: Request, context: RouteContext) {
+  void context;
   const session = getAuthSession(request);
 
   if (!session) {
@@ -93,17 +81,6 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
     );
   }
 
-  const { listingId } = await context.params;
-  const result = await setListingModerationStatus(
-    listingId,
-    getModerationStatus(parsed.data.action),
-    session.user,
-    tx => assertStaffMutationAccess(tx, session, 'moderator'),
-  );
-
-  if (result.status === 'not_found') {
-    return Response.json({ error: 'listing_not_found' }, { status: 404 });
-  }
-
-  return Response.json(result);
+  return Response.json({ error: 'report_required',
+    message: 'تُعالج القرارات الإدارية على الإعلان من خلال بلاغ مرتبط به.' }, { status: 409 });
 }

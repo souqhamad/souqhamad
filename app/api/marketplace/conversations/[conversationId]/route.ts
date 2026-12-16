@@ -6,6 +6,7 @@ import {
   blockConversationUser,
   deleteConversationMessageForUser,
   deleteConversationForUser,
+  findConversationForListing,
   getConversationBlockStatus,
   getConversationForUser,
   hasReportedConversation,
@@ -22,6 +23,8 @@ import { enforceApiRateLimit } from '@/lib/api/rate-limit';
 import { rejectOversizedRequest } from '@/lib/api/request-size';
 import { getAuthSession } from '@/lib/auth/session';
 import { notifyConversationMessage } from '@/lib/push/conversation-notifications';
+
+import { POST as startConversation } from '../route';
 
 export const dynamic = 'force-dynamic';
 
@@ -69,6 +72,17 @@ type RouteContext = {
   }>;
 };
 
+// A legacy client opens a pending address. Resolve it only for this session's
+// buyer and never accept a seller, buyer or conversation id from the payload.
+async function resolveThread(id: string, user: NonNullable<ReturnType<typeof getAuthSession>>['user']) {
+  if (!id.startsWith('pending-')) return { id };
+  const found = await findConversationForListing(id.slice(8), user);
+  if (found.status === 'existing') return { id: found.conversation.id };
+  if (found.status !== 'none') return null;
+  return { id, pending: { id, listingId: found.listing.id, listing: found.listing,
+    buyerId: user.id, sellerId: found.listing.sellerId, status: 'open', messages: [] } };
+}
+
 export async function GET(request: Request, context: RouteContext) {
   const session = getAuthSession(request);
 
@@ -82,7 +96,10 @@ export async function GET(request: Request, context: RouteContext) {
     );
   }
 
-  const { conversationId } = await context.params;
+  const thread = await resolveThread((await context.params).conversationId, session.user);
+  if (!thread) return Response.json({ error: 'conversation_not_found' }, { status: 404 });
+  if (thread.pending) return Response.json({ conversation: thread.pending, isReported: false }, { headers: noStoreHeaders });
+  const conversationId = thread.id;
   if (!await phoneDenial(session.user)) {
     await markConversationsDeliveredForUser([conversationId], session.user.id);
     await markConversationReadForUser(conversationId, session.user.id);
@@ -119,7 +136,9 @@ export async function DELETE(request: Request, context: RouteContext) {
   const denial = await phoneDenial(session.user);
   if (denial) return denial;
 
-  const { conversationId } = await context.params;
+  const thread = await resolveThread((await context.params).conversationId, session.user);
+  if (!thread || thread.pending) return Response.json({ error: 'conversation_not_found' }, { status: 404 });
+  const conversationId = thread.id;
   const result = await deleteConversationForUser(conversationId, session.user.id);
   if (result.status === 'deletion_restricted') {
     return Response.json(deletionRestrictedError, { status: 403, headers: noStoreHeaders });
@@ -191,7 +210,17 @@ export async function POST(request: Request, context: RouteContext) {
     );
   }
 
-  const { conversationId } = await context.params;
+  const address = (await context.params).conversationId;
+  if (address.startsWith('pending-') && ('body' in parsed.data || parsed.data.action === 'share_contact')) {
+    const headers = new Headers(request.headers);
+    headers.delete('content-length');
+    return startConversation(new Request(request.url, {
+      method: 'POST', headers, body: JSON.stringify({ listingId: address.slice(8), ...parsed.data }),
+    }));
+  }
+  const thread = await resolveThread(address, session.user);
+  if (!thread || thread.pending) return Response.json({ error: 'conversation_not_found' }, { status: 404 });
+  const conversationId = thread.id;
   const action = 'action' in parsed.data ? parsed.data.action : 'send_message';
   const messageBody = 'body' in parsed.data ? parsed.data.body : '';
   const idempotency = await reserveIdempotencyKey(request, {
@@ -275,6 +304,17 @@ export async function POST(request: Request, context: RouteContext) {
   if (result.status === 'conversation_closed') {
     const responseBody = {
       error: 'conversation_closed',
+      conversation: result.conversation,
+    };
+
+    return completeConversationResponse(idempotency, responseBody, 409);
+  }
+
+  if (result.status === 'listing_unavailable') {
+    const responseBody = {
+      error: 'listing_unavailable',
+      message: 'لا يمكن إرسال رسائل أو مشاركة رقم التواصل بعد توقف نشر الإعلان.',
+      listingStatus: result.listingStatus,
       conversation: result.conversation,
     };
 

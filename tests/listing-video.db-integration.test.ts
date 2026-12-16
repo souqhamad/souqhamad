@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import {
-  beginListingVideo, cleanupListingVideos, getListingVideo, removeListingVideo, reviewListingVideo, submitListingVideo,
+  beginListingVideo, cleanupListingVideos, getListingVideo, removeListingVideo, submitListingVideo,
 } from '@/agent/marketplace/listing-video';
 import { inspectListingVideo } from '@/agent/marketplace/listing-video-media';
 import { removeListingMediaForStaff } from '@/agent/marketplace/repository';
@@ -86,7 +86,7 @@ test('listing videos publish directly and keep the current clip if promotion fai
     qualityScore: 100, createdAt: new Date(index),
     originalUrl: '/test.webp', displayUrl: '/test.webp', thumbnailUrl: '/test.webp',
   })) });
-  const signed = getAuthSession(new Request('http://localhost/api/admin/moderation/videos', {
+  const signed = getAuthSession(new Request(`http://localhost/api/admin/listings/${listingId}/media`, {
     headers: { authorization: 'Bearer ' + createSignedSession(staff) },
   }))!;
   const objects = new Set<string>();
@@ -128,8 +128,8 @@ test('listing videos publish directly and keep the current clip if promotion fai
   await assert.rejects(getListingVideo(listingId, undefined, true), /listing_video_not_found/);
   assert.equal((await submitListingVideo(listingId, owner, first)).published, true);
   assert.equal((await submitListingVideo(listingId, owner, first)).published, true);
-  assert.equal((await getListingVideo(listingId)).review, null);
-  assert.equal((await getListingVideo(listingId, owner)).review, null);
+  assert.equal('review' in await getListingVideo(listingId), false);
+  assert.equal('review' in await getListingVideo(listingId, owner), false);
   const firstUrl = (await getListingVideo(listingId, undefined, true)).url;
   assert.match(firstUrl!, /^https:\/\/images\.example\.test\/listing-videos\/v1\//);
   const firstObject = '/public-fixture' + new URL(firstUrl!).pathname;
@@ -146,19 +146,19 @@ test('listing videos publish directly and keep the current clip if promotion fai
   assert.deepEqual(Buffer.from(await partial.arrayBuffer()), fixture.subarray(0, 16));
   assert.equal((await preview(first, foreignListingId)).status, 404);
 
-  // The previous release's manually reviewed rows remain historical records.
+  // Retain legacy pending rows only for the existing timed cleanup path.
   await prisma.listingVideo.create({ data: { id: rejected, listingId, status: 'pending', sizeBytes: fixture.length,
     expiresAt: new Date(Date.now() + 60_000), createdAt: new Date(0) } });
   objects.add(`/private-fixture/video-intake/v1/${rejected}.mp4`);
 
   await upload(next);
+  assert.equal((await prisma.listingVideo.findUniqueOrThrow({ where: { id: rejected } })).status, 'retired');
   failNextPublicWrite = true;
   await assert.rejects(submitListingVideo(listingId, owner, next), /listing_video_storage_failed/);
   assert.equal((await getListingVideo(listingId, undefined, true)).url, firstUrl);
   assert.equal((await submitListingVideo(listingId, owner, next)).published, true);
   assert.equal((await getListingVideo(listingId)).approved?.id, next);
-  assert.equal((await prisma.listingVideo.findUniqueOrThrow({ where: { id: rejected } })).status, 'pending');
-  await assert.rejects(reviewListingVideo(rejected, signed, true), /listing_video_superseded/);
+  assert.equal((await prisma.listingVideo.findUniqueOrThrow({ where: { id: rejected } })).status, 'retired');
   await prisma.listingVideo.updateMany({ where: { listingId }, data: { expiresAt: new Date(0) } });
   await cleanupListingVideos(listingId);
   assert.equal(objects.has(firstObject), false);

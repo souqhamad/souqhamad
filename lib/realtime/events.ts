@@ -69,7 +69,7 @@ type RealtimePayloadByType = {
   };
   commission_updated: {
     commissionId: string;
-    listingId: string;
+    listingId: string | null;
     sellerId: string;
     status: string;
     reason:

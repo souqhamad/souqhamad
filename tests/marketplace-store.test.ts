@@ -300,6 +300,7 @@ test('deleting a conversation hides it only from the deleting participant', () =
     'buyer:conversation-delete-local',
   );
   assert.equal(opened.status, 'created');
+  assert.equal(addConversationMessage(opened.conversation?.id ?? '', 'buyer:conversation-delete-local', 'Interested').status, 'sent');
 
   const deleted = deleteConversationForUser(
     opened.conversation?.id ?? '',

@@ -120,7 +120,7 @@ test('deduplicates customer conversation creation requests', async () => {
       id: 'buyer:conversation-api-idempotency',
       email: 'buyer-conversation@example.com',
     });
-    const requestBody = JSON.stringify({ listingId: listing.id });
+    const requestBody = JSON.stringify({ listingId: listing.id, body: 'Is this still available?' });
     const requestInit = {
       method: 'POST',
       headers: {

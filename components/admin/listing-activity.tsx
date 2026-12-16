@@ -43,7 +43,7 @@ const auditLabels: Record<string, string> = {
   update_listing: 'تعديل الإعلان', approve_listing: 'اعتماد الإعلان', reject_listing: 'رفض الإعلان', delete_listing: 'حذف الإعلان',
 };
 const videoStatus: Record<string, string> = {
-  uploading: 'جارٍ الرفع', pending: 'قيد المراجعة', approved: 'معتمد', rejected: 'مرفوض',
+  uploading: 'جارٍ الرفع', pending: 'غير منشور', approved: 'منشور', rejected: 'غير منشور',
 };
 const reportStatus: Record<string, string> = { open: 'مفتوح', reviewed: 'تمت المراجعة', dismissed: 'مغلق' };
 const number = new Intl.NumberFormat('ar-SA', { maximumFractionDigits: 2 });

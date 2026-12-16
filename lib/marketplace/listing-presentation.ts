@@ -268,7 +268,7 @@ export function formatAttributeValue(key: string, value: unknown): string {
       electric: 'كهربائي',
       gas: 'غاز',
       valid: 'سليم',
-      pending: 'بانتظار المراجعة',
+      pending: 'معلّق',
       rejected: 'مرفوض',
       approved: 'معتمد',
       needs_review: 'يحتاج مراجعة',

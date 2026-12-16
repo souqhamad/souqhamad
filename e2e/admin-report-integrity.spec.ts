@@ -29,46 +29,41 @@ async function controlledRealtime(page: Page) {
   });
 }
 
-test('compact reports keep filters on return and explain protected deletion in details', async ({ page, baseURL }) => {
+test('compact listing and conversation reports keep filters on return and explain protected deletion', async ({ page, baseURL }) => {
   await prepare(page, baseURL!);
   await controlledRealtime(page);
   const conversation = { id: 'chat', reason: 'conversation_report', createdAt: now, status: 'dismissed',
     conversationId: 'thread', conversation: { id: 'thread', listing: { id: '42' }, messages: [] } };
-  const profile = { id: 'person', reason: 'profile_report', createdAt: now, status: 'reviewed',
-    targetUser: { name: 'معلن الاختبار' }, conversation: null };
-  const dismissed = { ...profile, id: 'second', status: 'dismissed', targetUser: { name: 'معلن ثان' } };
-  let retained = [profile, dismissed];
+  const listingReport = { ...report, id: 'listing-report', status: 'dismissed', listing: { ...listing, id: '42' } };
   await page.route('**/api/admin/moderation?**', async route => {
     const params = new URL(route.request().url()).searchParams;
     if (params.has('view')) return route.fallback();
     const focused = params.get('reportId');
     const kind = params.get('type');
-    const rows = [conversation, ...retained];
     return route.fulfill({ json: {
-      listings: [], reports: !kind && !focused ? [report] : [],
-      userReports: focused ? rows.filter(row => row.id === focused)
-        : kind === 'Conversation' ? [conversation] : kind === 'Report' ? [] : rows,
+      listings: [],
+      reports: focused ? focused === listingReport.id ? [listingReport] : []
+        : kind !== 'Conversation' ? [listingReport] : [],
+      userReports: focused ? focused === conversation.id ? [conversation] : []
+        : !kind || kind === 'Conversation' ? [conversation] : [],
       deletionBlocked: focused ? 'الأدلة محفوظة لحين انتهاء المهلة' : null,
     } });
   });
   await page.goto('/admin/moderation');
   const type = page.locator('select[name=type]');
-  await expect(page.getByRole('link', { name: /عرض التفاصيل/ })).toHaveCount(4);
+  await expect(page.getByRole('link', { name: /عرض التفاصيل/ })).toHaveCount(2);
   await expect(page.locator('.admin-evidence')).toHaveCount(0);
   await expect(type.locator('option')).toHaveText(['كل الأنواع', 'بلاغات الإعلانات', 'بلاغات المحادثات']);
-  const profiles = page.locator('#profile-reports');
-  await expect(profiles.getByRole('link', { name: /عرض التفاصيل/ })).toHaveCount(2);
-  await profiles.getByRole('link', { name: /معلن الاختبار/ }).click();
-  await expect(page).toHaveURL(/reportId=person/);
+  await type.selectOption('Report');
+  await expect(page.getByRole('link', { name: /عرض التفاصيل/ })).toHaveCount(1);
+  await page.getByRole('link', { name: /عرض التفاصيل/ }).click();
+  await expect(page).toHaveURL(/reportId=listing-report/);
   await expect(page.getByText('الأدلة محفوظة لحين انتهاء المهلة')).toBeVisible();
   await expect(page.getByRole('button', { name: 'حذف البلاغ' })).toBeDisabled();
   await page.getByRole('link', { name: 'العودة إلى البلاغات' }).click();
-  await expect(type).toHaveValue('');
-  await type.selectOption('Report');
-  await expect(profiles).toHaveCount(0);
+  await expect(type).toHaveValue('Report');
   await expect(page.locator('#conversation-reports')).toHaveCount(0);
   await type.selectOption('Conversation');
-  await expect(profiles).toHaveCount(0);
   await page.getByRole('link', { name: /محادثة الإعلان 42/ }).click();
   await expect(page).toHaveURL(/reportId=chat/);
   await expect(type).toHaveCount(0);
@@ -78,12 +73,6 @@ test('compact reports keep filters on return and explain protected deletion in d
   await expect(type).toHaveValue('Conversation');
   await expect(page.getByRole('link', { name: /عرض التفاصيل/ })).toHaveCount(1);
   await expect(page.getByRole('link', { name: /محادثة الإعلان 42/ })).toBeVisible();
-  await page.goto('/admin/moderation?type=Profile');
-  await expect(type).toHaveValue('');
-  await expect(profiles.getByRole('link', { name: /عرض التفاصيل/ })).toHaveCount(2);
-  retained = [];
-  await page.reload();
-  await expect(page.getByRole('link', { name: /عرض التفاصيل/ })).toHaveCount(2);
   await expect(page.locator('#profile-reports, a[href="#profile-reports"]')).toHaveCount(0);
 });
 
@@ -117,7 +106,7 @@ test('a late moderation read cannot replace the newer queue after another realti
   } finally { release.resolve(); }
 });
 
-for (const action of ['reject_listing', 'delete_listing'] as const) {
+for (const action of ['reject_listing'] as const) {
   for (const alreadyResolved of [false, true]) {
     test(`report ${action} uses one atomic request and handles an already-resolved decision: ${alreadyResolved}`, async ({ page, baseURL }) => {
       await prepare(page, baseURL!);
@@ -132,7 +121,7 @@ for (const action of ['reject_listing', 'delete_listing'] as const) {
             return route.fulfill({ status: 400, json: { error: 'separate_listing_write_forbidden' } });
           }
           current = { ...current, status: alreadyResolved ? 'dismissed' : 'reviewed', listing: {
-            ...current.listing, status: alreadyResolved ? 'published' : action === 'delete_listing' ? 'deleted' : 'rejected',
+            ...current.listing, status: alreadyResolved ? 'published' : 'rejected',
           } };
           return route.fulfill({ status: alreadyResolved ? 409 : 200, json: alreadyResolved
             ? { error: 'report_already_resolved' } : { status: 'reviewed', report: current } });
@@ -145,7 +134,7 @@ for (const action of ['reject_listing', 'delete_listing'] as const) {
       await page.goto('/admin/moderation');
       await expect(page.getByRole('button', { name: 'رفض الإعلان', exact: true })).toHaveCount(0);
       await page.getByRole('link', { name: /عرض التفاصيل/ }).click();
-      await page.getByRole('button', { name: action === 'delete_listing' ? 'حذف الإعلان' : 'رفض الإعلان', exact: true }).click();
+      await page.getByRole('button', { name: 'رفض الإعلان', exact: true }).click();
       await page.getByRole('dialog', { name: 'تأكيد إجراء البلاغ', exact: true })
         .getByRole('button', { name: 'تنفيذ الإجراء', exact: true }).click();
       await expect.poll(() => writes.length).toBe(1);
@@ -153,13 +142,13 @@ for (const action of ['reject_listing', 'delete_listing'] as const) {
         ? 'عولج هذا البلاغ مسبقًا. لم يُنفذ الإجراء على الإعلان.'
         : 'تم تنفيذ إجراء البلاغ.', { exact: true })).toBeVisible();
       expect(writes).toEqual([{ path: `/api/admin/moderation/reports/${report.id}`, body: { action } }]);
-      expect(current.listing.status).toBe(alreadyResolved ? 'published' : action === 'delete_listing' ? 'deleted' : 'rejected');
+      expect(current.listing.status).toBe(alreadyResolved ? 'published' : 'rejected');
     });
   }
 }
 
-type ModerationFlow = 'listing' | 'conversation' | 'delete-listing-report' | 'delete-conversation-report';
-const moderationFlows: ModerationFlow[] = ['listing', 'conversation', 'delete-listing-report', 'delete-conversation-report'];
+type ModerationFlow = 'conversation' | 'delete-listing-report' | 'delete-conversation-report';
+const moderationFlows: ModerationFlow[] = ['conversation', 'delete-listing-report', 'delete-conversation-report'];
 const uncertainResult = 'تعذر تأكيد نتيجة الإجراء. حدّث القائمة للتحقق قبل المحاولة مجددًا.';
 
 function flowHeading(flow: ModerationFlow, id: string, title: string) {
@@ -173,7 +162,7 @@ function queueForFlow(flow: ModerationFlow, id: string, title: string, missing =
     createdAt: now, conversation: { id: `conversation-${id}`, status: 'active', listing: { id }, messages: [] },
   };
   return {
-    listings: !missing && flow === 'listing' ? [{ ...listing, id, title, status: 'pending' }] : [],
+    listings: [],
     reports: !missing && flow === 'delete-listing-report'
       ? [{ ...report, id, status: 'reviewed', listing: { ...listing, title } }] : [],
     userReports: !missing && (flow === 'conversation' || flow === 'delete-conversation-report') ? [conversation] : [],
@@ -181,13 +170,11 @@ function queueForFlow(flow: ModerationFlow, id: string, title: string, missing =
 }
 
 async function startModerationFlow(page: Page, flow: ModerationFlow) {
-  if (flow !== 'listing' && !new URL(page.url()).searchParams.has('reportId')) {
+  if (!new URL(page.url()).searchParams.has('reportId')) {
     await page.getByRole('link', { name: /عرض التفاصيل/ }).click();
     await expect(page.getByRole('link', { name: 'العودة إلى البلاغات' })).toBeVisible();
   }
-  if (flow === 'listing') {
-    await page.getByRole('button', { name: 'اعتماد', exact: true }).click();
-  } else if (flow === 'conversation') {
+  if (flow === 'conversation') {
     await page.getByRole('button', { name: 'توثيق المراجعة', exact: true }).click();
   } else {
     await page.getByRole('button', { name: 'حذف البلاغ', exact: true }).click();
@@ -197,7 +184,7 @@ async function startModerationFlow(page: Page, flow: ModerationFlow) {
 }
 
 function flowActionButton(page: Page, flow: ModerationFlow) {
-  return page.getByRole('button', { name: flow === 'listing' ? 'اعتماد' : flow === 'conversation' ? 'توثيق المراجعة' : 'حذف البلاغ', exact: true });
+  return page.getByRole('button', { name: flow === 'conversation' ? 'توثيق المراجعة' : 'حذف البلاغ', exact: true });
 }
 
 for (const flow of moderationFlows) {

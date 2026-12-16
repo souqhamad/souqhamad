@@ -130,5 +130,4 @@
   }
   .paper { font-size: 10.5pt; isolation: auto; }
   .watermarks { position: fixed; }
-  .annex { break-before: page; }
 }

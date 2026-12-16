@@ -11,12 +11,33 @@ import { sendNativePushToUser } from './native-push';
 import { sendWebPush } from './web-push';
 
 type NotifyConversationMessageInput = {
-  conversation: Conversation;
-  message: ConversationMessage;
+  conversation: Pick<Conversation, 'id' | 'buyerId' | 'sellerId'> & Partial<Conversation>;
+  message: Pick<ConversationMessage, 'senderId' | 'body' | 'status' | 'type'> & Partial<ConversationMessage>;
   senderName?: string | null;
 };
 
-function getConversationRecipientId(conversation: Conversation, senderId: string) {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// The first-message endpoint combines several result unions (new send,
+// existing thread, and contact share). Build a minimal notification payload
+// from unknown values so this boundary stays type-safe even as those result
+// shapes evolve; contact shares and malformed results are not push messages.
+export function toConversationMessageNotification(
+  conversation: unknown,
+  message: unknown,
+  senderName?: string | null,
+): NotifyConversationMessageInput | null {
+  if (!isRecord(conversation) || !isRecord(message)) return null;
+  const { id, buyerId, sellerId } = conversation;
+  const { senderId, body, status, type } = message;
+  if (typeof id !== 'string' || typeof buyerId !== 'string' || typeof sellerId !== 'string' ||
+      typeof senderId !== 'string' || typeof body !== 'string' || status !== 'sent' || type !== 'text') return null;
+  return { conversation: { id, buyerId, sellerId }, message: { senderId, body, status, type }, senderName };
+}
+
+function getConversationRecipientId(conversation: Pick<Conversation, 'buyerId' | 'sellerId'>, senderId: string) {
   if (conversation.buyerId === senderId) {
     return conversation.sellerId;
   }

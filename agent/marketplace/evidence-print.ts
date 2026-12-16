@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { sectionKeys, type PrintRequest } from '@/lib/admin/evidence-print';
 import { userReportKind } from '@/lib/admin/report-kind';
 import type { EvidenceSource } from './evidence';
-import { scopeEvidence, caseHistory, relatedConversations } from './evidence-scope';
+import { scopeEvidence, caseHistory } from './evidence-scope';
 
 const officialText = z.string().trim().min(2).max(120).regex(/^[^\p{Cc}\p{Cf}]+$/u);
 const relatedIds = z.array(z.string().trim().min(1).max(128)).max(20)
@@ -42,9 +42,7 @@ export async function loadEvidencePrint(
   }) : [];
   if (listing && selected.has('media') && (owner.captureStatus !== 'complete' || assets.some(a => a.status !== 'stored' || !a.sha256)))
     return { error: 'evidence_media_incomplete' } as const;
-  const annexes = request.relatedIds?.length
-    ? await relatedConversations(tx, item, request.relatedIds, 1, selected.has('participants')) : [];
-  if (!annexes || annexes.some(t => !t.messages?.length)) return { error: 'related_unavailable' } as const;
+  if (request.relatedIds?.length) return { error: 'related_unavailable' } as const;
   const statements = listing && snapshot.listing ? await tx.$queryRaw<Array<{reason:string; details:string|null;createdAt:Date;status:string}>>`
     SELECT r.reason, r.details, r."createdAt", r.status FROM "EvidenceCase" e
     JOIN "Report" r ON e."sourceId"=r.id WHERE e."sourceType"='Report' AND e."listingId"=${item.listingId}
@@ -64,7 +62,6 @@ export async function loadEvidencePrint(
     participants: snapshot.participants, listingId: item.listingId ?? undefined,
     ...(selected.has('listing') && { listing: snapshot.listing }),
     ...(selected.has('messages') && { messages: snapshot.messages }),
-    ...(annexes.length && { annexes: annexes.map(({listingId,messages})=>({listingId,messages})) }),
     ...(assets.length && { assets: assets.map(({id,mediaType,status,sha256,byteLength,createdAt}) =>
       ({ id, mediaType, status, createdAt, ...(download && { sha256, byteLength }) })) }),
     ...history,

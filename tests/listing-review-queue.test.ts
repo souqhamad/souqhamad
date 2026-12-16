@@ -7,7 +7,7 @@ import { listModerationQueuePage, listSellerListingsPage } from '@/agent/marketp
 import { marketplaceTextAnalyzer } from '@/agent/marketplace/text-understanding';
 import { textAnalysis } from './helpers/text-understanding';
 
-test('pending listings and reports stay separate until an administrator acts', async t => {
+test('moderation inbox exposes report records without a standalone pending-listing queue', async t => {
   t.mock.method(marketplaceTextAnalyzer, 'peek', () => textAnalysis());
   const previous = process.env.SMARTSTORE_MARKETPLACE_STORE;
   process.env.SMARTSTORE_MARKETPLACE_STORE = 'file';
@@ -18,14 +18,11 @@ test('pending listings and reports stay separate until an administrator acts', a
     const published = store.createHistoricalListingForTests({ sellerId: 'report-owner', title: 'Published fixture', category: 'other' });
     store.publishListing(published.id);
     store.reportListing(published.id, 'queue-buyer', 'fraud');
-    const queue = store.listModerationQueue();
-    assert.ok(queue.listings.some(item => item.id === listing.id));
+    const queue = await listModerationQueuePage({ limit: 48 });
+    assert.deepEqual(queue.listings, []);
     assert.ok(queue.reports.some(item => item.listingId === published.id));
-    assert.ok(!queue.listings.some(item => item.id === published.id));
     assert.equal(store.getListing(published.id)?.status, 'published');
-    store.setListingModerationStatus(listing.id, 'published');
-    assert.equal(store.getListing(listing.id)?.compliance.humanDecision, 'allow');
-    assert.ok(!store.listModerationQueue().listings.some(item => item.id === listing.id));
+    assert.equal(store.getListing(listing.id)?.status, 'pending');
   } finally {
     if (previous === undefined) delete process.env.SMARTSTORE_MARKETPLACE_STORE;
     else process.env.SMARTSTORE_MARKETPLACE_STORE = previous;
@@ -57,7 +54,7 @@ test('seller review filters reflect only their own pending and rejected listings
   assert.deepEqual((await firstPage()).reviewStatuses, []);
 });
 
-test('database review queue pages only pending listings in stable order', async t => {
+test('database moderation inbox does not query a standalone pending-listing queue', async t => {
   const originalListingFind = prisma.listing.findMany;
   const queries: Prisma.ListingFindManyArgs[] = [];
   prisma.listing.findMany = t.mock.fn(async (args: Prisma.ListingFindManyArgs) => {
@@ -83,12 +80,8 @@ test('database review queue pages only pending listings in stable order', async 
     assert.deepEqual(groups[0].orderBy, [{ _max: { createdAt: 'desc' } }, { listingId: 'asc' }]);
     assert.equal(groups[0].skip, 5);
     assert.equal(groups[0].take, 6);
-    assert.equal(queries.length, 1);
-    const [query] = queries;
-    assert.deepEqual(query.where, { status: 'pending' });
-    assert.deepEqual(query.orderBy, [{ updatedAt: 'desc' }, { id: 'desc' }]);
-    assert.equal(query.skip, 5);
-    assert.equal(query.take, 6);
+    assert.equal(queries.length, 0);
+    assert.deepEqual(result.listings, []);
   } finally {
     prisma.listing.findMany = originalListingFind;
     prisma.report.groupBy = originalGroupBy;

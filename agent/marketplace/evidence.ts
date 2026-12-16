@@ -12,7 +12,7 @@ import { hasVerifiedAdminAccess, isPlatformOwner } from '@/lib/auth/authorizatio
 import type { AuthSession } from '@/lib/auth/session';
 import { noStoreHeaders } from '@/lib/api/no-store';
 import { createAdminAuditLog } from '@/lib/admin/audit';
-import { caseHistory, scopeEvidence, sharedOwner, relatedConversations } from './evidence-scope';
+import { caseHistory, scopeEvidence, sharedOwner } from './evidence-scope';
 import { downloadEvidence } from './evidence-archive';
 import { deleteEvidenceObject, readEvidenceObject, readEvidenceSource, storeEvidenceObject } from './object-storage';
 import { enqueueEvidenceObjectCleanup } from './image-object-cleanup';
@@ -85,7 +85,7 @@ export async function hasProtectedUserEvidence(userId: string, tx: Prisma.Transa
   return Boolean(linked?.present);
 }
 
-export function evidenceMutationResponse(error: unknown) {
+export function evidenceMutationResponse(error: unknown): Response {
   const message = error instanceof Error ? error.message : '';
   if (/evidence_protected|evidence_copy_pending/.test(message)) {
     return Response.json({ error: 'evidence_protected', message: 'المحتوى مرتبط بقضية محفوظة. يمكن إخفاؤه، ولا يمكن إتلاف الأدلة المحمية.' }, { status: 409, headers: noStoreHeaders });
@@ -198,6 +198,41 @@ async function caseEvent(tx: Prisma.TransactionClient, caseId: string, actorId: 
   await createAdminAuditLog(tx, { adminId: actor?.id ?? null, action: 'manage_evidence', targetType: 'evidence_case', targetId: caseId, metadata: { operation: action, ...payload } });
 }
 
+// Recheck the exact report, direction and originating thread under the pair
+// lock before lifting. A personal block or a different case never qualifies.
+async function restrictionForCase(tx: Prisma.TransactionClient, item: {
+  sourceType: string; sourceId: string; participantIds: string[]; conversationIds: string[];
+}) {
+  if (item.sourceType !== 'UserReport' || item.conversationIds.length !== 1 || item.participantIds.length !== 2) return null;
+  const [a,b] = item.participantIds;
+  const [conversationId] = item.conversationIds;
+  const decisions = await tx.userReport.findMany({
+    where: { OR: [{ reporterId: a, targetUserId: b }, { reporterId: b, targetUserId: a }],
+      resolution: { in: ['restrict','close_conversation'] }, resolvedAt: { not: null } },
+    select: { id: true, reporterId: true, targetUserId: true, conversationId: true }, take: 2,
+  });
+  const decision = decisions[0];
+  if (decisions.length !== 1 || decision.id !== item.sourceId || decision.conversationId !== conversationId ||
+      decision.reporterId !== a || decision.targetUserId !== b) return null;
+  const [blocks, conversation, openReports] = await Promise.all([
+    tx.userBlock.findMany({ where: { reason: 'admin_moderation', OR: [
+      { blockerId: a, blockedId: b }, { blockerId: b, blockedId: a },
+    ] }, select: { id: true, blockerId: true, blockedId: true, conversationId: true } }),
+    tx.conversation.findUnique({ where: { id: conversationId }, select: {
+      id: true, status: true, buyer: { select: { deletedAt: true, closedBy: true, archiveUntil: true } },
+      seller: { select: { deletedAt: true, closedBy: true, archiveUntil: true } },
+    } }),
+    tx.userReport.count({ where: { conversationId, status: 'open' } }),
+  ]);
+  const exactBlock = blocks.find(block => block.blockerId === a && block.blockedId === b && block.conversationId === conversationId);
+  // A pairwide or different-thread admin block is independent and must stay.
+  if (blocks.some(block => block.id !== exactBlock?.id) || !conversation || openReports > 0) return null;
+  const accountsAvailable = [conversation.buyer, conversation.seller].every(user =>
+    !user.deletedAt && !user.closedBy && (!user.archiveUntil || user.archiveUntil <= new Date()));
+  if (!accountsAvailable || (!exactBlock && conversation.status !== 'closed')) return null;
+  return { id: exactBlock?.id, conversationId };
+}
+
 export async function readCaseEvidence(sourceType: EvidenceSource, sourceId: string, actorId: string, request: Request) {
   if (!evidenceEnabled()) return Response.json({ error: 'database_evidence_required' }, { status: 503, headers: noStoreHeaders });
   const evidenceCase = await prisma.evidenceCase.findUnique({ where: { sourceType_sourceId: { sourceType, sourceId } } });
@@ -223,13 +258,13 @@ export async function readCaseEvidence(sourceType: EvidenceSource, sourceId: str
   }
   const page = Math.max(1, Math.min(100_000, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1));
   const messages = snapshot.messages ?? [];
-  const [assets, history, disposalBlocked] = await Promise.all([
+  const [assets, history, disposalBlocked, restriction] = await Promise.all([
     sourceType === 'Report' ? prisma.evidenceAsset.findMany({ where: { caseId: owner.id },
       orderBy: [{ createdAt: 'asc' },{ id: 'asc' }], select: { id: true, status: true, mediaType: true } }) : [],
-    caseHistory(prisma, evidenceCase, page), disposalReason(prisma, evidenceCase),
+    caseHistory(prisma, evidenceCase, page), disposalReason(prisma, evidenceCase), restrictionForCase(prisma, evidenceCase),
   ]);
   await caseEvent(prisma, evidenceCase.id, actorId, 'case.viewed', { page });
-  return Response.json({ disposalBlocked, evidenceCase: {
+  return Response.json({ disposalBlocked, canLiftRestriction: !!restriction, evidenceCase: {
     status: evidenceCase.status, captureStatus: owner.captureStatus, retainUntil: evidenceCase.retainUntil,
     legalHold: evidenceCase.legalHold, closedAt: evidenceCase.closedAt,
     snapshot: { ...snapshot, messages: messages.slice((page-1)*50,page*50) },
@@ -244,19 +279,17 @@ export async function actOnCaseEvidence(sourceType: EvidenceSource, sourceId: st
   if (action === 'evidence_related') {
     const parsed = relatedSchema.safeParse(payload);
     if (sourceType !== 'UserReport' || !parsed.success) return Response.json({ error: 'invalid_request' }, { status: 400, headers: noStoreHeaders });
-    const { ids, page = 1 } = parsed.data;
+    const { ids } = parsed.data;
     const data = await prisma.$transaction(async tx => {
       await assertStaffMutationAccess(tx, session, 'moderator');
       const item = await tx.evidenceCase.findUnique({ where: { sourceType_sourceId: { sourceType,sourceId } } });
       if (!item || !(await scopeEvidence(tx,item))) return null;
-      const rows = await relatedConversations(tx,item,ids,page);
-      if (!rows) return null;
-      await caseEvent(tx,item.id,session.user.id,'case.related_viewed',{ ids: ids ?? [],page });
-      return { threads: rows.slice(0,20), hasMore: rows.length > 20 };
+      // Older dashboards may still request annexes. Never enumerate other chats.
+      if (ids?.length || item.conversationIds.length !== 1) return null;
+      return { threads: [], hasMore: false };
     }, { isolationLevel: 'RepeatableRead' });
     return Response.json(data ?? { error: 'related_unavailable' }, { status: data ? 200 : 409, headers: noStoreHeaders });
   }
-  if (action === 'evidence_dispose' && !isPlatformOwner(session)) return Response.json({ error: 'owner_required' }, { status: 403, headers: noStoreHeaders });
   if (action !== 'evidence_retry' && !(await hasVerifiedAdminAccess(session))) {
     return Response.json({ error: action === 'evidence_print' ? 'admin_required' : 'owner_required' }, { status: 403, headers: noStoreHeaders });
   }
@@ -282,6 +315,9 @@ export async function actOnCaseEvidence(sourceType: EvidenceSource, sourceId: st
   }
   const reason = 'reason' in payload && typeof payload.reason === 'string' ? payload.reason.trim().slice(0, 500) : '';
   const days = action === 'evidence_extend' && 'days' in payload ? Number(payload.days) : 0;
+  // Owner and appointed admin choose whether disposal also lifts the admin
+  // restriction between the two accounts; keeping it is the safe default.
+  const liftRestriction = action === 'evidence_dispose' && 'liftRestriction' in payload && payload.liftRestriction === true;
   if (action !== 'evidence_retry' && reason.length < 5) return Response.json({ error: 'reason_required' }, { status: 400 });
   if (action === 'evidence_extend' && days !== retentionDays) return Response.json({ error: 'invalid_retention_days' }, { status: 400 });
   if (action === 'evidence_dispose' && (!('confirmation' in payload) || payload.confirmation !== 'إتلاف الأدلة')) return Response.json({ error: 'confirmation_required' }, { status: 400 });
@@ -293,13 +329,13 @@ export async function actOnCaseEvidence(sourceType: EvidenceSource, sourceId: st
     if (!current) return { error: 'evidence_not_found', status: 404 };
     if (current.status === 'disposed') return { error: 'evidence_disposed', status: 409 };
     if (current.status === 'disposing' && action !== 'evidence_dispose') return { error: 'evidence_disposal_in_progress', status: 409 };
-    await assertStaffMutationAccess(tx, session, action === 'evidence_dispose' ? 'owner' : action === 'evidence_retry' ? 'moderator' : 'admin');
+    await assertStaffMutationAccess(tx, session, action === 'evidence_retry' ? 'moderator' : 'admin');
     if (action === 'evidence_dispose') {
       const message = await disposalReason(tx, current);
       if (message) return { error: 'evidence_retention_protected', message, status: 409 };
       const assets = await tx.evidenceAsset.findMany({ where: { caseId: current.id } });
       for (const asset of assets) await enqueueEvidenceObjectCleanup(tx, asset);
-      await caseEvent(tx, current.id, session.user.id, 'case.owner_disposal_authorized', {
+      await caseEvent(tx, current.id, session.user.id, isPlatformOwner(session) ? 'case.owner_disposal_authorized' : 'case.admin_disposal_authorized', {
         reason, previousStatus: current.status, previousCaptureStatus: current.captureStatus,
         legalHold: current.legalHold, retainUntil: current.retainUntil?.toISOString() ?? null,
       });
@@ -311,7 +347,7 @@ export async function actOnCaseEvidence(sourceType: EvidenceSource, sourceId: st
       await tx.evidenceCase.update({ where: { id: current.id }, data: { legalHold: action === 'evidence_hold' } });
     }
     await caseEvent(tx, current.id, session.user.id, action, { reason, days });
-    return { caseId: current.id };
+    return { caseId: current.id, participantIds: current.participantIds };
   });
   if ('error' in result) return Response.json({ error: result.error, message: result.message }, { status: result.status, headers: noStoreHeaders });
   if (action === 'evidence_retry') await copyEvidenceAssets(sourceType, sourceId);
@@ -320,14 +356,33 @@ export async function actOnCaseEvidence(sourceType: EvidenceSource, sourceId: st
     try { for (const asset of assets) await deleteEvidenceObject(asset.objectKey); }
     catch { return Response.json({ error: 'evidence_disposal_incomplete' }, { status: 503, headers: noStoreHeaders }); }
     await prisma.$transaction(async tx => {
+      if (liftRestriction && sourceType === 'UserReport' && result.participantIds.length === 2) {
+        const pair = JSON.stringify([...result.participantIds].sort());
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(771207, hashtext(${pair}))`;
+      }
+      await lockCaseEntities(tx, sourceType, sourceId);
       await lockEvidenceWrites(tx);
+      await assertStaffMutationAccess(tx, session, 'admin');
       const current = await tx.evidenceCase.findUniqueOrThrow({ where: { id: result.caseId } });
       if (current.status === 'disposed') return;
       if (current.status !== 'disposing') throw new Error('evidence_disposal_state_changed');
       await tx.evidenceAsset.deleteMany({ where: { caseId: current.id } });
       await tx.evidenceEvent.deleteMany({ where: { caseId: current.id } });
       await tx.evidenceCase.update({ where: { id: current.id }, data: { snapshot: {}, snapshotHash: '', participantIds: [], conversationIds: [], listingId: null, status: 'disposed', captureStatus: 'disposed', disposedAt: new Date() } });
-      await caseEvent(tx, current.id, session.user.id, 'case.disposed', { reason });
+      const restriction = liftRestriction && await restrictionForCase(tx, current);
+      let liftedRestriction = false;
+      let reopenedConversation = false;
+      if (restriction) {
+        liftedRestriction = restriction.id
+          ? (await tx.userBlock.deleteMany({ where: { id: restriction.id, reason: 'admin_moderation', conversationId: restriction.conversationId } })).count === 1
+          : true;
+        if (liftedRestriction) reopenedConversation = (await tx.conversation.updateMany({
+          where: { id: restriction.conversationId, status: 'closed', buyer: { deletedAt: null, closedBy: null }, seller: { deletedAt: null, closedBy: null } },
+          data: { status: 'open' },
+        })).count === 1;
+      }
+      await caseEvent(tx, current.id, session.user.id, 'case.disposed', { reason, liftRestriction,
+        liftedRestriction, reopenedConversation });
     });
   }
   return Response.json({ status: 'completed' }, { headers: noStoreHeaders });

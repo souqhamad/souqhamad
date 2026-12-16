@@ -28,7 +28,7 @@ import { contactSearchHeaders } from '@/lib/admin/contact-search';
 
 type CommissionRecord = {
   id: string;
-  listingId: string;
+  listingId: string | null;
   sellerId: string;
   productValue: number | null;
   commissionRatePercent: 1;
@@ -356,10 +356,12 @@ export default function AdminCommissionsPage() {
 
                   <dl className="grid gap-4 sm:grid-cols-2"><div><dt className="text-xs text-muted-foreground">قيمة البيع</dt><dd className="mt-1 text-lg font-semibold"><CommissionAmount value={commission.productValue} /></dd></div><div><dt className="text-xs text-muted-foreground">رسوم المنصة</dt><dd className="mt-1 text-lg font-semibold"><CommissionAmount value={commission.commissionAmount} /></dd></div></dl>
                   <div className="flex flex-wrap gap-4 text-sm">
-                    {commission.createdAt && <span>الإنشاء: {formatDate(commission.createdAt)}</span>}
+                    {commission.createdAt && <span>وقت تسجيل البيع: {formatDate(commission.createdAt)}</span>}
                     <span>آخر تحديث: {formatDate(commission.updatedAt)}</span>
                     {commission.paidAt && <span>السداد: {formatDate(commission.paidAt)}</span>}
-                    <Link className="text-primary underline" href={`/admin/listings?listingId=${encodeURIComponent(commission.listingId)}`}>عرض الإعلان</Link>
+                    {commission.listingId
+                      ? <Link className="text-primary underline" href={`/admin/listings?listingId=${encodeURIComponent(commission.listingId)}`}>عرض الإعلان</Link>
+                      : <span className="text-muted-foreground">محتوى الإعلان أُتلف إداريًا</span>}
                     <Link className="text-primary underline" href={`/admin/users?userId=${encodeURIComponent(commission.sellerId)}`}>ملف المعلن</Link>
                     <Link className="text-primary underline" href={`/admin/audit-log?targetType=commission&targetId=${encodeURIComponent(commission.id)}`}>سجل الإجراءات</Link>
                   </div>

@@ -1,7 +1,7 @@
 export const printSections = {
   participants: 'بيانات الحساب والتواصل والتوثيق',
   listing: 'الإعلان وتفاصيله',
-  messages: 'المحادثات وجميع الرسائل وقت حفظ البلاغ',
+  messages: 'المحادثة محل البلاغ ورسائلها وقت الحفظ',
   media: 'الصور والمقاطع المحفوظة',
   history: 'سجل القضية والقرارات والتغييرات',
 };
@@ -29,7 +29,6 @@ export type PrintPacket = {
   original: PrintRow;
   participants?: PrintRow[];
   listing?: PrintRow | null;
-  annexes?: Array<{listingId: string; messages: PrintRow[]}>;
   listingId?: string;
   statements?: PrintRow[];
   messages?: PrintRow[];

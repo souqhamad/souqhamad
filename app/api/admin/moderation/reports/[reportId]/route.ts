@@ -15,7 +15,7 @@ const maxReportModerationActionRequestBytes = 4 * 1024;
 
 const reportActionSchema = z.object({
   groupKey: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-  action: z.enum(['review', 'dismiss', 'reject_listing', 'delete_listing']),
+  action: z.enum(['review', 'dismiss', 'reject_listing']),
 });
 
 type RouteContext = {
@@ -97,7 +97,7 @@ async function patchWithCurrentAccess(request: Request, context: RouteContext) {
     reportId,
     getReportStatus(parsed.data.action),
     session.user,
-    parsed.data.action === 'delete_listing' ? 'deleted' : parsed.data.action === 'reject_listing' ? 'rejected' : undefined,
+    parsed.data.action === 'reject_listing' ? 'rejected' : undefined,
     tx => assertStaffMutationAccess(tx, session, 'moderator'),
     parsed.data.groupKey,
   );

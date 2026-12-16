@@ -80,17 +80,17 @@ test('PostgreSQL separates profiles, conversations and listings and exposes prot
   const targetUserId = f.seller.id;
   const conversation = await prisma.conversation.create({ data: { listingId, buyerId: reporterId, sellerId: targetUserId } });
   await prisma.conversationMessage.create({ data: { conversationId: conversation.id, senderId: reporterId, body: 'Test evidence' } });
-  const profile = await prisma.userReport.create({ data: { reporterId, targetUserId, reason: 'profile_report' } });
+  await prisma.userReport.create({ data: { reporterId, targetUserId, reason: 'profile_report' } });
   const chat = await prisma.userReport.create({ data: { reporterId, targetUserId, reason: 'fraud', conversationId: conversation.id } });
-  const removed = await prisma.userReport.create({ data: { reporterId, targetUserId, reason: 'conversation_report', status: 'dismissed' } });
+  const removed = await prisma.userReport.create({ data: { reporterId, targetUserId, reason: 'conversation_report', conversationId: conversation.id, status: 'dismissed' } });
   const ad = await prisma.report.create({ data: { listingId, reporterId, reason: 'fraud' } });
   const conversations = await listModerationQueuePage({}, undefined, { reporterId, type: 'Conversation' });
   assert.deepEqual(conversations.reports, []);
   assert.deepEqual(new Set(conversations.userReports.map(r => r.id)), new Set([chat.id, removed.id]));
   assert.equal(conversations.userReports.find(r => r.id === chat.id)?.conversation?.messages.length, 0);
   const profiles = await listModerationQueuePage({}, undefined, { reporterId, type: 'Profile' });
-  assert.deepEqual(profiles.userReports.map(r => r.id), [profile.id]);
-  assert.equal(profiles.totals?.open, 1);
+  assert.deepEqual(profiles.userReports, [], 'legacy advertiser reports are not presented as conversation moderation');
+  assert.equal(profiles.totals?.open, 0);
   const ads = await listModerationQueuePage({}, undefined, { reporterId, type: 'Report' });
   assert.deepEqual(ads.reports.map(r => r.id), [ad.id]);
   assert.deepEqual(ads.userReports, []);
@@ -136,27 +136,25 @@ test('PostgreSQL concurrent report resolutions preserve one decision and one aud
   assert.deepEqual(audits[0].metadata, { previousStatus: 'open', nextStatus: saved.status, listingId: listing.id });
 });
 
-test('PostgreSQL report listing actions commit the decision listing and both audits together', { timeout: 20_000 }, async t => {
+test('PostgreSQL report rejection commits the decision listing and both audits together', { timeout: 20_000 }, async t => {
   if (!enabled()) return t.skip('Requires the disposable loopback PostgreSQL test database.');
   const f = await fixture(t);
   const firstPublishedAt = new Date('2026-01-01T12:00:00Z');
-  for (const [action, status] of [['reject_listing', 'rejected'], ['delete_listing', 'deleted']] as const) {
-    const listing = await prisma.listing.create({ data: {
-      sellerId: f.seller.id, category: 'furniture', title: 'Atomic report target', status: 'published', firstPublishedAt,
-    } });
-    const report = await prisma.report.create({ data: { listingId: listing.id, reporterId: f.buyer.id, reason: 'fraud' } });
-    const response = await resolveReport(new Request(`https://example.test/api/admin/moderation/reports/${report.id}`, {
-      method: 'PATCH', headers: { Authorization: `Bearer ${f.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ action }),
-    }), { params: Promise.resolve({ reportId: report.id }) });
-    assert.equal(response.status, 200);
-    const savedListing = await prisma.listing.findUniqueOrThrow({ where: { id: listing.id } });
-    assert.equal(savedListing.status, status);
-    assert.equal((savedListing.compliance as { humanDecision?: string }).humanDecision, 'block');
-    assert.equal(savedListing.firstPublishedAt?.getTime(), firstPublishedAt.getTime());
-    assert.equal((await prisma.report.findUniqueOrThrow({ where: { id: report.id } })).status, 'reviewed');
-    assert.equal(await prisma.adminAuditLog.count({ where: { targetId: { in: [listing.id, report.id] }, adminId: f.owner.id } }), 2);
-    assert.equal((await prisma.evidenceCase.findUniqueOrThrow({ where: { sourceType_sourceId: { sourceType: 'Report', sourceId: report.id } } })).status, 'closed');
-  }
+  const listing = await prisma.listing.create({ data: {
+    sellerId: f.seller.id, category: 'furniture', title: 'Atomic report target', status: 'published', firstPublishedAt,
+  } });
+  const report = await prisma.report.create({ data: { listingId: listing.id, reporterId: f.buyer.id, reason: 'fraud' } });
+  const response = await resolveReport(new Request(`https://example.test/api/admin/moderation/reports/${report.id}`, {
+    method: 'PATCH', headers: { Authorization: `Bearer ${f.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'reject_listing' }),
+  }), { params: Promise.resolve({ reportId: report.id }) });
+  assert.equal(response.status, 200);
+  const savedListing = await prisma.listing.findUniqueOrThrow({ where: { id: listing.id } });
+  assert.equal(savedListing.status, 'rejected');
+  assert.equal((savedListing.compliance as { humanDecision?: string }).humanDecision, 'block');
+  assert.equal(savedListing.firstPublishedAt?.getTime(), firstPublishedAt.getTime());
+  assert.equal((await prisma.report.findUniqueOrThrow({ where: { id: report.id } })).status, 'reviewed');
+  assert.equal(await prisma.adminAuditLog.count({ where: { targetId: { in: [listing.id, report.id] }, adminId: f.owner.id } }), 2);
+  assert.equal((await prisma.evidenceCase.findUniqueOrThrow({ where: { sourceType_sourceId: { sourceType: 'Report', sourceId: report.id } } })).status, 'closed');
 });
 
 test('PostgreSQL concurrent dismiss and listing deletion cannot apply a losing report decision', { timeout: 20_000 }, async t => {
@@ -169,16 +167,16 @@ test('PostgreSQL concurrent dismiss and listing deletion cannot apply a losing r
   const decide = (action: string) => resolveReport(new Request(`https://example.test/api/admin/moderation/reports/${report.id}`, {
     method: 'PATCH', headers: { Authorization: `Bearer ${f.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ action }),
   }), { params: Promise.resolve({ reportId: report.id }) });
-  const responses = await Promise.all([decide('dismiss'), decide('delete_listing')]);
+  const responses = await Promise.all([decide('dismiss'), decide('reject_listing')]);
   assert.deepEqual(responses.map(response => response.status).sort(), [200, 409]);
   const moderator = await prisma.user.findUniqueOrThrow({ where: { id: f.owner.id }, select: { updatedAt: true } });
   assert.equal(moderator.updatedAt.getTime(), profileUpdatedAt.getTime(),
     'Moderating a report must not update the acting staff account');
   const winner = await prisma.report.findUniqueOrThrow({ where: { id: report.id } });
-  const expectedListingStatus = winner.status === 'dismissed' ? 'published' : 'deleted';
+  const expectedListingStatus = winner.status === 'dismissed' ? 'published' : 'rejected';
   assert.equal((await prisma.listing.findUniqueOrThrow({ where: { id: listing.id } })).status, expectedListingStatus);
   assert.equal(await prisma.adminAuditLog.count({ where: { targetId: report.id, targetType: 'report' } }), 1);
-  assert.equal(await prisma.adminAuditLog.count({ where: { targetId: listing.id, targetType: 'listing' } }), expectedListingStatus === 'deleted' ? 1 : 0);
+  assert.equal(await prisma.adminAuditLog.count({ where: { targetId: listing.id, targetType: 'listing' } }), expectedListingStatus === 'rejected' ? 1 : 0);
   const later = await decide('reject_listing');
   assert.equal(later.status, 409);
   assert.equal((await prisma.listing.findUniqueOrThrow({ where: { id: listing.id } })).status, expectedListingStatus);
@@ -203,7 +201,7 @@ test('PostgreSQL a failed report audit rolls back its listing decision and evide
     } }));
   }));
   await assert.rejects(() => resolveReport(new Request(`https://example.test/api/admin/moderation/reports/${report.id}`, {
-    method: 'PATCH', headers: { Authorization: `Bearer ${f.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'delete_listing' }),
+    method: 'PATCH', headers: { Authorization: `Bearer ${f.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'reject_listing' }),
   }), { params: Promise.resolve({ reportId: report.id }) }), /injected_report_audit_failure/);
   assert.equal((await prisma.listing.findUniqueOrThrow({ where: { id: listing.id } })).status, 'published');
   assert.equal((await prisma.report.findUniqueOrThrow({ where: { id: report.id } })).status, 'open');

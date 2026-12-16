@@ -4,7 +4,7 @@ export const adminListingStatusOptions: Array<{ value: ListingStatus | 'all'; la
   { value: 'all', label: 'كل الحالات' },
   { value: 'draft', label: 'مسودة' },
   { value: 'submitting', label: 'جارٍ تجهيز النشر' },
-  { value: 'pending', label: 'قيد المراجعة' },
+  { value: 'pending', label: 'معلّق' },
   { value: 'published', label: 'منشور' },
   { value: 'paused', label: 'موقوف' },
   { value: 'sold', label: 'مباع' },
