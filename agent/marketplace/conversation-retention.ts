@@ -19,12 +19,12 @@ function eligible(now: Date, reason: Reason, id?: string) {
         AND m.status='sent' AND m.type<>'conversation_hidden')
       AND NOT EXISTS (SELECT 1 FROM "ConversationMessage" m WHERE m."conversationId"=c.id
         AND m.status='sent' AND m.type<>'conversation_hidden' AND m."createdAt" > ${cutoff})
-      AND l.status NOT IN ('published', 'paused')
+      AND l.status <> 'published'
       ${terminalListing}`;
   return Prisma.sql`
     SELECT c.id, c."listingId", c."buyerId", c."sellerId" FROM "Conversation" c
     JOIN "Listing" l ON l.id=c."listingId"
-    WHERE c."buyerId"<>c."sellerId" AND c.status='open'
+    WHERE c."buyerId"<>c."sellerId"
       ${due}
       ${id ? Prisma.sql`AND c.id=${id}` : Prisma.empty}
       AND NOT EXISTS (SELECT 1 FROM "UserBlock" u WHERE u.reason='admin_moderation'
@@ -41,9 +41,10 @@ function eligible(now: Date, reason: Reason, id?: string) {
     ORDER BY c."createdAt", c.id LIMIT 20`;
 }
 
-// Inactive threads, whether open or closed, are removed after 30 days without
-// a successfully sent message. A later message resets the clock; reports,
-// evidence, administrative restrictions and unsettled fees keep them protected.
+// Inactive threads, including self-closed threads, are removed after 30 days
+// without a successfully sent message once their listing is no longer published.
+// Reports, evidence, administrative restrictions, account archives and
+// unsettled fees keep them protected.
 async function cleanup(reason: Reason, now: Date, db: typeof prisma) {
   if (process.env.SMARTSTORE_MARKETPLACE_STORE !== 'database') return 0;
   const rows = await db.$queryRaw<Array<{ id: string; listingId: string; buyerId: string; sellerId: string }>>(eligible(now, reason));

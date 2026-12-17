@@ -946,8 +946,6 @@ test('terminal listing cleanup waits for 30 days, honors republication, fees, re
   const clean = (time: number) => cleanupEndedListingConversations(new Date(time), scoped);
   try {
     assert.equal(await clean(Date.now() + 90 * day), 0);
-    await setStatus('paused');
-    assert.equal(await clean(Date.now() + 90 * day), 0);
     for (const status of ['rejected','deleted','sold'] as const) {
       const ended = (await setStatus(status)).conversationEndedAt!;
       assert.ok(ended);
@@ -1012,7 +1010,7 @@ test('old empty conversations stay hidden from the seller and clean after 30 day
   } finally { await cleanup(f); }
 });
 
-test('new messages restore hidden threads, and both hides must age before unprotected cleanup', { skip: !enabled }, async () => {
+test('new messages reset retention, while restrictions, fees and published listings protect inactive threads', { skip: !enabled }, async () => {
   const f = await fixture();
   const conversationId = f.conversation.id;
   const day = 86_400_000;
@@ -1053,9 +1051,6 @@ test('new messages restore hidden threads, and both hides must age before unprot
       reason: 'admin_moderation' } });
     assert.equal(await clean(72), 0);
     await prisma.userBlock.delete({ where: { id: restriction.id } });
-    await prisma.conversation.update({ where: { id: conversationId }, data: { status: 'closed' } });
-    assert.equal(await clean(72), 0);
-    await prisma.conversation.update({ where: { id: conversationId }, data: { status: 'open' } });
     const fee = await prisma.commission.create({ data: { listingId: f.listing.id, sellerId: f.seller.id } });
     assert.equal(await clean(72), 0);
     await prisma.commission.update({ where: { id: fee.id }, data: { status: 'paid' } });
@@ -1065,10 +1060,34 @@ test('new messages restore hidden threads, and both hides must age before unprot
       assert.equal(await clean(72), 0);
     });
     await prisma.listing.update({ where: { id: f.listing.id }, data: { status: 'paused' } });
-    assert.equal(await clean(72), 0, 'paused ads retain conversations despite two-sided hiding');
-    await prisma.listing.update({ where: { id: f.listing.id }, data: { status: 'sold' } });
-    assert.equal(await clean(72), 1, 'a terminal ad permits cleanup only after its 30-day period');
+    assert.equal(await clean(72), 1, 'a paused ad does not retain an inactive chat indefinitely');
     assert.equal(await prisma.conversationMessage.count({ where: { conversationId } }), 0);
+    await prisma.listing.update({ where: { id: f.listing.id }, data: { status: 'sold' } });
+    assert.equal(await clean(72), 0, 'a removed conversation is not counted again');
+    assert.ok(await prisma.conversation.findUnique({ where: { id: f.unrelated.id } }));
+  } finally { await cleanup(f); }
+});
+
+test('a self-closed conversation becomes eligible after account archive expires', { skip: !enabled }, async () => {
+  const f = await fixture();
+  const day = 86_400_000;
+  const now = Date.now();
+  const scoped = Object.create(prisma);
+  Object.defineProperty(scoped, '$queryRaw', { value: async (sql: Parameters<typeof prisma.$queryRaw>[0]) =>
+    (await prisma.$queryRaw<Array<{ id: string }>>(sql)).filter(row => row.id === f.conversation.id) });
+  Object.defineProperty(scoped, '$transaction', { value: prisma.$transaction.bind(prisma) });
+  try {
+    await prisma.listing.update({ where: { id: f.listing.id }, data: { status: 'sold' } });
+    await prisma.user.update({ where: { id: f.buyer.id }, data: {
+      deletedAt: new Date(now), closedBy: 'self', archiveUntil: new Date(now + 30 * day),
+    } });
+    await prisma.conversation.update({ where: { id: f.conversation.id }, data: { status: 'closed' } });
+
+    assert.equal(await cleanupEndedListingConversations(new Date(now + 29 * day), scoped), 0,
+      'the account archive protects the conversation until its deadline');
+    assert.equal(await cleanupEndedListingConversations(new Date(now + 31 * day), scoped), 1,
+      'an unreported closed conversation is cleaned after its message and archive deadlines');
+    assert.equal(await prisma.conversation.findUnique({ where: { id: f.conversation.id } }), null);
     assert.ok(await prisma.conversation.findUnique({ where: { id: f.unrelated.id } }));
   } finally { await cleanup(f); }
 });
