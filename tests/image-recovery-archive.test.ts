@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
 import { deleteListingObject } from '@/agent/marketplace/object-storage';
 import { getImageRecoveryConfig, imageRecoveryKey } from '@/agent/marketplace/image-recovery';
+import { prisma } from '@/lib/db/prisma';
+import { mockDatabaseMethod } from './helpers/mock-database-method';
 
 const sourceBucket = 'listing-images';
 const recoveryBucket = 'private-recovery';
@@ -30,6 +32,7 @@ function removal(extra: Record<string, unknown> = {}) {
 }
 function mockStorage(t: TestContext, options: {
   copyError?: boolean; corrupt?: boolean; absentSource?: boolean; priorArchive?: boolean; denied?: boolean;
+  covered?: string[];
 } = {}) {
   const calls: Array<{ method: string; key: string; headers: Headers }> = [];
   const saved = new Set(options.priorArchive ? keys : []);
@@ -59,7 +62,8 @@ function mockStorage(t: TestContext, options: {
         '<CopyObjectResult><ETag>"copy"</ETag></CopyObjectResult>', { status: 200 });
     }
     assert.equal(method, 'DELETE');
-    if (!options.absentSource) assert.equal(saved.size, keys.length, 'every variant must be archived before any deletion');
+    if (!options.absentSource) assert.ok(keys.every(item => saved.has(item) || options.covered?.includes(item)),
+      'every variant must be covered before any deletion');
     return new Response(null, { status: options.absentSource ? 404 : 204 });
   });
   return calls;
@@ -108,6 +112,36 @@ test('unconfigured recovery preserves the existing deletion contract without rem
     calls.push(init?.method ?? 'GET'); return new Response(null, { status: 204 });
   });
   assert.equal(await removal(), true); assert.deepEqual(calls, ['DELETE', 'DELETE']);
+});
+
+for (const covered of [[], [keys[0]], keys]) test(`retained listing evidence covers only its own files (${covered.length} of 2)`, async t => {
+  environment(t, { SMARTSTORE_MARKETPLACE_STORE: 'database' });
+  mockDatabaseMethod(t, prisma.evidenceAsset, 'count', async () => 0);
+  mockDatabaseMethod(t, prisma.evidenceAsset, 'findMany', async () => {
+    return covered.map(key => ({ sourceUrl: `https://images.example.test/${key}` }));
+  });
+  const calls = mockStorage(t, { covered });
+  assert.equal(await removal(), true);
+  assert.deepEqual(calls.filter(call => call.method === 'PUT').map(call => call.key), keys.filter(key => !covered.includes(key)));
+  assert.deepEqual(calls.filter(call => call.method === 'DELETE').map(call => call.key), keys);
+});
+
+test('an outstanding evidence copy holds the whole removal, including files already covered', async t => {
+  environment(t, { SMARTSTORE_MARKETPLACE_STORE: 'database' });
+  mockDatabaseMethod(t, prisma.evidenceAsset, 'count', async () => 1);
+  const calls = mockStorage(t);
+  await assert.rejects(removal(), /evidence_copy_pending/);
+  assert.deepEqual(calls, []);
+});
+
+test('a failed recovery copy of the remaining variant prevents all public deletes', async t => {
+  environment(t, { SMARTSTORE_MARKETPLACE_STORE: 'database' });
+  mockDatabaseMethod(t, prisma.evidenceAsset, 'count', async () => 0);
+  mockDatabaseMethod(t, prisma.evidenceAsset, 'findMany', async () => [{ sourceUrl: `https://images.example.test/${keys[0]}` }]);
+  const calls = mockStorage(t, { covered: [keys[0]], denied: true });
+  await assert.rejects(removal(), /403/);
+  assert.deepEqual(calls.filter(call => call.method === 'PUT').map(call => call.key), [keys[1]]);
+  assert.equal(calls.some(call => call.method === 'DELETE'), false);
 });
 
 test('recovery rejects public, evidence, intake and path-traversal destinations', t => {

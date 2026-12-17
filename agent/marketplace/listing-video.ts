@@ -234,17 +234,29 @@ export async function cleanupListingVideos(listingId?: string, onCleanupFailure?
   const config = getVideoStorage();
   if (!config) return 0;
   const now = new Date();
+  const cutoff = retentionCutoff(now);
   const byListing = listingId ? { listingId } : {};
+  const deletedListing = { status: 'deleted', seller: { archiveUntil: null } } as const;
   await prisma.listingVideo.updateMany({
     where: {
       ...byListing,
       status: { not: 'retired' },
-      OR: [{ listingId: null }, { listing: { status: 'deleted', seller: { archiveUntil: null } } }, { status: 'uploading', expiresAt: { lte: now } }],
+      OR: [
+        { listingId: null },
+        { status: 'uploading', expiresAt: { lte: now } },
+        { status: { not: 'approved' }, listing: deletedListing },
+        // Only the current clip and poster share the deleted listing's clock.
+        // Older listings without a recorded transition use the same fallback as chats.
+        { status: 'approved', listing: { ...deletedListing, OR: [
+          { conversationEndedAt: { lte: cutoff } },
+          { conversationEndedAt: null, updatedAt: { lte: cutoff } },
+        ] } },
+      ],
     },
     data: { status: 'retired', cleanedAt: null },
   });
   await prisma.listingVideo.updateMany({
-    where: { ...byListing, listing: { seller: { archiveUntil: null } }, status: 'pending', createdAt: { lte: retentionCutoff(now) } },
+    where: { ...byListing, listing: { seller: { archiveUntil: null } }, status: 'pending', createdAt: { lte: cutoff } },
     // Legacy review-queue videos are retired after their retention period;
     // aging out is not an administrative rejection decision.
     data: { status: 'retired', cleanedAt: null },

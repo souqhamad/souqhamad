@@ -93,8 +93,10 @@ export async function processImageObjectCleanup(imageId: string, deadline = Date
           const policy = await prisma.imageObjectCleanup.findUnique({ where: { id: job.id },
             select: { leaseToken: true, preserveForRecovery: true } });
           if (!policy || policy.leaseToken !== leaseToken) return false;
+          // Retrying a cache purge must not restart the recovery clock after
+          // the public object has already been removed.
           completed = await deleteListingObject({ imageId: job.imageId, urls: job.urls,
-            requireCachePurge: true, preserveForRecovery: policy.preserveForRecovery, deadline });
+            requireCachePurge: true, preserveForRecovery: policy.preserveForRecovery, recoverySince: job.createdAt, deadline });
         }
         else if (job.imageId.startsWith('legacy-upload:') || directUploadId) {
           // An unknown attach commit may have reopened its attempt receipt. The
