@@ -15,6 +15,8 @@ import { persistGoogleUserRegistration } from '@/lib/auth/google';
 import { persistUserRegistration, selfAccountDeletionOperation } from '@/lib/auth/registration';
 import { acknowledgeReportNotification, listReportNotifications } from '@/lib/admin/report-notifications';
 import { processImageObjectCleanup } from '@/agent/marketplace/image-object-cleanup';
+import { imageRecoveryKey } from '@/agent/marketplace/image-recovery';
+import { cleanupListingVideos, getPublishedListingVideo } from '@/agent/marketplace/listing-video';
 import { mergeAppleAuthorization } from '@/lib/auth/apple-authorization';
 import { phoneDigest } from '@/lib/auth/phone-verification';
 import { listModerationQueuePage, listUserConversationsPage, setReportModerationStatus, setUserReportModerationStatus, reportListing, reportConversationUser } from '@/agent/marketplace/repository';
@@ -492,6 +494,96 @@ test('database administrative deletion blocks re-registration until explicit rea
     else process.env.SMARTSTORE_MARKETPLACE_STORE = previous.store;
     if (previous.owners === undefined) delete process.env.SMARTSTORE_ADMIN_EMAILS;
     else process.env.SMARTSTORE_ADMIN_EMAILS = previous.owners;
+  }
+});
+
+for (const state of ['open', 'closed after removal', 'closed 29 days ago'] as const)
+test(`only verified evidence covering the recovery window replaces the archive (${state})`, { skip: !enabled }, async t => {
+  const f = await fixture();
+  const id = randomUUID();
+  const source = `https://images.example.test/listings/${id}.webp`;
+  const env = { ...process.env };
+  Object.assign(process.env, {
+    SMARTSTORE_MARKETPLACE_STORE: 'database', SMARTSTORE_IMAGE_STORAGE: 's3',
+    SMARTSTORE_OBJECT_STORAGE_ENDPOINT: 'https://storage.example.test',
+    SMARTSTORE_OBJECT_STORAGE_BUCKET: 'public-listings', SMARTSTORE_OBJECT_STORAGE_PUBLIC_URL: 'https://images.example.test',
+    SMARTSTORE_OBJECT_STORAGE_ACCESS_KEY_ID: 'test-only', SMARTSTORE_OBJECT_STORAGE_SECRET_ACCESS_KEY: 'test-only',
+    SMARTSTORE_EVIDENCE_STORAGE_BUCKET: 'private-evidence', SMARTSTORE_IMAGE_RECOVERY_BUCKET: 'private-recovery',
+    CLOUDFLARE_API_TOKEN: 'test-only', CLOUDFLARE_ZONE_ID: 'test-zone',
+  });
+  const bytes = Buffer.from('fixture listing image');
+  const calls: string[] = [];
+  const publicPath = `/public-listings/listings/${id}.webp`;
+  const recoveryPath = '/private-recovery/' + imageRecoveryKey('public-listings', `listings/${id}.webp`);
+  const size = String(bytes.length);
+  let stored: Uint8Array | undefined;
+  let recoveryHash: string | null = null;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request, init?: RequestInit) => {
+    const { pathname, hostname } = new URL(String(url));
+    const method = init?.method ?? 'GET';
+    calls.push(`${method} ${pathname}`);
+    if (hostname === 'api.cloudflare.com' && method === 'POST') {
+      assert.deepEqual(JSON.parse(String(init?.body)), { files: [source] });
+      return Response.json({ success: true });
+    }
+    if (pathname === publicPath) {
+      if (method === 'GET') return new Response(bytes, { headers: { 'Content-Type': 'image/webp' } });
+      if (method === 'HEAD') return new Response(null, { headers: { 'Content-Length': size } });
+      if (method === 'DELETE') return new Response(null, { status: 204 });
+    }
+    if (pathname === recoveryPath) {
+      if (method === 'PUT') {
+        const headers = new Headers(init?.headers);
+        assert.equal(headers.get('x-amz-copy-source'), publicPath);
+        recoveryHash = headers.get('x-amz-meta-source-hash');
+        return new Response('<CopyObjectResult><ETag>"copied"</ETag></CopyObjectResult>');
+      }
+      if (method === 'HEAD' && recoveryHash) return new Response(null, {
+        headers: { 'Content-Length': size, 'x-amz-meta-source-hash': recoveryHash },
+      });
+    }
+    if (pathname.startsWith('/private-evidence/cases/')) {
+      if (method === 'PUT') {
+        stored = new Uint8Array(init?.body as Uint8Array);
+        return new Response(null, { status: 200 });
+      }
+      if (method === 'GET' && stored) return new Response(new Uint8Array(stored));
+    }
+    throw new Error('unexpected_storage_request');
+  });
+  try {
+    await prisma.listingImage.create({ data: { id, listingId: f.listing.id, originalUrl: source,
+      displayUrl: source, thumbnailUrl: source, qualityScore: 90, status: 'approved' } });
+    const report = await prisma.report.create({ data: { listingId: f.listing.id, reporterId: f.buyer.id, reason: 'fraud' } });
+    await copyEvidenceAssets('Report', report.id);
+    const asset = await prisma.evidenceAsset.findFirstOrThrow({ where: { caseId: 'Report:' + report.id } });
+    assert.equal(asset.sha256, evidenceHash(bytes));
+    if (state === 'closed 29 days ago') {
+      await prisma.report.update({ where: { id: report.id }, data: { status: 'reviewed' } });
+      await prisma.evidenceCase.update({ where: { id: asset.caseId }, data: {
+        closedAt: new Date(Date.now() - 29 * 86_400_000), retainUntil: new Date(Date.now() + 86_400_000),
+      } });
+    }
+    await prisma.listingImage.delete({ where: { id } });
+    if (state === 'closed after removal') {
+      await prisma.report.update({ where: { id: report.id }, data: { status: 'reviewed' } });
+    }
+    // The PostgreSQL clock can be a few milliseconds ahead of Node on Windows.
+    // Make only this receipt due, keeping its actual creation and retention times.
+    await prisma.imageObjectCleanup.update({ where: { imageId: id }, data: { nextAttemptAt: new Date(0) } });
+    calls.length = 0;
+    assert.equal(await processImageObjectCleanup(id), true);
+    const archive = state === 'closed 29 days ago'
+      ? [`HEAD ${publicPath}`, `PUT ${recoveryPath}`, `HEAD ${recoveryPath}`] : [];
+    assert.deepEqual(calls, [...archive, `DELETE ${publicPath}`, 'POST /client/v4/zones/test-zone/purge_cache']);
+    const response = await readCaseEvidence('Report', report.id, f.seller.id, new Request(`http://localhost/evidence?asset=${asset.id}`));
+    assert.equal(response.status, 200);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+  } finally {
+    for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key];
+    Object.assign(process.env, env);
+    await cleanup(f);
+    await prisma.imageObjectCleanup.deleteMany({ where: { imageId: id } });
   }
 });
 
@@ -1091,6 +1183,89 @@ test('a self-closed conversation becomes eligible after account archive expires'
     assert.ok(await prisma.conversation.findUnique({ where: { id: f.unrelated.id } }));
   } finally { await cleanup(f); }
 });
+
+for (const reported of [false, true]) test(
+  `deleted listing retains its video and poster for 30 days (reported: ${reported})`,
+  { skip: !enabled }, async t => {
+    const f = await fixture();
+    const listingId = f.listing.id;
+    const original = Buffer.alloc(32, 7);
+    const removed: string[] = [];
+    const purged: string[] = [];
+    let saved: Buffer | undefined;
+    for (const [key, value] of Object.entries({
+      SMARTSTORE_MARKETPLACE_STORE: 'database', SMARTSTORE_IMAGE_STORAGE: 's3',
+      SMARTSTORE_OBJECT_STORAGE_ENDPOINT: 'https://example.r2.cloudflarestorage.com',
+      SMARTSTORE_OBJECT_STORAGE_PUBLIC_URL: 'https://images.example.test',
+      SMARTSTORE_OBJECT_STORAGE_BUCKET: 'public-listings', SMARTSTORE_VIDEO_INTAKE_BUCKET: 'private-intake',
+      SMARTSTORE_EVIDENCE_STORAGE_BUCKET: 'private-evidence',
+      SMARTSTORE_OBJECT_STORAGE_ACCESS_KEY_ID: 'test-only', SMARTSTORE_OBJECT_STORAGE_SECRET_ACCESS_KEY: 'test-only',
+      CLOUDFLARE_ZONE_ID: 'test-zone', CLOUDFLARE_API_TOKEN: 'test-only',
+    })) {
+      const previous = process.env[key];
+      process.env[key] = value;
+      t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+    }
+    t.mock.method(globalThis, 'fetch', async (input: string | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (init?.method === 'DELETE') {
+        removed.push(url.pathname);
+        return new Response(null, { status: 204 });
+      }
+      if (url.hostname === 'api.cloudflare.com' && init?.method === 'POST') {
+        purged.push(...JSON.parse(String(init.body)).files);
+        return Response.json({ success: true });
+      }
+      if (url.pathname.startsWith('/public-listings/listing-videos/v1/'))
+        return new Response(original, { headers: { 'Content-Type': 'video/mp4' } });
+      assert.ok(url.pathname.startsWith('/private-evidence/cases/'));
+      if (init?.method === 'PUT') saved = Buffer.from(init.body as Uint8Array);
+      return new Response(new Uint8Array(saved!));
+    });
+    const createVideo = (status: 'approved' | 'retired') => prisma.listingVideo.create({ data: {
+      listingId, id: randomUUID(), status, sizeBytes: original.length, createdAt: new Date(0),
+      expiresAt: new Date(0), cleanedAt: status === 'approved' ? new Date() : null,
+    } });
+    try {
+      const replaced = await createVideo('retired');
+      const current = await createVideo('approved');
+      const report = reported ? await prisma.report.create({ data: {
+        listingId, reporterId: f.buyer.id, reason: 'fraud',
+      } }) : null;
+      const deleted = await prisma.listing.update({ where: { id: listingId }, data: { status: 'deleted' } });
+      assert.equal(await getPublishedListingVideo(listingId), null);
+      assert.ok(deleted.conversationEndedAt);
+      const due = deleted.conversationEndedAt.getTime() + 30 * 86_400_000;
+      await prisma.listing.update({ where: { id: listingId }, data: { updatedAt: new Date(due) } });
+      t.mock.timers.enable({ apis: ['Date'], now: due - 1 });
+      assert.equal(await cleanupListingVideos(listingId), 1, 'only the previously replaced clip is due');
+      assert.ok(removed.includes(`/public-listings/listing-videos/v1/${replaced.publicKey}.mp4`));
+      assert.ok(!removed.some(path => path.includes(current.publicKey)));
+      assert.equal((await prisma.listingVideo.findUniqueOrThrow({ where: { id: current.id } })).status, 'approved');
+      removed.length = purged.length = 0;
+      t.mock.timers.tick(1);
+      if (report) {
+        assert.equal(await cleanupListingVideos(listingId), 0, 'evidence must be stored before removal');
+        assert.deepEqual(removed, []);
+        await copyEvidenceAssets('Report', report.id);
+      }
+      assert.equal(await cleanupListingVideos(listingId), 1);
+      const paths = ['mp4', 'jpg'].map(ext => `/listing-videos/v1/${current.publicKey}.${ext}`);
+      assert.deepEqual(removed.sort(), [...paths.map(path => '/public-listings' + path),
+        `/private-intake/video-intake/v1/${current.id}.mp4`].sort());
+      assert.deepEqual(purged.sort(), paths.map(path => 'https://images.example.test' + path).sort());
+      assert.equal(await prisma.listingVideo.count({ where: { listingId } }), 0);
+      if (report) {
+        const asset = await prisma.evidenceAsset.findFirstOrThrow({ where: { caseId: 'Report:' + report.id } });
+        const response = await readCaseEvidence('Report', report.id, f.seller.id, new Request('https://example.test/?asset=' + asset.id));
+        assert.deepEqual(Buffer.from(await response.arrayBuffer()), original);
+      }
+    } finally {
+      await prisma.listingVideo.deleteMany({ where: { listingId } });
+      await cleanup(f);
+    }
+  },
+);
 
 test('approved video evidence is recorded once and closed reports stop collecting new activity', { skip: !enabled }, async t => {
   const f = await fixture();

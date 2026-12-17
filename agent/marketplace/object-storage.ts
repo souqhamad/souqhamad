@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fetchWithTimeout } from '@/lib/api/fetch-timeout';
 import { prisma } from '@/lib/db/prisma';
 import { incrementRuntimeCounter } from '@/lib/observability/runtime-metrics';
+import { retentionDeadline } from '@/lib/platform/retention';
 import { ImageStorageResponseError, retryImageStorage } from './image-storage-retry';
 import { archiveRecoverableImageObjects } from './image-recovery';
 
@@ -24,6 +25,7 @@ type DeleteListingObjectInput = {
   urls?: string[];
   requireCachePurge?: boolean;
   preserveForRecovery?: boolean;
+  recoverySince?: Date;
   deadline?: number;
 };
 
@@ -632,7 +634,8 @@ async function purgeCloudflareCacheBestEffort(urls: string[], deadline?: number)
 }
 
 export async function deleteListingObject(input: DeleteListingObjectInput) {
-  if (process.env.SMARTSTORE_MARKETPLACE_STORE === 'database' && input.urls?.length && await prisma.evidenceAsset.count({
+  const databaseStore = process.env.SMARTSTORE_MARKETPLACE_STORE === 'database';
+  if (databaseStore && input.urls?.length && await prisma.evidenceAsset.count({
     where: { sourceHash: { in: input.urls.map(sha256Hex) }, status: { not: 'stored' }, evidenceCase: { status: { not: 'disposed' } } },
   })) throw new Error('evidence_copy_pending');
   if (!isObjectStorageEnabled()) {
@@ -665,7 +668,32 @@ export async function deleteListingObject(input: DeleteListingObjectInput) {
   }
 
   if (input.preserveForRecovery) {
-    await archiveRecoverableImageObjects({ source: config, keys: [...keys],
+    // A report usually captures one source per photo. Other variants still
+    // need recovery, and every public key still needs deletion and cache purge.
+    const recoveryKeys = new Set(keys);
+    if (databaseStore && process.env.SMARTSTORE_IMAGE_RECOVERY_BUCKET?.trim() &&
+        [...keys].some(key => key.startsWith('listings/'))) {
+      // Open reports have a full retention period after closure. An older
+      // closed case may be disposable before this image's recovery window ends.
+      const recoverUntil = retentionDeadline(input.recoverySince ?? new Date());
+      const captured = await prisma.evidenceAsset.findMany({
+        where: {
+          sourceHash: { in: [...purgeUrls].map(sha256Hex) }, status: 'stored',
+          sha256: { not: null }, byteLength: { gt: 0 },
+          evidenceCase: { sourceType: 'Report', OR: [
+            { status: 'open' },
+            { status: 'closed', retainUntil: { gte: recoverUntil } },
+          ] },
+        },
+        select: { sourceUrl: true },
+      });
+      for (const { sourceUrl } of captured) {
+        if (!purgeUrls.has(sourceUrl)) continue;
+        const key = getStoredObjectKeyFromUrl(config, sourceUrl);
+        if (key?.startsWith('listings/')) recoveryKeys.delete(key);
+      }
+    }
+    await archiveRecoverableImageObjects({ source: config, keys: [...recoveryKeys],
       deadline: input.deadline, sign: createPresignedRequest });
   }
 
