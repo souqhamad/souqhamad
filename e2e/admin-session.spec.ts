@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createSessionCookie } from '@/lib/auth/session';
+import { createOauthState, createSessionCookie } from '@/lib/auth/session';
 import { prepare } from './helpers/admin-presentation-fixture';
 
 test.beforeEach(async ({ baseURL, page }) => {
@@ -30,6 +30,30 @@ test('admin entry is independent, explicit, and preserves the requested admin de
   await login.click();
   await expect.poll(() => authStarts).toBe(1);
   await expect(page).toHaveURL(url => url.pathname === '/admin');
+});
+
+test('Google form return reaches the admin entry via GET without forwarding the posted data', async ({ page, baseURL }) => {
+  const callback = new URL('/api/auth/google/callback', baseURL).href;
+  // A form on a blank document has an opaque origin. Simulate cancellation
+  // without using a live Google account or contacting a token endpoint.
+  const state = createOauthState('/admin/listings', 'admin');
+  await page.setContent(`<form action="${callback}" method="post">
+    <input type="hidden" name="state" value="${state}">
+    <input type="hidden" name="error" value="access_denied">
+    <button>Return</button>
+  </form>`);
+  const [response] = await Promise.all([
+    page.waitForResponse(callback),
+    page.getByRole('button', { name: 'Return' }).click(),
+  ]);
+  expect(response.request().method()).toBe('POST');
+  expect(response.status()).toBe(303);
+  const destination = response.request().redirectedTo();
+  expect(destination?.method()).toBe('GET');
+  expect(destination?.postData()).toBeNull();
+  expect(destination?.url()).toBe(new URL('/admin/listings', baseURL).href);
+  await expect(page.locator('[data-admin-entry]')).toBeVisible();
+  expect((await page.context().cookies()).some(cookie => cookie.name === 'smartstore_session')).toBe(false);
 });
 
 test('customer authentication preserves its agreement when carrying an admin destination', async ({ page }) => {

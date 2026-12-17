@@ -26,6 +26,7 @@ import {
 import { getAppBaseUrl } from '@/lib/app-url';
 import { noStoreHeaders } from '@/lib/api/no-store';
 import { rejectOversizedRequest } from '@/lib/api/request-size';
+import { isUrlEncodedFormPost } from '@/lib/security/same-origin';
 
 type GoogleTokenResponse = {
   access_token?: string;
@@ -54,7 +55,11 @@ function redirectAfterGoogleAuth(
 ) {
   const response = NextResponse.redirect(
     new URL(sanitizeAuthReturnTo(returnTo), getAppBaseUrl(request)),
-    { headers: { ...noStoreHeaders, 'Referrer-Policy': 'no-referrer' } },
+    {
+      // Never replay Google's form body against the destination page.
+      status: request.method === 'POST' ? 303 : 307,
+      headers: { ...noStoreHeaders, 'Referrer-Policy': 'no-referrer' },
+    },
   );
 
   if (sessionCookie) {
@@ -64,13 +69,6 @@ function redirectAfterGoogleAuth(
   if (clearState) {
     response.headers.append('Set-Cookie', clearOauthStateCookie());
   }
-  return response;
-}
-
-function redirectToMobileAuthError(error: string) {
-  const response = NextResponse.redirect(createMobileAuthErrorCallbackUrl(error));
-  response.headers.append('Set-Cookie', clearOauthStateCookie());
-
   return response;
 }
 
@@ -122,6 +120,16 @@ async function handleCallback(request: Request, params: URLSearchParams) {
   const validState = mobileState
     ? isMobileAuthStateValid(state, storedState)
     : isOauthStateValid(state, storedState, scope);
+
+  function redirectToMobileAuthError(error: string) {
+    const response = NextResponse.redirect(createMobileAuthErrorCallbackUrl(error), {
+      status: request.method === 'POST' ? 303 : 307,
+      headers: { ...noStoreHeaders, 'Referrer-Policy': 'no-referrer' },
+    });
+    if (validState) response.headers.append('Set-Cookie', clearOauthStateCookie());
+    return response;
+  }
+
   if (!code || !validState) {
     if (isMobileStateAttempt) {
       return redirectToMobileAuthError('google_invalid_state');
@@ -302,7 +310,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!/^application\/x-www-form-urlencoded(?:;|$)/i.test(request.headers.get('content-type') ?? '')) {
+  if (!isUrlEncodedFormPost(request)) {
     return Response.json({ error: 'invalid_google_callback' }, { status: 400, headers: noStoreHeaders });
   }
   const oversized = await rejectOversizedRequest(request, 8192);

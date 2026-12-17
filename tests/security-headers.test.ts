@@ -203,6 +203,27 @@ test('same-origin guard preserves required external auth callbacks', () => {
   );
 });
 
+test('only Google callback form posts may cross the origin guard for Google sign-in', () => {
+  const callback = '/api/auth/google/callback';
+  const allowed = (origin?: string, path = callback, method = 'POST', type = 'application/x-www-form-urlencoded;charset=UTF-8') =>
+    isSameOriginApiMutationAllowed(new Request('https://souqhamad.com' + path, {
+      method,
+      headers: { 'sec-fetch-site': 'cross-site', 'content-type': type, ...(origin ? { origin } : {}) },
+    }));
+  const google = 'https://accounts.google.com';
+  for (const origin of [google, 'null', undefined]) {
+    assert.equal(allowed(origin), true);
+    for (const path of ['/api/auth/google/start', callback + '/extra', '/api/auth/logout', '/api/admin/users', '/api/account/phone']) {
+      assert.equal(allowed(origin, path), false);
+    }
+    assert.equal(allowed(origin, callback, 'DELETE'), false);
+    assert.equal(allowed(origin, callback, 'POST', 'application/json'), false);
+  }
+  assert.equal(allowed('https://accounts.google.com.example.org'), false);
+  assert.equal(allowed('http://accounts.google.com'), false);
+  assert.equal(allowed('https://example.org'), false);
+});
+
 test('same-origin guard preserves the public analytics visit beacon', () => {
   assert.equal(
     isSameOriginApiMutationAllowed(

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import test from 'node:test';
+import { NextRequest } from 'next/server';
 
+import { proxy } from '@/proxy';
 import { GET as startGoogle } from '@/app/api/auth/google/start/route';
 import { GET as callbackGoogle, POST as postGoogleCallback } from '@/app/api/auth/google/callback/route';
 import { POST as postMobileHandoff } from '@/app/api/auth/mobile/callback/route';
@@ -59,11 +61,56 @@ test('Google form-post keeps the authorization code out of the callback URL', as
       },
       body: new URLSearchParams({ code: 'single-use-form-post-code', state }),
     }));
-    assert.equal(callback.status, 307);
+    assert.equal(callback.status, 303, 'the browser must not forward the authorization form to the destination');
     assert.ok(sessionCookie(callback));
     assert.equal(new URL(callback.headers.get('location')!).search, '');
     assert.equal(callback.headers.get('referrer-policy'), 'no-referrer');
     assert.match(callback.headers.get('cache-control')!, /no-store/);
+  } finally { globalThis.fetch = originalFetch; restore(); }
+});
+
+test('Google admin form_post crosses the proxy and signs in only the initiating browser', async () => {
+  const owner = 'form-post-owner@example.invalid';
+  const restore = testEnvironment({ SMARTSTORE_ADMIN_EMAILS: owner });
+  const originalFetch = globalThis.fetch;
+  let exchanges = 0;
+  globalThis.fetch = async input => {
+    if (String(input) === 'https://oauth2.googleapis.com/token') {
+      exchanges++;
+      return Response.json({ access_token: 'synthetic-admin-form-access' });
+    }
+    return Response.json({ sub: 'admin-form-post-owner', email: owner, email_verified: true });
+  };
+  try {
+    const started = await startGoogle(new Request('https://souqhamad.com/api/auth/google/start?scope=admin&return_to=%2Fadmin%2Fusers'));
+    const authorization = new URL(started.headers.get('location')!);
+    const state = authorization.searchParams.get('state')!;
+    const browserCookie = cookiePair(started.headers.getSetCookie()[0]);
+    const post = async (cookie: string) => {
+      const request = new NextRequest(authorization.searchParams.get('redirect_uri')!, {
+        method: 'POST',
+        headers: { cookie, origin: 'https://accounts.google.com', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' },
+        body: new URLSearchParams({ state, code: 'admin-form-post-code' }),
+      });
+      const gate = await proxy(request);
+      assert.equal(gate.headers.get('x-middleware-next'), '1', 'proxy must pass the form to the state validator');
+      const result = await postGoogleCallback(request);
+      assert.equal(result.status, 303);
+      assert.equal(result.headers.get('location'), 'https://souqhamad.com/admin/users');
+      return result;
+    };
+    for (const cookie of ['', cookiePair(createOauthStateCookie(createOauthState('/admin', 'admin')))]) {
+      assert.deepEqual((await post(cookie)).headers.getSetCookie(), []);
+    }
+    assert.equal(exchanges, 0);
+    const signedIn = await post(browserCookie);
+    const session = getAuthSession(new Request(signedIn.headers.get('location')!, {
+      headers: { cookie: cookiePair(sessionCookie(signedIn)!) },
+    }));
+    assert.equal(session?.scope, 'admin');
+    assert.equal(session?.user.email, owner);
+    assert.deepEqual((await post(browserCookie)).headers.getSetCookie(), []);
+    assert.equal(exchanges, 1);
   } finally { globalThis.fetch = originalFetch; restore(); }
 });
 
@@ -388,6 +435,12 @@ test('mobile browser callback rejects a signed state stolen from a different bro
       const response = await callbackGoogle(new Request(`https://souqhamad.com/api/auth/google/callback?code=unused&state=${encodeURIComponent(state)}`, { headers: { cookie } }));
       assert.equal(new URL(response.headers.get('location')!).searchParams.get('error'), 'google_invalid_state');
       assert.equal(sessionCookie(response), undefined);
+      const posted = await postGoogleCallback(new Request('https://souqhamad.com/api/auth/google/callback', {
+        method: 'POST', headers: { cookie }, body: new URLSearchParams({ code: 'unused', state }),
+      }));
+      assert.equal(posted.status, 303);
+      assert.equal(posted.headers.get('location'), response.headers.get('location'));
+      assert.deepEqual(posted.headers.getSetCookie(), [], 'a stale form must not clear a newer sign-in');
     }
     assert.equal(calls, 0);
   } finally { globalThis.fetch = originalFetch; restore(); }
