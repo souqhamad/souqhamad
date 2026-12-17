@@ -12,6 +12,11 @@ export function isUnsafeMutationMethod(method: string) {
   return unsafeMutationMethods.has(method.toUpperCase());
 }
 
+export function isUrlEncodedFormPost(request: Request) {
+  return request.method === 'POST' &&
+    /^application\/x-www-form-urlencoded(?:;|$)/i.test(request.headers.get('content-type') ?? '');
+}
+
 function isCsrfExemptApiPath(pathname: string) {
   return csrfExemptApiPaths.has(pathname);
 }
@@ -69,7 +74,18 @@ export function isSameOriginApiMutationAllowed(request: Request) {
     return true;
   }
 
-  const origin = parseOrigin(request.headers.get('origin'));
+  const rawOrigin = request.headers.get('origin');
+  // OAuth form_post is a cross-site navigation. Some browsers suppress its
+  // Origin. The callback verifies signed state against the initiating cookie.
+  if (
+    requestUrl.pathname === '/api/auth/google/callback' &&
+    isUrlEncodedFormPost(request) &&
+    (rawOrigin === 'https://accounts.google.com' || rawOrigin === 'null' || rawOrigin === null)
+  ) {
+    return true;
+  }
+
+  const origin = parseOrigin(rawOrigin);
 
   if (origin === 'invalid') {
     return false;
