@@ -128,7 +128,12 @@ test('both customer notices distinguish the start of each 30-day retention windo
 test('the privacy notice describes message-based cleanup and protected data', () => {
   const text = JSON.stringify(platformPolicies.privacy);
   assert.match(text, /تبدأ المحادثة عند نجاح إرسال أول رسالة/);
-  assert.match(text, /بعد 30 يومًا من آخر رسالة أُرسلت بنجاح/);
+  assert.match(text, /ما دام الإعلان منشورًا، مهما طالت مدة الخمول وحتى لو أخفاها الطرفان/);
+  assert.match(text, /عند إيقاف الإعلان مؤقتًا، تصبح المحادثة مؤهلة للحذف بعد 30 يومًا من آخر رسالة أُرسلت بنجاح/);
+  assert.match(text, /إذا أُعيد نشر الإعلان قبل حذف المحادثة، نحتفظ بها طوال فترة النشر/);
+  assert.match(text, /عند بيع الإعلان أو رفضه أو حذفه، تصبح محادثاته مؤهلة للحذف التلقائي بعد 30 يومًا من تاريخ تغيّر حالة الإعلان أو من تاريخ آخر رسالة ناجحة، أيهما أحدث/);
+  assert.match(text, /الخالية من الرسائل مؤهلة للحذف بعد 30 يومًا من إنشائها/);
+  assert.doesNotMatch(text, /تُحذف المحادثات التي لا ترتبط ببلاغ بعد/);
   assert.match(text, /سواء أخفاها أحد الطرفين أم لم يخفها أي منهما/);
   assert.match(text, /وتعيد الرسالة الجديدة بدء المدة/);
   assert.match(text, /يحمي بلاغ المحادثة محادثته المقصودة وحدها/);
