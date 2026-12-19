@@ -311,6 +311,11 @@ test('database admin marking sold creates one pending commission and preserves a
     const settled = await prisma.commission.findUniqueOrThrow({ where: { listingId: listing.id } });
     assert.equal(settled.status, 'paid');
     assert.equal(Number(settled.commissionAmount), 5);
+
+    // The database must preserve the settlement even if the listing is deleted directly.
+    await prisma.listing.delete({ where: { id: listing.id } });
+    const retained = await prisma.commission.findUniqueOrThrow({ where: { id: settled.id } });
+    assert.deepEqual(retained, { ...settled, listingId: null });
   } finally {
     await prisma.adminAuditLog.deleteMany({ where: { adminId } });
     await prisma.listing.deleteMany({ where: { sellerId } });
