@@ -1,4 +1,5 @@
 export const cleanupLabels = {
+  revokedSessions: 'الجلسات الملغاة المنتهية',
   rateLimits: 'عدادات الاستخدام المنتهية',
   challenges: 'طلبات التحقق المنتهية',
   phoneProofs: 'إثباتات الأرقام السابقة',

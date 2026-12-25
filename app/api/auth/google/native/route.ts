@@ -6,8 +6,7 @@ import {
   verifyGoogleIdentityToken,
 } from '@/lib/auth/google';
 import {
-  createSignedSession,
-  createSessionCookie,
+  createSessionCredentials,
   hasCommissionAgreement,
   type AuthSessionUser,
 } from '@/lib/auth/session';
@@ -92,16 +91,17 @@ export async function POST(request: Request) {
     );
   }
 
+  const { sessionToken, cookie } = createSessionCredentials(registeredUser);
   return Response.json(
     {
       authenticated: true,
       user: registeredUser,
-      sessionToken: createSignedSession(registeredUser),
+      sessionToken,
     },
     {
       headers: {
         ...noStoreHeaders,
-        'Set-Cookie': createSessionCookie(registeredUser),
+        'Set-Cookie': cookie,
       },
     },
   );

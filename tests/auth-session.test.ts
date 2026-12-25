@@ -12,9 +12,12 @@ import {
   isPlatformOwner,
 } from '@/lib/auth/authorization';
 import { GET as getSession } from '@/app/api/auth/session/route';
+import { POST as logout } from '@/app/api/auth/logout/route';
 import {
   createCommissionAgreementCookie,
   createSessionCookie,
+  createSignedSession,
+  getAuthSession,
   hasCommissionAgreement,
   isAdminSession,
   isModeratorSession,
@@ -24,6 +27,48 @@ import {
 function readProjectFile(...segments: string[]) {
   return readFileSync(join(process.cwd(), ...segments), 'utf8');
 }
+
+test('local logout is idempotent, keeps the other device and does not broaden admin scope', async t => {
+  const store = process.env.SMARTSTORE_MARKETPLACE_STORE;
+  process.env.SMARTSTORE_MARKETPLACE_STORE = 'file';
+  t.after(() => {
+    if (store === undefined) delete process.env.SMARTSTORE_MARKETPLACE_STORE;
+    else process.env.SMARTSTORE_MARKETPLACE_STORE = store;
+  });
+  const user = { id: 'logout-fixture', email: 'signout@example.test', role: 'admin' };
+  const root = 'https://example.test/api/';
+  for (const scope of [undefined, 'admin'] as const) {
+    const token = createSignedSession(user, scope);
+    const second = createSignedSession(user, scope);
+    const current = (value: string) => getAuthSession(new Request(root + (scope ? 'admin/users' : 'marketplace/listings'),
+      { headers: { authorization: 'Bearer ' + value } }));
+    const end = () => logout(new Request(root + 'auth/logout', { method: 'POST', headers: { cookie: 'smartstore_session=' + token } }));
+    assert.equal(current(token)?.user.id, user.id);
+    if (scope) {
+      assert.equal(getAuthSession(new Request(root + 'auth/logout', { headers: { authorization: 'Bearer ' + token } })), null);
+      assert.equal(getAuthSession(new Request(root + 'auth/mobile/open', { headers: { authorization: 'Bearer ' + token } })), null);
+    }
+    assert.equal((await end()).status, 204);
+    assert.equal(current(token), null);
+    assert.equal((await end()).status, 204);
+    assert.equal(current(second)?.user.id, user.id);
+  }
+});
+
+test('a database outage cannot produce a successful logout before revocation is stored', async t => {
+  const store = process.env.SMARTSTORE_MARKETPLACE_STORE;
+  process.env.SMARTSTORE_MARKETPLACE_STORE = 'database';
+  t.after(() => {
+    if (store === undefined) delete process.env.SMARTSTORE_MARKETPLACE_STORE;
+    else process.env.SMARTSTORE_MARKETPLACE_STORE = store;
+  });
+  mockDatabaseMethod(t, prisma, '$transaction', async () => { throw new Error('test outage'); });
+  const cookie = createSessionCookie({ id: 'db-logout', email: 'db-logout@example.test' });
+  const response = await logout(new Request('https://example.test/api/auth/logout', { method: 'POST', headers: { cookie } }));
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('set-cookie'), null);
+  assert.equal((await response.json()).error, 'logout_unavailable');
+});
 
 test('creates a signed commission agreement cookie for the 1 percent policy', () => {
   const setCookie = createCommissionAgreementCookie();

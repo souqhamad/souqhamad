@@ -12,21 +12,13 @@ import {
   isSessionVersionCurrent,
 } from '@/lib/auth/session';
 import { prisma } from '@/lib/db/prisma';
-
-function shouldReadUserProfile() {
-  return (
-    process.env.SMARTSTORE_MARKETPLACE_STORE === 'database' &&
-    Boolean(process.env.DATABASE_URL)
-  );
-}
+import { sessionAccountWhere } from '@/lib/auth/session-revocation';
 
 export async function GET(request: Request) {
   const session = getAuthSession(request);
   const commissionAgreement = getCommissionAgreement(request);
-  const verifiedRole = await getVerifiedRoleForSession(session);
-  const role = shouldVerifyRoleFromDatabase()
-    ? verifiedRole ?? 'user'
-    : verifiedRole ?? session?.user.role ?? 'user';
+  const database = shouldVerifyRoleFromDatabase();
+  const role = database ? 'user' : await getVerifiedRoleForSession(session) ?? session?.user.role ?? 'user';
   const user = session
     ? {
         ...session.user,
@@ -34,10 +26,12 @@ export async function GET(request: Request) {
       }
     : null;
 
-  if (user && session && shouldReadUserProfile()) {
+  // Keep the unprivileged local preview when no database URL was configured.
+  // A production database session must always pass the live account check.
+  if (user && session && database && (process.env.DATABASE_URL?.trim() || process.env.NODE_ENV === 'production')) {
     try {
       const profile = await prisma.user.findUnique({
-        where: { id: user.id },
+        where: sessionAccountWhere(session),
         select: {
           name: true,
           phoneNumber: true,
@@ -97,6 +91,7 @@ export async function GET(request: Request) {
       }
     } catch {
       console.error('[auth_session] profile_lookup_failed');
+      return Response.json({ error: 'session_unavailable' }, { status: 503, headers: noStoreHeaders });
     }
   }
 

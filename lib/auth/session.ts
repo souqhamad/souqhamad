@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { isLocallyRevoked, sessionFingerprint } from './session-revocation';
 
 export type AuthSessionUser = {
   id: string;
@@ -189,22 +190,31 @@ export function getAuthSession(request: Request, { adminPreview }: { adminPrevie
   const session = parseSignedSession(
     getCookieValue(request, sessionCookieName) ?? bearerToken,
   );
+  if (session && process.env.SMARTSTORE_MARKETPLACE_STORE !== 'database' &&
+    isLocallyRevoked(sessionFingerprint(session))) return null;
   if (session?.scope !== 'admin') return session;
 
   const { pathname } = new URL(request.url);
   const previewPath = /^\/(listings|sellers)\/[^/]+$/.exec(pathname);
   const isAdminRequest = adminAuthDestinations.has(pathname) || pathname.startsWith('/api/admin/') ||
+    (pathname === '/api/auth/logout' && request.method === 'POST') ||
     (adminPreview !== undefined && request.method === 'GET' && previewPath?.[1] === adminPreview) ||
     (pathname === '/api/auth/session' && request.headers.get('x-souq-hamad-session-scope') === 'admin');
   return isAdminRequest ? session : null;
 }
 
-export function createSessionCookie(user: AuthSessionUser, scope?: AuthSession['scope']) {
-  return serializeCookie(
+export function createSessionCredentials(user: AuthSessionUser, scope?: AuthSession['scope']) {
+  const sessionToken = createSignedSession(user, scope);
+  const cookie = serializeCookie(
     sessionCookieName,
-    encodeURIComponent(createSignedSession(user, scope)),
+    encodeURIComponent(sessionToken),
     { maxAge: sessionMaxAgeSeconds },
   );
+  return { sessionToken, cookie };
+}
+
+export function createSessionCookie(user: AuthSessionUser, scope?: AuthSession['scope']) {
+  return createSessionCredentials(user, scope).cookie;
 }
 
 export function clearSessionCookie() {

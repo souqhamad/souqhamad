@@ -161,7 +161,8 @@ test('google native auth verifies id tokens and issues the existing session cook
   assert.match(googleAuth, /payload\.exp <= Math\.floor\(Date\.now\(\) \/ 1000\)/);
   assert.match(googleAuth, /persistGoogleUserRegistration/);
   assert.match(nativeRoute, /verifyGoogleIdentityToken\(idToken\)/);
-  assert.match(nativeRoute, /createSessionCookie\(registeredUser\)/);
+  assert.match(nativeRoute, /createSessionCredentials\(registeredUser\)/);
+  assert.match(nativeRoute, /'Set-Cookie': cookie/);
   assert.match(nativeRoute, /hasCommissionAgreement\(request\)/);
   assert.match(nativeRoute, /rejectOversizedRequest/);
   assert.match(nativeRoute, /auth_google_native/);

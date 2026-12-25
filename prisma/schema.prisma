@@ -96,6 +96,7 @@ model User {
   closedBy                    String?
   archiveUntil                DateTime?
   phoneChallenge              PhoneChallenge?
+  revokedSessions             RevokedSession[]
   phoneHistory                PhoneVerification[]
   appleAuthorizationTokens    Json?
   role                        String    @default("user")
@@ -138,6 +139,17 @@ model User {
 
   @@index([email])
   @@index([deletedAt, lastActiveAt])
+}
+
+// Store only the fingerprint of a signed-out session, never its bearer value.
+model RevokedSession {
+  id        String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 // Fixed windows shared by all server instances. Keys contain a scope and an HMAC.

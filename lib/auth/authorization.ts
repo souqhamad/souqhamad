@@ -6,6 +6,7 @@ import {
   isSessionVersionCurrent,
 } from '@/lib/auth/session';
 import { prisma } from '@/lib/db/prisma';
+import { isLocallyRevoked, sessionAccountWhere, sessionFingerprint } from './session-revocation';
 
 /**
  * Verified platform roles, ordered from the highest to the lowest.
@@ -49,6 +50,7 @@ export async function getVerifiedRoleForSession(
   }
 
   if (!shouldVerifyRoleFromDatabase()) {
+    if (isLocallyRevoked(sessionFingerprint(session))) return null;
     return isPlatformOwner(session) ? 'owner' : normalizeStoredRole(session.user.role);
   }
 
@@ -59,7 +61,7 @@ export async function getVerifiedRoleForSession(
 
   try {
     const user = await prisma.user.findUnique({
-      where: { id: session.user.id },
+      where: sessionAccountWhere(session),
       select: { role: true, deletedAt: true, sessionVersion: true },
     });
 

@@ -28,7 +28,9 @@ export async function cleanupOperationalRecords(now: Date, db: Prisma.Transactio
     Prisma.sql`day < ${getSaudiDay(deadline)} AND "lastSeenAt" <= ${cutoff}`, Prisma.sql`day, "createdAt"`);
   const receipts = await batch(Prisma.sql`"NotificationDeliveryJob"`,
     Prisma.sql`"completedAt" <= ${cutoff} AND "failedAt" IS NULL AND "leaseToken" IS NULL`, Prisma.sql`"completedAt"`);
-  return { searchStates, requests, visits, receipts };
+  const revokedSessions = await batch(Prisma.sql`"RevokedSession"`,
+    Prisma.sql`"expiresAt" <= ${utcTimestamp(now)}`, Prisma.sql`"expiresAt"`);
+  return { searchStates, requests, visits, receipts, revokedSessions };
 }
 
 export async function runScheduledCleanup(now = new Date()) {

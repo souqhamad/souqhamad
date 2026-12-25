@@ -8,6 +8,7 @@ import { normalizeContactPhoneNumber } from './contact-profile';
 import { lockActiveProfileUser } from './profile-account';
 import { changeInterval, maskPhone, openPhone, phoneDigest, retentionDeadline, sealPhone, verifiedContact } from './phone-verification';
 import { isSessionVersionCurrent, type AuthSession } from './session';
+import { sessionFingerprint } from './session-revocation';
 import type { Prisma, User } from '@prisma/client';
 
 const ttl = 300_000;
@@ -107,6 +108,9 @@ async function provider(action: 'send' | 'verify', body: Record<string, string |
 async function active(tx: Prisma.TransactionClient, session: AuthSession) {
   const user = await lockActiveProfileUser(tx, session.user.id);
   assertActive(session, user);
+  if (await tx.revokedSession.findUnique({ where: { id: sessionFingerprint(session) }, select: { id: true } })) {
+    throw new OtpFailure('auth_required', 401);
+  }
   return user;
 }
 

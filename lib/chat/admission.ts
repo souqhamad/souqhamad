@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { prisma } from '@/lib/db/prisma';
 import { isSessionVersionCurrent, type AuthSession } from '@/lib/auth/session';
+import { sessionFingerprint } from '@/lib/auth/session-revocation';
 
 type Usage = { day: string; requests: number; leases: Record<string, number> };
 const localUsage = new Map<string, Usage>();
@@ -67,7 +68,9 @@ export async function reserveChatGeneration(session: AuthSession): Promise<{
     if (database) {
       response = await prisma.$transaction(async tx => {
         const [account] = await tx.$queryRaw<Array<{ chatUsage: unknown; deletedAt: Date | null; sessionVersion: number }>>`
-          SELECT "chatUsage", "deletedAt", "sessionVersion" FROM "User" WHERE id = ${session.user.id} FOR UPDATE`;
+          SELECT "chatUsage", "deletedAt", "sessionVersion" FROM "User" WHERE id = ${session.user.id}
+            AND NOT EXISTS (SELECT 1 FROM "RevokedSession" WHERE id = ${sessionFingerprint(session)})
+          FOR UPDATE`;
         if (!account || account.deletedAt || !isSessionVersionCurrent(session, account) || session.expiresAt <= Math.floor(Date.now() / 1000))
           return admissionResponse('auth_required', 1, 401);
         const result = reserve(account.chatUsage);

@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { prisma } from '@/lib/db/prisma';
 import { clearSessionCookie, getAuthSession, isSessionVersionCurrent } from '@/lib/auth/session';
+import { sessionAccountWhere } from '@/lib/auth/session-revocation';
 import { isSameOriginApiMutationAllowed } from '@/lib/security/same-origin';
 
 const productionCanonicalUrl = 'https://souqhamad.com';
@@ -63,14 +64,13 @@ export async function proxy(request: NextRequest) {
   if (
     request.nextUrl.pathname.startsWith('/api/') &&
     !request.nextUrl.pathname.startsWith('/api/auth/') &&
-    process.env.SMARTSTORE_MARKETPLACE_STORE === 'database' &&
-    process.env.DATABASE_URL?.trim()
+    process.env.SMARTSTORE_MARKETPLACE_STORE === 'database'
   ) {
     const session = getAuthSession(request);
 
     if (session) {
       const user = await prisma.user.findUnique({
-        where: { id: session.user.id },
+        where: sessionAccountWhere(session),
         select: { deletedAt: true, sessionVersion: true },
       });
 

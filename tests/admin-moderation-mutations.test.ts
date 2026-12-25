@@ -52,8 +52,8 @@ for (const [currentStatus, cleanupUnavailable, version] of [
     });
     mockDatabaseMethod(t, prisma.listing, 'findUnique', async () => identity);
     mockDatabaseMethod(t, prisma, '$transaction', async (work: (tx: unknown) => Promise<unknown>) => work({
-      $queryRaw: async (sql: TemplateStringsArray, id: string) =>
-        sql.join('?').includes('SELECT blocked') ? [{ blocked: null }] : staffAccountQuery('moderation-owner')(sql, id),
+      $queryRaw: async (sql: TemplateStringsArray, id: string, fingerprint: string) =>
+        sql.join('?').includes('SELECT blocked') ? [{ blocked: null }] : staffAccountQuery('moderation-owner')(sql, id, fingerprint),
       $executeRaw: async (sql: TemplateStringsArray) => { locks.push(sql.join('?')); return 1; },
       listing: {
         findUnique: async () => { assert.match(locks.at(-1)!, /FOR UPDATE/); return current; },

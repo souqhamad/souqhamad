@@ -12,6 +12,9 @@ import { getVerifiedRoleForSession } from '@/lib/auth/authorization';
 import { resolveRealtimeSubscriberContext } from '@/lib/realtime/authorization';
 import { createMobileAuthTicket } from '@/lib/auth/mobile-oauth';
 import { GET as exchangeTicket } from '@/app/api/auth/mobile/exchange/route';
+import { GET as openMobile } from '@/app/api/auth/mobile/open/route';
+import { POST as logout } from '@/app/api/auth/logout/route';
+import { cleanupOperationalRecords } from '@/lib/admin/scheduled-cleanup';
 import { GET as readSession } from '@/app/api/auth/session/route';
 import { PATCH as editListing } from '@/app/api/admin/listings/[listingId]/route';
 import { proxy } from '@/proxy';
@@ -66,6 +69,86 @@ async function fixture(t: TestContext) {
   });
   return { customer, moderator, owner, session };
 }
+
+test('logout revokes one device across cookie, bearer, realtime, session and pending handoff', { timeout: 20000 }, async t => {
+  if (!enabled()) return t.skip('Requires the named disposable loopback PostgreSQL test database.');
+  const f = await fixture(t);
+  const user = f.session(f.customer).user;
+  const first = createSignedSession(user);
+  const second = createSignedSession(user);
+  const signed = parseSignedSession(first)!;
+  const bearer = { authorization: 'Bearer ' + first };
+  const cookie = { cookie: 'smartstore_session=' + first };
+  const base = 'https://example.test/api/';
+  const api = (headers: HeadersInit) => proxy(new NextRequest(base + 'marketplace/listings', { headers }));
+  const open = async () => (await openMobile(new Request(base + 'auth/mobile/open?platform=ios', { headers: cookie }))).json();
+  const launch = await open();
+  assert.equal(launch.hasSession, true);
+  const ticket = new URL(launch.launchUrl).searchParams.get('ticket');
+  assert.ok(ticket);
+  assert.equal((await api(bearer)).status, 200);
+  const end = () => logout(new Request(base + 'auth/logout', { method: 'POST', headers: bearer }));
+  const results = await Promise.all([end(), end()]);
+  for (const result of results) {
+    assert.equal(result.status, 204);
+    assert.match(result.headers.get('set-cookie') ?? '', /Max-Age=0/);
+  }
+  for (const headers of [bearer, cookie]) {
+    assert.equal((await api(headers)).status, 401);
+    assert.equal((await (await readSession(new Request(base + 'auth/session', { headers }))).json()).authenticated, false);
+  }
+  assert.equal(await resolveRealtimeSubscriberContext(signed), null);
+  assert.equal((await reserveChatGeneration(signed)).response?.status, 401);
+  assert.equal((await open()).hasSession, false);
+  assert.equal((await exchangeTicket(new Request(base + 'auth/mobile/exchange?ticket=' + encodeURIComponent(ticket)))).status, 400);
+  const rows = await prisma.revokedSession.findMany({ where: { userId: user.id } });
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].id, /^[a-f0-9]{64}$/);
+  assert.equal(rows[0].expiresAt.getTime(), signed.expiresAt * 1000);
+  assert.equal((await api({ authorization: 'Bearer ' + second })).status, 200);
+  assert.equal((await api({ cookie: 'smartstore_session=' + createSignedSession(user) })).status, 200);
+  assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).sessionVersion, user.sessionVersion);
+});
+
+test('admin logout works for the owner, appointed admin and moderator without revoking another session', { timeout: 20000 }, async t => {
+  if (!enabled()) return t.skip('Requires the named disposable loopback PostgreSQL test database.');
+  const f = await fixture(t);
+  const admin = await prisma.user.update({ where: { id: f.customer.id }, data: { role: 'admin' } });
+  for (const account of [f.owner, admin, f.moderator]) {
+    const user = f.session(account).user;
+    const token = createSignedSession(user, 'admin');
+    const signed = parseSignedSession(token)!;
+    const headers = { cookie: 'smartstore_session=' + token, 'x-souq-hamad-session-scope': 'admin' };
+    const role = await getVerifiedRoleForSession(signed);
+    assert.equal(role, account === f.owner ? 'owner' : account.role);
+    const second = parseSignedSession(createSignedSession(user, 'admin'))!;
+    const response = await logout(new Request('https://example.test/api/auth/logout', {
+      method: 'POST', headers: { cookie: headers.cookie },
+    }));
+    assert.equal(response.status, 204);
+    assert.equal(await getVerifiedRoleForSession(signed), null);
+    assert.equal((await proxy(new NextRequest('https://example.test/api/admin/users', { headers }))).status, 401);
+    assert.equal((await (await readSession(new Request('https://example.test/api/auth/session', { headers }))).json()).authenticated, false);
+    await assert.rejects(prisma.$transaction(tx => assertStaffMutationAccess(tx, signed, 'moderator')), /staff_authorization_changed/);
+    assert.equal(await getVerifiedRoleForSession(second), role);
+  }
+});
+
+test('scheduled cleanup only removes revocations after their original session expiry', async t => {
+  if (!enabled()) return t.skip('Requires the named disposable loopback PostgreSQL test database.');
+  const f = await fixture(t);
+  const now = new Date('2004-03-01T12:00:00Z');
+  const userId = f.customer.id;
+  const expired = randomUUID(), active = randomUUID();
+  await prisma.revokedSession.createMany({ data: [
+    { id: expired, userId, expiresAt: now }, { id: active, userId, expiresAt: new Date(now.getTime() + 1) },
+  ] });
+  await prisma.$transaction(async tx => {
+    const counts = await cleanupOperationalRecords(now, tx);
+    assert.ok(counts.revokedSessions >= 1);
+    assert.deepEqual(await tx.revokedSession.findMany({ where: { userId }, select: { id: true } }), [{ id: active }]);
+  });
+});
 
 test('PostgreSQL admission atomically bounds concurrent leases and preserves profile timestamps', { timeout: 20000 }, async t => {
   if (!enabled()) return t.skip('Requires the named disposable loopback PostgreSQL test database.');

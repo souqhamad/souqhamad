@@ -73,7 +73,7 @@ test('full market reset inventory explicitly covers every model except preserved
   assert.equal(new Set(actual).size, actual.length);
   assert.deepEqual([...actual].sort(), expected.sort());
   assert.ok(!actual.some(name => name === 'User'));
-  for (const protectedModel of ['RateLimitBucket', 'PhoneChallenge', 'PhoneVerification']) {
+  for (const protectedModel of ['RateLimitBucket', 'PhoneChallenge', 'PhoneVerification', 'RevokedSession']) {
     assert.equal(marketResetModels.find(model => model.kind === protectedModel)?.mode, 'preserve');
   }
   for (const retainedJob of ['ListingImageUpload', 'ListingVideo', 'ImageObjectCleanup']) {
