@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { isPlatformOwner, shouldVerifyRoleFromDatabase } from '@/lib/auth/authorization';
 import { isAdminSession, isModeratorSession, isSessionVersionCurrent, type AuthSession } from '@/lib/auth/session';
+import { isLocallyRevoked, sessionFingerprint } from '@/lib/auth/session-revocation';
 
 export type StaffMutationGuard = (tx: Prisma.TransactionClient) => Promise<void>;
 export class StaffAuthorizationChangedError extends Error {
@@ -17,6 +18,7 @@ export async function assertStaffMutationAccess(
 ) {
   if (session.expiresAt <= Math.floor(Date.now() / 1000)) throw new StaffAuthorizationChangedError();
   if (!shouldVerifyRoleFromDatabase()) {
+    if (isLocallyRevoked(sessionFingerprint(session))) throw new StaffAuthorizationChangedError();
     const allowed = capability === 'owner' ? isPlatformOwner(session)
       : capability === 'admin' ? isAdminSession(session) : isModeratorSession(session);
     if (!allowed) throw new StaffAuthorizationChangedError();
@@ -25,7 +27,9 @@ export async function assertStaffMutationAccess(
   let account: { role: string; deletedAt: Date | null; sessionVersion: number } | undefined;
   try {
     [account] = await tx.$queryRaw<Array<{ role: string; deletedAt: Date | null; sessionVersion: number }>>`
-      SELECT role, "deletedAt", "sessionVersion" FROM "User" WHERE id = ${session.user.id} FOR SHARE NOWAIT`;
+      SELECT role, "deletedAt", "sessionVersion" FROM "User" WHERE id = ${session.user.id}
+        AND NOT EXISTS (SELECT 1 FROM "RevokedSession" WHERE id = ${sessionFingerprint(session)})
+      FOR SHARE NOWAIT`;
   } catch (error) {
     const meta = error && typeof error === 'object' && 'meta' in error ? error.meta as { code?: string } : undefined;
     if (meta?.code === '55P03') throw new StaffAuthorizationChangedError();

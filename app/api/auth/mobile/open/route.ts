@@ -4,6 +4,8 @@ import { enforceApiRateLimit } from '@/lib/api/rate-limit';
 import { noStoreHeaders } from '@/lib/api/no-store';
 import { getAppBaseUrl } from '@/lib/app-url';
 import { createMobileAuthTicket } from '@/lib/auth/mobile-oauth';
+import { getVerifiedRoleForSession } from '@/lib/auth/authorization';
+import { sessionFingerprint } from '@/lib/auth/session-revocation';
 import { getAuthSession } from '@/lib/auth/session';
 
 const androidPackageName = 'com.souqhamad.app';
@@ -72,8 +74,9 @@ export async function GET(request: Request) {
   const platform = url.searchParams.get('platform') === 'ios' ? 'ios' : 'android';
   const nextPath = normalizeNextPath(url.searchParams.get('next'));
   const webUrl = new URL(nextPath, getAppBaseUrl(request)).toString();
-  const session = getAuthSession(request);
-  const ticket = session ? createMobileAuthTicket(session.user) : null;
+  const candidate = getAuthSession(request);
+  const session = await getVerifiedRoleForSession(candidate) ? candidate : null;
+  const ticket = session ? createMobileAuthTicket(session.user, sessionFingerprint(session)) : null;
   const launchUrl =
     platform === 'android'
       ? ticket

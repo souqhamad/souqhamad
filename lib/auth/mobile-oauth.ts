@@ -13,6 +13,7 @@ const mobileStateMaxAgeSeconds = 10 * 60;
 
 type MobileAuthTicket = {
   user: AuthSessionUser;
+  sourceFingerprint?: string;
   nonce: string;
   issuedAt: number;
   expiresAt: number;
@@ -116,10 +117,11 @@ export function isMobileAuthStateValid(state: string | null | undefined, storedS
   return Boolean(state && storedState && safeEqual(state, storedState) && parseMobileAuthState(state));
 }
 
-export function createMobileAuthTicket(user: AuthSessionUser) {
+export function createMobileAuthTicket(user: AuthSessionUser, sourceFingerprint?: string) {
   const now = Math.floor(Date.now() / 1000);
   const ticket: MobileAuthTicket = {
     user,
+    sourceFingerprint,
     nonce: randomBytes(16).toString('base64url'),
     issuedAt: now,
     expiresAt: now + mobileTicketMaxAgeSeconds,
@@ -132,7 +134,7 @@ export function createMobileAuthTicket(user: AuthSessionUser) {
   return `${payload}.${signature}`;
 }
 
-export function parseMobileAuthTicket(value: string | null | undefined) {
+export function readMobileAuthTicket(value: string | null | undefined) {
   if (!value) {
     return null;
   }
@@ -154,6 +156,7 @@ export function parseMobileAuthTicket(value: string | null | undefined) {
     if (
       !ticket.user?.id ||
       !ticket.user.email ||
+      (ticket.sourceFingerprint !== undefined && !/^[a-f0-9]{64}$/.test(ticket.sourceFingerprint)) ||
       !ticket.nonce ||
       typeof ticket.issuedAt !== 'number' ||
       typeof ticket.expiresAt !== 'number' ||
@@ -163,10 +166,16 @@ export function parseMobileAuthTicket(value: string | null | undefined) {
       return null;
     }
 
-    return createSignedSession(ticket.user);
+    return { user: ticket.user, issuedAt: ticket.issuedAt, expiresAt: ticket.expiresAt, sourceFingerprint: ticket.sourceFingerprint };
   } catch {
     return null;
   }
+}
+
+// Only fresh OAuth tickets can be converted without checking a source session.
+export function parseMobileAuthTicket(value: string | null | undefined) {
+  const ticket = readMobileAuthTicket(value);
+  return ticket && !ticket.sourceFingerprint ? createSignedSession(ticket.user) : null;
 }
 
 export function createMobileAuthCallbackUrl(ticket: string) {

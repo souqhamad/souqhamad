@@ -42,6 +42,9 @@ test('owner market reset is atomic, preserves users and retains durable storage 
     const owner = await prisma.user.create({ data: { id: 'reset-owner', email: 'reset-owner@example.test', role: 'admin', name: 'Original owner', phoneNumber: '+966500000001',
       picture: 'https://test-images.example.invalid/listings/2026/10/profile.webp', termsVersion: 'retained-consent', platformAgreementVersion: 'retained-agreement' } });
     const buyer = await prisma.user.create({ data: { id: 'reset-buyer', email: 'reset-buyer@example.test', role: 'user', deletedAt: new Date() } });
+    const revoked = await prisma.revokedSession.create({ data: {
+      userId: owner.id, id: randomBytes(32).toString('hex'), expiresAt: limit.expiresAt,
+    } });
     await prisma.phoneChallenge.create({ data: { id: 'test', userId: owner.id, sessionHash: 'fixture',
       phoneHash: 'fixture', sealedPhone: '', state: 'used', expiresAt: new Date(0) } });
     await prisma.phoneVerification.create({ data: { userId: owner.id, maskedPhone: '****0001',
@@ -170,6 +173,7 @@ test('owner market reset is atomic, preserves users and retains durable storage 
       assert.equal(result.status, 'completed');
       assert.deepEqual(await prisma.user.findMany({ orderBy: { id: 'asc' } }), before);
       assert.deepEqual(await prisma.rateLimitBucket.findMany(), [limit], 'Reset keeps the original quota and expiry');
+      assert.deepEqual(await prisma.revokedSession.findMany(), [revoked], 'Reset must not reactivate signed-out devices');
       for (const model of marketResetModels) {
         if (model.mode === 'cleanup') continue;
         const rows = await prisma.$queryRawUnsafe<Array<{ count: bigint }>>(`SELECT count(*) FROM "${model.kind}"`);

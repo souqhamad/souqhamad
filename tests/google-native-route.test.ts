@@ -124,6 +124,7 @@ test('Google native sign-in consumes the accepted agreement and returns matching
   assert.match(cookie, /^smartstore_session=/);
   assert.match(cookie, /HttpOnly/);
   const cookieToken = decodeURIComponent(cookie.split(';')[0].slice('smartstore_session='.length));
+  assert.equal(cookieToken, payload.sessionToken, 'one login must have one revocable identity');
   assert.deepEqual(parseSignedSession(cookieToken)?.user, payload.user);
   const session = await readSession(new Request('https://native-route.example.test/api/auth/session', {
     headers: { Authorization: `Bearer ${payload.sessionToken}` },
